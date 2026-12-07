@@ -104,7 +104,8 @@ fn fuzz_all_decoders() {
                 let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
                 if let Ok(got) = open(&m, &o) {
                     // only possible change: the stanza of the recipient who is not opening
-                    let multi = e["name"] == "two-recipients-two-chunks" || e["name"] == "mixed-suites-signed";
+                    let name = e["name"].as_str().unwrap().trim_start_matches("v2-");
+                    let multi = name == "two-recipients-two-chunks" || name == "mixed-suites-signed";
                     assert!(multi, "iter {i}: mutated single-recipient envelope accepted");
                     assert_eq!(*got.plaintext, hx(&e["plaintext"]), "iter {i}: mutated envelope opened to different plaintext");
                     assert_eq!(got.signer.is_some(), e.get("signer").is_some(), "iter {i}: signer status changed");

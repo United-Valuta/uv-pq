@@ -15,8 +15,8 @@ export {
   generateSigKeyForProfile,
   keyId, parseSignature, sign, verify,
 } from './objects.ts';
-export { open, recipients, rewrap, seal } from './envelope.ts';
-export type { OpenOptions, Opened, RewrapOptions, SealOptions } from './envelope.ts';
+export { EnvelopeVersion, envelopeVersion, open, recipients, rewrap, seal } from './envelope.ts';
+export type { EnvelopeVersionId, OpenOptions, Opened, RewrapOptions, SealOptions } from './envelope.ts';
 export {
   DEFAULT_ARGON2, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation,
 } from './keys.ts';

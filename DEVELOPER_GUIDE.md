@@ -51,6 +51,11 @@ const { plaintext } = uv.open(env, { context: 'uv-cloud/object', keys: [bob] });
 - Many recipients: pass several public keys (max 1024).
 - Sender authenticity: add `signer: aliceSigKey` to `seal`, and on `open` pass
   `signers: [alicePub], requireSignature: true`.
+- Envelopes are written in format **v2** (key-committing, SPEC §6.1): every recipient of one envelope
+  reads the same plaintext or gets an error. v1 envelopes still open (`opened.version` tells you which).
+  Writing v1 (`seal(..., { version: 1 })`, Rust `seal_v1`) is **deprecated** and only for peers that
+  cannot read v2 yet; `rewrap` keeps an envelope's version, so moving stored v1 data to v2 is open + seal.
+  C ABI, WASM, Dart and JVM always write v2.
 
 ## 2. Sign and verify
 

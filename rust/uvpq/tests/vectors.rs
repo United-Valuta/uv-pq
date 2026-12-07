@@ -203,7 +203,7 @@ fn uvpq_v1_envelopes() {
     assert_eq!(carol.suite, uvpq::KEM_MLKEM1024_P384);
     let signers = vec![k.public("signer_mldsa65_ed25519", KIND::SIG_PUBLIC_KEY)];
     let envs = k.v["envelopes"].as_array().unwrap().clone();
-    assert!(envs.len() >= 6);
+    assert!(envs.len() >= 12, "6 v1 + 6 v2 envelopes");
     for e in &envs {
         let key = match e["open_with"].as_str().unwrap() {
             "alice_kem" => &alice,
@@ -217,6 +217,8 @@ fn uvpq_v1_envelopes() {
         let mut o = OpenOptions { context: ctx, keys: &keys, signers: &signers, require_signature: e.get("signer").is_some(), allow_unsigned: true, policy: Policy::default() };
         let r = open(&obj, &o).unwrap();
         assert_eq!(*r.plaintext, hx(&e["plaintext"]), "{}", e["name"]);
+        let want_version = if e["name"].as_str().unwrap().starts_with("v2-") { uvpq::ENVELOPE_V2 } else { uvpq::ENVELOPE_V1 };
+        assert_eq!((r.version, obj[4]), (want_version, want_version), "{}: envelope version", e["name"]);
         assert_eq!(r.signer.is_some(), e.get("signer").is_some());
         o.context = "uv-test/wrong";
         assert_eq!(open(&obj, &o).err().unwrap().code(), "CONTEXT");

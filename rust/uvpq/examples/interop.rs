@@ -35,6 +35,11 @@ fn produce(path: &str) -> Result<(), uvpq::Error> {
         let obj = seal(&pt, &SealOptions { context: "uv-interop/signed", recipients: &rec, signer: Some(s) })?;
         envs.push(("uv-interop/signed", pt, obj, json!(s.suite)));
     }
+    // legacy v1 envelope (deprecated writer): readers must keep opening it
+    let rec = [bob.public_key.clone(), alice.public_key.clone()];
+    #[allow(deprecated)]
+    let v1 = uvpq::seal_v1(&msg, &SealOptions { context: "uv-interop/legacy-v1", recipients: &rec, signer: None })?;
+    envs.push(("uv-interop/legacy-v1", msg.clone(), v1, Value::Null));
     let re = rewrap(&envs[0].2, &[&alice], &[bob.public_key.clone()], &[alice.public_key.kid], &Policy::default())?;
     envs.push(("uv-interop/plain", msg.clone(), re, Value::Null));
     let new_kem = objects::generate_kem_key();
@@ -87,12 +92,16 @@ fn consume(path: &str) -> Result<(), uvpq::Error> {
     let signers: Vec<_> = j["signer_publics"].as_array().unwrap().iter().map(|s| objects::decode_public_key(&hx(s), KIND::SIG_PUBLIC_KEY, &p)).collect::<Result<_, _>>()?;
     let envs = j["envelopes"].as_array().unwrap();
     let mut n = 0;
+    let versions: Vec<u8> = envs.iter().map(|e| hx(&e["object"])[4]).collect();
+    check(versions.contains(&1) && versions.contains(&2), &format!("producer made v1 and v2 envelopes (got {versions:?})"));
+    check(hx(&j["long_lived"]["object"])[4] == 2, "default seal writes envelope v2");
     for (i, e) in envs.iter().enumerate() {
         let keys = [&alice];
         let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: !e["signer"].is_null(), allow_unsigned: true, policy: p.clone() };
         match open(&hx(&e["object"]), &o) {
             Ok(r) => {
                 check(*r.plaintext == hx(&e["plaintext"]), "envelope plaintext");
+                check(r.version == hx(&e["object"])[4], "opened envelope version");
                 check(r.signer.map(|s| json!(s.suite)).unwrap_or(Value::Null) == e["signer"], "envelope signer suite");
             }
             // the rewrapped envelope (last) was moved to bob only; alice must be refused there

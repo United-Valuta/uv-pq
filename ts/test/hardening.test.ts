@@ -18,40 +18,43 @@ const code = (fn: () => unknown) => {
 };
 
 // Build a stanza the way an attacker with write access (but no secret key) can: wrap any DEK for the victim's kid.
-function injectedStanza(coreBytes: Buffer, r: uv.PublicKey, dek: Buffer, lowOrder = false): Buffer {
-  const h = sha3_256(coreBytes);
+const coreLenOf = (env: Buffer) => 8 + 3 + env[10] + 32 + (env[4] === 2 ? 32 : 0); // v2: + commitment
+function injectedStanza(env: Buffer, r: uv.PublicKey, dek: Buffer, lowOrder = false): Buffer {
+  const h = sha3_256(env.subarray(0, coreLenOf(env)));
   const { sharedSecret, ciphertext } = xwingEncapsulate(r.key);
   const aad = new Writer().raw(h).u16(r.suite).raw(r.kid).done();
-  const kek = hkdf(sharedSecret, h, Buffer.concat([utf8('UVPQ-v1-WRAP\0'), aad.subarray(32)]), 32);
+  const kek = hkdf(sharedSecret, h, Buffer.concat([utf8(`UVPQ-v${env[4]}-WRAP\0`), aad.subarray(32)]), 32);
   const ct = lowOrder ? Buffer.concat([ciphertext.subarray(0, ciphertext.length - 32), Buffer.alloc(32)]) : ciphertext;
   return new Writer().u16(r.suite).raw(r.kid).bytes(ct).bytes(aesGcmSeal(kek, Buffer.alloc(12), aad, dek)).done();
 }
 function prependStanza(env: Buffer, st: Buffer): Buffer {
-  const coreLen = 8 + 3 + env[10] + 32;
+  const coreLen = coreLenOf(env);
   const n = env.readUInt16BE(coreLen);
   const cnt = Buffer.alloc(2);
   cnt.writeUInt16BE(n + 1);
   return Buffer.concat([env.subarray(0, coreLen), cnt, st, env.subarray(coreLen + 2)]);
 }
 
-test('F-02: an injected stanza for our kid is skipped; open and rewrap use the DEK that authenticates the payload', () => {
+test('F-02: an injected stanza for our kid is skipped; open and rewrap use the DEK that authenticates the payload (v1 and v2)', () => {
   const ctx = 'uv-backup/archive';
-  const oldKey = uv.generateKemKey();
-  const newKey = uv.generateKemKey();
-  const env = uv.seal(Buffer.from('precious backup'), { context: ctx, recipients: [oldKey.publicKey] });
-  const coreBytes = env.subarray(0, 8 + 3 + env[10] + 32);
-  for (const lowOrder of [false, true]) {
-    const t = prependStanza(env, injectedStanza(coreBytes, oldKey.publicKey, nc.randomBytes(32), lowOrder));
-    assert.equal(uv.open(t, { context: ctx, keys: [oldKey] }).plaintext.toString(), 'precious backup');
-    const moved = uv.rewrap(t, { using: [oldKey], add: [newKey.publicKey], remove: [oldKey.publicKey.kid] });
-    assert.equal(uv.open(moved, { context: ctx, keys: [newKey] }).plaintext.toString(), 'precious backup');
+  for (const version of [1, 2] as const) {
+    const oldKey = uv.generateKemKey();
+    const newKey = uv.generateKemKey();
+    const env = uv.seal(Buffer.from('precious backup'), { context: ctx, recipients: [oldKey.publicKey], version });
+    assert.equal(env[4], version);
+    for (const lowOrder of [false, true]) {
+      const t = prependStanza(env, injectedStanza(env, oldKey.publicKey, nc.randomBytes(32), lowOrder));
+      assert.equal(uv.open(t, { context: ctx, keys: [oldKey] }).plaintext.toString(), 'precious backup');
+      const moved = uv.rewrap(t, { using: [oldKey], add: [newKey.publicKey], remove: [oldKey.publicKey.kid] });
+      assert.equal(uv.open(moved, { context: ctx, keys: [newKey] }).plaintext.toString(), 'precious backup');
+    }
+    // Only a junk stanza for our kid (the genuine one removed): refused, never a wrong plaintext.
+    const other = uv.generateKemKey();
+    const env2 = uv.seal(Buffer.from('x'), { context: ctx, recipients: [other.publicKey], version });
+    const junk = prependStanza(env2, injectedStanza(env2, oldKey.publicKey, nc.randomBytes(32)));
+    assert.equal(code(() => uv.open(junk, { context: ctx, keys: [oldKey] })), 'AUTH');
+    assert.equal(code(() => uv.rewrap(junk, { using: [oldKey], add: [newKey.publicKey] })), 'AUTH');
   }
-  // Only a junk stanza for our kid (the genuine one removed): refused, never a wrong plaintext.
-  const other = uv.generateKemKey();
-  const env2 = uv.seal(Buffer.from('x'), { context: ctx, recipients: [other.publicKey] });
-  const junk = prependStanza(env2, injectedStanza(env2.subarray(0, 8 + 3 + env2[10] + 32), oldKey.publicKey, nc.randomBytes(32)));
-  assert.equal(code(() => uv.open(junk, { context: ctx, keys: [oldKey] })), 'AUTH');
-  assert.equal(code(() => uv.rewrap(junk, { using: [oldKey], add: [newKey.publicKey] })), 'AUTH');
 });
 
 test('F-04a: naming signers makes a signature required (opt out with requireSignature: false)', () => {

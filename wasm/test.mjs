@@ -17,7 +17,7 @@ const msg = new TextEncoder().encode('UV-PQ in the browser');
 
 test('honest version string, single import', () => {
   assert.match(uv.version, /not yet externally audited/);
-  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.3 /);
+  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.4 /);
 });
 
 test('UV-PQ v1 vectors (made by TS) open and verify in WASM', () => {

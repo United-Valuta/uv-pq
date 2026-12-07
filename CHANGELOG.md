@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-preview.4 — 2026-12-07
+- **Envelope format v2 — key-committing, now the default** (SPEC §6.1, fixes attack-lab F-01). The core gains
+  `commitment = HKDF(DEK, SHA3-256(core up to the salt), "UVPQ-v2-COMMIT\0", 32)`; header version byte = 2
+  (kind `0x10` only), labels `UVPQ-v2-WRAP\0` / `UVPQ-v2-PAYLOAD\0`. Because `coreHash` covers the commitment,
+  it is bound into every stanza, the payload key and the sender signature. Every recipient (and `rewrap`)
+  accepts a data key only if it reproduces the commitment (constant time) and authenticates the first payload
+  record, so one envelope gives all recipients the same plaintext or an error. Overhead: 32 bytes per envelope.
+  Construction: key commitment in the style of Albertini et al. (USENIX Security 2022) / AWS Encryption SDK
+  message format v2; rationale and further citations in SPEC §6.1.
+- v1 envelopes stay readable unchanged (all v1 vectors pass). Writing v1 is **deprecated**: TS
+  `seal(..., { version: 1 })`, Rust `seal_v1`. C ABI, WASM, Dart and JVM write v2 only (no API change there).
+  `rewrap` keeps the envelope version. New: TS `EnvelopeVersion`, `envelopeVersion()`, `Opened.version`;
+  Rust `ENVELOPE_V1`/`ENVELOPE_V2`, `envelope_version()`, `Opened::version`.
+- Vectors: `uvpq-v1-vectors.json` extended with six `v2-*` envelopes (incl. MLKEM1024-P384 and mixed-suite signed);
+  no existing object changed. New `uvpq-keycommit-vectors.json`: the F-01 attack envelope (malicious sender) —
+  v1 opens to two different plaintexts (documented legacy behaviour), v2 opens for the committed recipient and
+  fails with `AUTH` for the other (X-Wing and MLKEM1024-P384 recipients). TS and Rust regression tests, Rust<->TS
+  interop (now v1 + v2 both directions) and both fuzzers cover v1 and v2.
+- TS `rewrap` now wraps new stanzas under the caller's policy (as Rust already did; attack-lab F-11).
+
 ## 0.1.0-preview.3 — 2026-12-07
 - **KEM suite `0x0002` = MLKEM1024-P384** (`UVPQ-KEM-MLKEM1024-P384`): ML-KEM-1024 (FIPS 203) + P-384, exactly as
   draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3 (CG framework of draft-irtf-cfrg-hybrid-kems-12, SHA3-256 C2PRI

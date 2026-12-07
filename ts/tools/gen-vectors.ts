@@ -44,10 +44,10 @@ const vectors = {
     { signer: 'signer_mldsa87_ed25519', context: 'uv-test/sig', message: hex(msg), object: hex(uv.sign(signer87, 'uv-test/sig', msg)), expect: true },
   ] as { signer: string; context: string; message: string; object: string; expect: boolean; verify_context?: string }[],
   envelopes: [
-    { name: 'single-recipient', context: 'uv-test/envelope', open_with: 'alice_kem', plaintext: hex(msg), object: hex(uv.seal(msg, { context: 'uv-test/envelope', recipients: [alice.publicKey] })) },
-    { name: 'empty-plaintext', context: 'uv-test/envelope', open_with: 'alice_kem', plaintext: '', object: hex(uv.seal(Buffer.alloc(0), { context: 'uv-test/envelope', recipients: [alice.publicKey] })) },
-    { name: 'two-recipients-two-chunks', context: 'uv-test/file', open_with: 'bob_kem', plaintext: hex(big), object: hex(uv.seal(big, { context: 'uv-test/file', recipients: [alice.publicKey, bob.publicKey] })) },
-    { name: 'signed', context: 'uv-test/message', open_with: 'alice_kem', signer: 'signer_mldsa65_ed25519', plaintext: hex(msg), object: hex(uv.seal(msg, { context: 'uv-test/message', recipients: [alice.publicKey], signer })) },
+    { name: 'single-recipient', context: 'uv-test/envelope', open_with: 'alice_kem', plaintext: hex(msg), object: hex(uv.seal(msg, { context: 'uv-test/envelope', recipients: [alice.publicKey], version: 1 })) },
+    { name: 'empty-plaintext', context: 'uv-test/envelope', open_with: 'alice_kem', plaintext: '', object: hex(uv.seal(Buffer.alloc(0), { context: 'uv-test/envelope', recipients: [alice.publicKey], version: 1 })) },
+    { name: 'two-recipients-two-chunks', context: 'uv-test/file', open_with: 'bob_kem', plaintext: hex(big), object: hex(uv.seal(big, { context: 'uv-test/file', recipients: [alice.publicKey, bob.publicKey], version: 1 })) },
+    { name: 'signed', context: 'uv-test/message', open_with: 'alice_kem', signer: 'signer_mldsa65_ed25519', plaintext: hex(msg), object: hex(uv.seal(msg, { context: 'uv-test/message', recipients: [alice.publicKey], signer, version: 1 })) },
   ] as Record<string, string>[],
 };
 // Negative signature vector: valid object, verified under another context.

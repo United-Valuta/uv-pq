@@ -1,6 +1,7 @@
 # UV-PQ v1 — United Valuta PQ specification
 
-Status: **DRAFT v1 (SOURCE_READY, wire format frozen by `vectors/uvpq-v1-vectors.json`)**.
+Status: **DRAFT v1 (SOURCE_READY, wire format frozen by `vectors/uvpq-v1-vectors.json`)**; envelope format v2
+(key-committing, §6.1) since 0.1.0-preview.4.
 Built on NIST FIPS 203 / 204 / 205. **Not yet externally audited.** No claim of
 "quantum-proof" or certification is made or implied.
 
@@ -108,7 +109,7 @@ Every UV-PQ object starts with an 8-byte header:
 | `0x02` | KEM secret key — body `bytes(sk)` (X-Wing and MLKEM1024-P384: 32-byte seed) |
 | `0x03` | SIG public key — body `bytes(pqPk || ed25519Pk)` |
 | `0x04` | SIG secret key — body `bytes(pqSecret || ed25519Seed)`; ML-DSA: 32-byte ξ, SLH-DSA: 64-byte sk |
-| `0x10` | Envelope (§6) |
+| `0x10` | Envelope (§6 version 1, §6.1 version 2) |
 | `0x20` | Detached signature (§5.2) |
 | `0x30` | Rotation statement (§7.2) |
 | `0x40` | Protected secret key (§8) |
@@ -217,12 +218,75 @@ it (applications put recipients in the signed content when they need that).
 
 **Not key-committing (v1).** AES-256-GCM does not commit to its key. A *malicious
 sender* can build one envelope that opens for two recipients to different plaintexts
-(different DEKs in their stanzas). Recipients of one envelope must therefore not assume
-they saw the same content unless it is signed. A v2 envelope adds a key commitment that
-every recipient and `rewrap` check (attack-lab F-01).
+(different DEKs in their stanzas). Recipients of a **v1** envelope must therefore not assume
+they saw the same content unless it is signed. Envelope v2 (§6.1, the default since
+0.1.0-preview.4) adds a key commitment that every recipient and `rewrap` check (attack-lab F-01).
 A signed envelope can be rewrapped by a recipient to a third party, who then sees it as
 signed by the original sender (surreptitious forwarding); bind recipients in the content
 if that matters.
+
+### 6.1 Envelope v2 — key-committing (default)
+
+v2 is the same object kind (`0x10`) with header **version byte = 2**. Version 2 is defined
+only for kind `0x10`; every other object kind stays version 1. Everything in §6 applies,
+with these differences:
+
+```
+core_v2 = "UVPQ" | u8 2 | u8 0x10 | u16 aeadSuite | u8 flags | u8 chunkLog2 (=16) | short(context, max 245 B) | salt (32) | commitment (32)
+```
+
+- `preHash = SHA3-256(core_v2 without its last 32 bytes)` (i.e. up to and including `salt`).
+- `commitment = HKDF(DEK, preHash, "UVPQ-v2-COMMIT\0", 32)`.
+- `coreHash = SHA3-256(core_v2)` — it covers the commitment, so the commitment is bound into
+  every stanza (`aad_r` and the `kek` salt), into the payload key and, for signed envelopes,
+  into the sender signature (`coreHash || plaintext`).
+- Labels: `kek = HKDF(ss, coreHash, "UVPQ-v2-WRAP\0" || u16 kemSuite || kid, 32)`,
+  `payloadKey = HKDF(DEK, coreHash, "UVPQ-v2-PAYLOAD\0", 32)`. Stanzas, payload and STREAM
+  are otherwise byte-for-byte as in v1.
+- Recovering the DEK: as in §6 (every matching stanza is tried, failures are skipped), but a
+  candidate DEK is accepted only if `HKDF(DEK, preHash, "UVPQ-v2-COMMIT\0", 32)` equals the stored
+  commitment (constant-time comparison) **and** it authenticates the first payload record. The
+  commitment is checked before any payload byte is decrypted. `rewrap` applies the same rule.
+- Errors are unchanged: `NO_KEY` if no stanza for the caller's keys unwraps; `AUTH` if at least one
+  unwraps but no candidate matches the commitment and authenticates the payload.
+- Size: **+32 bytes per envelope**, independent of the number of recipients. Cost: one extra HKDF
+  per seal and per candidate DEK on open.
+
+**Property.** All bytes of an envelope, including the commitment, are fixed for every recipient.
+Two recipients can only accept different DEKs if both reproduce the same commitment for the same
+`preHash`, i.e. find a collision of HKDF-SHA-512 (HMAC-SHA-512) truncated to 256 bits (≈2^128 work).
+With one DEK there is one payload key, the chunk nonces are fixed by position and the AAD is empty,
+so AES-GCM decryption gives every recipient the same plaintext or fails. Therefore every recipient of
+one v2 envelope obtains **the same plaintext or an error**. The commitment is a PRF output of the DEK
+under a separate label and salt, so it does not reveal the DEK or the payload key.
+
+**Why this construction.** It is the generic "commit to the key alongside the ciphertext, derived by a
+collision-resistant KDF, check before decrypting" fix, the simplest analysed option that keeps
+AES-256-GCM and the v1 STREAM layout unchanged:
+- Grubbs, Lu, Ristenpart, *Message Franking via Committing Authenticated Encryption*, CRYPTO 2017, and
+  Dodis, Grubbs, Ristenpart, Woodage, *Fast Message Franking: From Invisible Salamanders to
+  Encryptment*, CRYPTO 2018 — the multi-recipient attack class F-01 belongs to (AES-GCM is not committing).
+- Albertini, Duong, Gueron, Kölbl, Luykx, Schmieg, *How to Abuse and Fix Authenticated Encryption Without
+  Key Commitment*, USENIX Security 2022 — attacks on GCM-based envelope formats and the fix of storing a
+  key commitment derived from the key and checking it before decryption.
+- Bellare, Hoang, *Efficient Schemes for Committing Authenticated Encryption*, EUROCRYPT 2022 — commitment
+  notions (CMT-1 … CMT-4) and generic transforms (e.g. CTX). UV-PQ v2 gives key commitment; because the
+  nonce and AAD are fixed by the envelope bytes, this suffices for "same plaintext or fail".
+- Len, Grubbs, Ristenpart, *Partitioning Oracle Attacks*, USENIX Security 2021 — why non-committing AEAD
+  also matters for password/key-guessing oracles.
+- The AWS Encryption SDK message format version 2 ships the same pattern (a commitment derived from the
+  data key with HKDF-SHA-512, stored in the header and checked before decryption).
+
+A committing AEAD (e.g. CTX applied to GCM) was not chosen: it would change the payload format and
+needs a new AEAD suite, while the core commitment is one KDF call and one field.
+
+**Compatibility.** Readers accept versions 1 and 2 of kind `0x10`; any other version is `VERSION`.
+Writers produce v2. Writing v1 is **deprecated** and kept only for peers that cannot read v2 yet
+(TS `seal(..., { version: 1 })`, Rust `seal_v1`); the C ABI, WASM, Dart and JVM bindings write v2 only.
+`rewrap` keeps the version of the envelope it is given (a v1 envelope stays v1; moving stored v1 data
+to v2 is open + seal, because the v2 core and payload key differ). The F-01 attack is pinned by
+`vectors/uvpq-keycommit-vectors.json`: the v1 case opens to two different plaintexts (documented legacy
+behaviour), the v2 cases open for the committed recipient and fail with `AUTH` for the other.
 
 ## 7. Key rotation
 
@@ -274,11 +338,12 @@ until PQ/composite WebPKI certificates are deployable. Migration of UV's own ser
 
 Every implementation MUST pass `vectors/xwing-draft11-vector1.json`,
 `vectors/mlkem1024-p384-draft04-vectors.json`, `vectors/liboqs-0.16.0-crosscheck.json` and
-`vectors/uvpq-v1-vectors.json`. (TS checks the MLKEM1024-P384 vectors by key generation, the P-384
+`vectors/uvpq-v1-vectors.json` (v1 and `v2-*` envelopes) and `vectors/uvpq-keycommit-vectors.json`. (TS checks the MLKEM1024-P384 vectors by key generation, the P-384
 half of the ciphertext and decapsulation, because OpenSSL's ML-KEM has no derandomized Encaps; the
 Rust core also checks deterministic encapsulation byte for byte.)
 
 ## 11. Versioning
 A change to any byte layout, label, or derivation is a new `version` (header
-byte 5). v1 objects stay readable as long as Policy allows their suites.
+byte 5), per object kind. v1 objects stay readable as long as Policy allows their suites.
+So far only the envelope (kind `0x10`) has a version 2 (§6.1).
 New suites get new ids; ids are never reused.

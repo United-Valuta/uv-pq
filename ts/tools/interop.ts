@@ -30,6 +30,8 @@ function produce(path: string): void {
       return { context: 'uv-interop/signed', plaintext: pt, object: seal(pt, { context: 'uv-interop/signed', recipients: [bob.publicKey, alice.publicKey], signer: s }), signer: s.suite };
     }),
   ];
+  // legacy v1 envelope (deprecated writer option): readers must keep opening it
+  envelopes.push({ context: 'uv-interop/legacy-v1', plaintext: msg, object: seal(msg, { context: 'uv-interop/legacy-v1', recipients: [bob.publicKey, alice.publicKey], version: 1 }), signer: null });
   const rewrapped = rewrap(envelopes[0].object, { using: [alice], add: [bob.publicKey], remove: [alice.publicKey.kid] });
   envelopes.push({ context: 'uv-interop/plain', plaintext: msg, object: rewrapped, signer: null });
   const newKem = generateKemKey();
@@ -69,6 +71,9 @@ function consume(path: string): void {
   const alice: SecretKey = decodeSecretKey(unhex(j.alice), Kind.KemSecretKey);
   const signers: PublicKey[] = j.signer_publics.map((p: string) => decodePublicKey(unhex(p), Kind.SigPublicKey));
   let n = 0;
+  const versions = new Set<number>(j.envelopes.map((e: { object: string }) => unhex(e.object)[4]));
+  check(versions.has(1) && versions.has(2), `producer made v1 and v2 envelopes (got ${[...versions]})`);
+  check(unhex(j.long_lived.object)[4] === 2, 'default seal writes envelope v2');
   for (const e of j.envelopes) {
     // the rewrapped envelope was moved to bob only; alice must be refused there
     try {

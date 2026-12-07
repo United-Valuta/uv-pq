@@ -62,3 +62,91 @@ fn argon2_range_and_rotation_validation() {
     t[6..8].copy_from_slice(&SIG_MLDSA87_ED25519.to_be_bytes());
     assert_eq!(code(verify_rotation(&t, &auth.public_key, &Policy::default())), "DECODE");
 }
+
+// ---- F-01: envelope v2 key commitment (SPEC §6.1) ----
+
+fn load(name: &str) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(format!("{}/../../vectors/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
+}
+
+/// Cross-implementation fixture made by a malicious sender (ts/tools/gen-keycommit-vectors.ts):
+/// v1 opens to two different plaintexts (legacy weakness, documented); v2 refuses the uncommitted recipient.
+#[test]
+fn f01_keycommit_vectors_v1_equivocates_v2_refuses() {
+    let v = load("uvpq-keycommit-vectors.json");
+    let keys = load("uvpq-v1-vectors.json");
+    let p = Policy::default();
+    let key = |n: &str| objects::decode_secret_key(&hex::decode(keys["keys"][n]["secret_object"].as_str().unwrap()).unwrap(), KIND::KEM_SECRET_KEY, &p).unwrap();
+    let (mut n, mut v1_pts, mut v2_refused) = (0, Vec::new(), 0);
+    for c in v["cases"].as_array().unwrap() {
+        let obj = hex::decode(c["object"].as_str().unwrap()).unwrap();
+        let mut pts = Vec::new();
+        for o in c["opens"].as_array().unwrap() {
+            let k = key(o["key"].as_str().unwrap());
+            let ks = [&k];
+            let oo = OpenOptions { context: c["context"].as_str().unwrap(), keys: &ks, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+            match o.get("plaintext") {
+                Some(pt) => {
+                    let r = open(&obj, &oo).unwrap();
+                    assert_eq!(hex::encode(&*r.plaintext), pt.as_str().unwrap(), "{}", c["name"]);
+                    pts.push(r.plaintext.to_vec());
+                }
+                None => {
+                    assert_eq!(code(open(&obj, &oo)), o["error"].as_str().unwrap(), "{}", c["name"]);
+                    let carol = generate_kem_key();
+                    assert_eq!(code(rewrap(&obj, &[&k], &[carol.public_key.clone()], &[], &p)), "AUTH", "rewrap refuses the uncommitted DEK");
+                    v2_refused += 1;
+                }
+            }
+            n += 1;
+        }
+        if obj[4] == ENVELOPE_V1 {
+            assert_eq!(pts.len(), 2);
+            assert_ne!(pts[0], pts[1], "v1 equivocation reproduced");
+            v1_pts.push(pts);
+        }
+    }
+    assert!(n >= 6 && !v1_pts.is_empty() && v2_refused >= 2);
+}
+
+#[test]
+fn envelope_v2_default_v1_legacy_and_commitment_binding() {
+    let a = generate_kem_key();
+    let s = generate_sig_key(SIG_MLDSA65_ED25519).unwrap();
+    let rec = [a.public_key.clone()];
+    let v2 = seal(b"x", &SealOptions { context: "c", recipients: &rec, signer: None }).unwrap();
+    #[allow(deprecated)]
+    let v1 = seal_v1(b"x", &SealOptions { context: "c", recipients: &rec, signer: None }).unwrap();
+    assert_eq!((v2[4], v1[4]), (ENVELOPE_V2, ENVELOPE_V1));
+    assert_eq!(v2.len() - v1.len(), 32, "v2 overhead = one 32-byte commitment");
+    let p = Policy::default();
+    assert_eq!((envelope_version(&v2, &p).unwrap(), envelope_version(&v1, &p).unwrap()), (2, 1));
+    let o = OpenOptions { context: "c", keys: &[&a], signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+    assert_eq!(open(&v2, &o).unwrap().version, 2);
+    assert_eq!(open(&v1, &o).unwrap().version, 1);
+    // unknown version, downgrade v2 -> v1 and upgrade v1 -> v2 of the header byte all fail closed
+    let mut t = v2.clone();
+    t[4] = 3;
+    assert_eq!(code(open(&t, &o)), "VERSION");
+    t[4] = 1;
+    assert!(open(&t, &o).is_err());
+    let mut u = v1.clone();
+    u[4] = 2;
+    assert!(open(&u, &o).is_err());
+    // rewrap keeps the version
+    let b = generate_kem_key();
+    assert_eq!(rewrap(&v1, &[&a], &[b.public_key.clone()], &[], &p).unwrap()[4], 1);
+    assert_eq!(rewrap(&v2, &[&a], &[b.public_key.clone()], &[], &p).unwrap()[4], 2);
+    // the commitment is in the core: changing it breaks every stanza (signed and unsigned)
+    let signers = [s.public_key.clone()];
+    for signer in [None, Some(&s)] {
+        let env = seal(b"same for everyone", &SealOptions { context: "uv-mail/body", recipients: &rec, signer }).unwrap();
+        let at = 8 + 2 + 1 + "uv-mail/body".len() + 32;
+        for off in [at, at + 31] {
+            let mut t = env.clone();
+            t[off] ^= 1;
+            let o = OpenOptions { context: "uv-mail/body", keys: &[&a], signers: &signers, require_signature: signer.is_some(), allow_unsigned: true, policy: p.clone() };
+            assert_eq!(code(open(&t, &o)), "NO_KEY");
+        }
+    }
+}

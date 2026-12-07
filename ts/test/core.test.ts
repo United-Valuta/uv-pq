@@ -97,16 +97,27 @@ test('envelope: wrong key, wrong context, tamper, truncation, extension', () => 
 test('envelope: downgrade/agility guards fail closed', () => {
   const a = uv.generateKemKey();
   const env = uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey] });
+  assert.equal(env[4], 2, 'v2 envelopes are written by default');
   const v = Buffer.from(env);
-  v[4] = 2; // version
+  v[4] = 3; // unknown version
   assert.equal(code(() => uv.open(v, { context: 'c', keys: [a] })), 'VERSION');
+  // Version downgrade v2 -> v1 and upgrade v1 -> v2 by rewriting the header byte both fail closed.
+  const down = Buffer.from(env);
+  down[4] = 1;
+  assert.notEqual(code(() => uv.open(down, { context: 'c', keys: [a] })), 'NO_ERROR');
+  const env1 = uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey], version: 1 });
+  assert.equal(env1[4], 1);
+  assert.equal(uv.open(env1, { context: 'c', keys: [a] }).version, 1);
+  const up = Buffer.from(env1);
+  up[4] = 2;
+  assert.notEqual(code(() => uv.open(up, { context: 'c', keys: [a] })), 'NO_ERROR');
   const s = Buffer.from(env);
   s.writeUInt16BE(uv.AeadSuite.XCHACHA20POLY1305_RESERVED, 6);
   assert.equal(code(() => uv.open(s, { context: 'c', keys: [a] })), 'SUITE');
   const strict = { kem: [uv.KemSuite.XWING], sig: [], aead: [] };
   assert.equal(code(() => uv.open(env, { context: 'c', keys: [a], policy: strict })), 'POLICY');
   const k = Buffer.from(env);
-  const stanzaKem = 8 + 2 + 1 + 1 + 32 + 2;
+  const stanzaKem = 8 + 2 + 1 + 1 + 32 + 32 + 2; // v2 core: ... salt (32) | commitment (32)
   k.writeUInt16BE(0x0003, stanzaKem); // unassigned KEM suite id
   assert.equal(code(() => uv.open(k, { context: 'c', keys: [a] })), 'SUITE');
   const m = Buffer.from(env);

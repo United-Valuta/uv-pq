@@ -52,7 +52,8 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
   const sk = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
   const authority = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
   const pt = nc.randomBytes(70000);
-  const env = uv.seal(pt, { context: 'fuzz/env', recipients: [other.publicKey, kem.publicKey], signer: sk });
+  const env = uv.seal(pt, { context: 'fuzz/env', recipients: [other.publicKey, kem.publicKey], signer: sk }); // v2 (key-committing)
+  const env1 = uv.seal(pt, { context: 'fuzz/env', recipients: [other.publicKey, kem.publicKey], signer: sk, version: 1 }); // legacy v1
   const msg = Buffer.from('fuzz message');
   const sig = uv.sign(sk, 'fuzz/sig', msg);
   const pubObj = uv.encodePublicKey(kem.publicKey);
@@ -69,7 +70,7 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
   };
 
   for (let i = 0; i < iterations; i++) {
-    const m = mutate(env);
+    const m = mutate(i % 4 < 2 ? env : env1);
     guard('open', () => {
       const o = uv.open(m, { context: 'fuzz/env', keys: [i % 2 ? other : kem], signers: [sk.publicKey], requireSignature: true });
       if (!o.plaintext.equals(pt)) failures.push('open: returned altered plaintext');
@@ -90,7 +91,7 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
       const r = uv.unprotectSecretKey(mutate(prot), { kek: Buffer.alloc(32, 1) }, uv.Kind.KemSecretKey);
       if (!r.key.key.equals(kem.key)) failures.push('unprotect: altered key returned');
     });
-    guard('rewrap', () => { uv.rewrap(mutate(env), { using: [kem], add: [other.publicKey] }); });
+    guard('rewrap', () => { uv.rewrap(mutate(i % 3 ? env : env1), { using: [kem], add: [other.publicKey] }); });
   }
   return { runs: iterations, failures };
 }
