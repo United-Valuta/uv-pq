@@ -143,6 +143,20 @@ fn main() {
     all &= measure("AES-GCM unwrap: tag error first byte vs last byte", n * 4,
         || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&f)).is_err()); },
         || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&l)).is_err()); });
+    // Diagnostics for class 3 (x86 showed t = 10.28 / 6.52, sign opposite to an early exit):
+    // same classes in swapped order, a middle byte, and an A/A control (identical inputs).
+    let mut m = sealed.clone();
+    m[40] ^= 1;
+    let f2 = f.clone();
+    all &= measure("AES-GCM unwrap (diag): tag error last byte vs first byte", n * 4,
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&l)).is_err()); },
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&f)).is_err()); });
+    all &= measure("AES-GCM unwrap (diag): tag error first byte vs middle byte", n * 4,
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&f)).is_err()); },
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&m)).is_err()); });
+    all &= measure("AES-GCM unwrap (diag): A/A control, first byte vs a copy of it", n * 4,
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&f)).is_err()); },
+        || { black_box(aes_gcm_open(&key, &[0u8; 12], &aad, black_box(&f2)).is_err()); });
 
     let (ssk, spk) = sig::generate(SIG_MLDSA65_ED25519).unwrap();
     let s = sig::sign(SIG_MLDSA65_ED25519, &ssk, b"ct", b"m").unwrap();
