@@ -15,7 +15,7 @@ UV-PQ is a protocol, object format, API and key-management layer. It defines
 from an audited, maintained implementation (§10).
 
 1. **Hybrid always.** Every public-key operation combines a NIST post-quantum
-   algorithm with a mature classical one (X25519 / Ed25519). An attacker must
+   algorithm with a mature classical one (X25519 / P-384 / Ed25519). An attacker must
    break both.
 2. **One suite id per role, bound everywhere.** No per-field negotiation inside
    an object. The suite id is in the header and is input to every KDF and
@@ -43,7 +43,7 @@ from an audited, maintained implementation (§10).
 | Role | Id | Name | Components | Status |
 |---|---|---|---|---|
 | KEM | `0x0001` | `UVPQ-KEM-XWING` | X-Wing = ML-KEM-768 (FIPS 203) + X25519, SHA3-256 combiner (draft-connolly-cfrg-xwing-kem-11) | v1 default |
-| KEM | `0x0002` | reserved | ML-KEM-1024 + X25519 | refused in v1 |
+| KEM | `0x0002` | `UVPQ-KEM-MLKEM1024-P384` | MLKEM1024-P384 = ML-KEM-1024 (FIPS 203, category 5) + P-384 (SP 800-186), CG framework, SHA3-256 C2PRI combiner (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3) | v1 since 0.1.0-preview.3, `LONG_LIVED` profile (pk 1665 B, ct 1665 B) |
 | SIG | `0x0101` | `UVPQ-SIG-MLDSA65-ED25519` | ML-DSA-65 (FIPS 204) + Ed25519 | v1 default |
 | SIG | `0x0102` | `UVPQ-SIG-MLDSA87-ED25519` | ML-DSA-87 + Ed25519 | v1, high assurance |
 | SIG | `0x0103` | `UVPQ-SIG-SLHDSA128S-ED25519` | SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519 | v1, roots / release signing |
@@ -51,8 +51,33 @@ from an audited, maintained implementation (§10).
 | AEAD | `0x0201` | `UVPQ-AEAD-AES256GCM-STREAM64K` | AES-256-GCM, STREAM, 64 KiB | v1 default |
 | AEAD | `0x0202` | reserved | XChaCha20-Poly1305 STREAM | refused until native backends ship it |
 
-Default Policy: KEM {`0x0001`}, SIG {`0x0101`,`0x0102`,`0x0103`}, AEAD {`0x0201`}.
+Default Policy: KEM {`0x0001`,`0x0002`}, SIG {`0x0101`,`0x0102`,`0x0103`,`0x0104`}, AEAD {`0x0201`}.
 Applications SHOULD narrow it (e.g. release verification: SIG {`0x0103`} only).
+
+History of `0x0002`: until 0.1.0-preview.2 the id was *reserved* as "ML-KEM-1024 + X25519" and
+refused by every implementation. That reservation had no standard behind it (no concrete instance,
+label or test vectors exists anywhere), so it was corrected before any object could carry the id:
+`0x0002` is MLKEM1024-P384 (§5.1.2). No object with the old meaning was ever accepted, so §11
+("ids are never reused") is not broken.
+
+### 3.1 Profiles
+
+A profile names a whole choice of suites for a purpose, so callers choose *what a key is for*
+instead of algorithms. Profiles are an API convenience: they add no wire format and are not
+negotiated. Existing defaults are unchanged (`generateKemKey()` / `generate_kem_key()` stay
+X-Wing; signature generation always takes an explicit suite), so no existing caller changes
+suite silently.
+
+| Profile | KEM | SIG | Roots of trust | Use for |
+|---|---|---|---|---|
+| `LONG_LIVED` | `0x0002` MLKEM1024-P384 | `0x0102` ML-DSA-87 + Ed25519 | `0x0104` SLH-DSA-SHA2-256s + Ed25519 (option) | data at rest, backups, mail store, cloud objects, rotation statements, identity/authority keys |
+| `INTERACTIVE` | `0x0001` X-Wing | `0x0101` ML-DSA-65 + Ed25519 | (use `LONG_LIVED`) | sessions, chat messages, tokens, short-lived and size-sensitive data |
+
+Data that must stay confidential for a long time is the part exposed to harvest-now-decrypt-later,
+so it gets the category-5 KEM; moving existing objects is a `rewrap` (§7.1) and leaves the payload
+untouched. API: TS `Profile`, `profileSuites()`, `generateKemKeyForProfile()`,
+`generateSigKeyForProfile(profile, { root })`; Rust `Profile`, `generate_kem_key_for()`,
+`generate_sig_key_for(profile, root)`; C ABI `uvpq_kem_generate_suite(suite, ...)`.
 
 Why these choices:
 - **X-Wing** is a published, analysed hybrid KEM with a fixed combiner and test
@@ -79,8 +104,8 @@ Every UV-PQ object starts with an 8-byte header:
 
 | kind | Object |
 |---|---|
-| `0x01` | KEM public key — body `bytes(pk)` (X-Wing: 1216 B = ML-KEM-768 ek 1184 ‖ X25519 32) |
-| `0x02` | KEM secret key — body `bytes(sk)` (X-Wing: 32-byte seed) |
+| `0x01` | KEM public key — body `bytes(pk)` (X-Wing: 1216 B = ML-KEM-768 ek 1184 ‖ X25519 32; MLKEM1024-P384: 1665 B = ML-KEM-1024 ek 1568 ‖ P-384 SEC1 uncompressed point 97) |
+| `0x02` | KEM secret key — body `bytes(sk)` (X-Wing and MLKEM1024-P384: 32-byte seed) |
 | `0x03` | SIG public key — body `bytes(pqPk || ed25519Pk)` |
 | `0x04` | SIG secret key — body `bytes(pqSecret || ed25519Seed)`; ML-DSA: 32-byte ξ, SLH-DSA: 64-byte sk |
 | `0x10` | Envelope (§6) |
@@ -100,13 +125,40 @@ for TS this remains a known gap (attack-lab F-10).
 
 ## 5. Primitives as used
 
-### 5.1 Hybrid KEM (X-Wing)
+### 5.1 Hybrid KEMs
+
+#### 5.1.1 `0x0001` X-Wing
 Exactly as draft-connolly-cfrg-xwing-kem-11 §5:
 `expand(sk) = SHAKE256(sk, 96)`; ML-KEM-768 `KeyGen_internal(d=e[0:32], z=e[32:64])`;
 X25519 secret `e[64:96]`; `ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || 0x5c2e2f2f5e5c)`;
 `ct = ct_M (1088) || ct_X (32)`.
 UV addition: an all-zero X25519 output (low-order point) is rejected (RFC 7748 §6.1).
 This only changes behaviour for malicious inputs.
+
+#### 5.1.2 `0x0002` MLKEM1024-P384
+Exactly as **draft-irtf-cfrg-concrete-hybrid-kems-04** §4.3 (Connolly & Barnes, 6 July 2026), i.e. the
+**CG framework** of **draft-irtf-cfrg-hybrid-kems-12** §5.5 with Group_T = P-384, KEM_PQ = ML-KEM-1024,
+PRG = SHAKE256, KDF = SHA3-256, Label = `"MLKEM1024-P384"` (`4d4c4b454d313032342d50333834`):
+
+- `e = SHAKE256(sk, 112)`; ML-KEM-1024 `KeyGen_internal(d = e[0:32], z = e[32:64])`;
+  P-384 scalar `k = RandomScalar(e[64:112])` = OS2IP of the 48 bytes, rejected if `0` or `>= n`
+  (with Nseed = Nscalar = 48 there is no second candidate: rejection is an error, probability < 2^-192).
+- `pk = ek_PQ (1568) || ek_T (97)`, `ek_T = k·G` as a SEC1 uncompressed point.
+- Encaps: `(ss_PQ, ct_PQ) = ML-KEM-1024.Encaps(ek_PQ)`; ephemeral `k_E = RandomScalar(random(48))`;
+  `ct_T = k_E·G`; `ss_T` = X coordinate (48 B) of `k_E·ek_T`.
+- `ss = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384")`; `ct = ct_PQ (1568) || ct_T (97)`.
+- Decaps recomputes from the seed; the ML-KEM part rejects implicitly (FIPS 203). A P-384 element
+  that is not an uncompressed SEC1 point on the curve is rejected explicitly (`KEM` error); this
+  depends only on public data (hybrid-kems-12 §4.2).
+- Deterministic encapsulation for test vectors: randomness = `m (32) || P-384 seed (48)` (80 B).
+
+The draft is an Internet-Draft, **not an RFC**: the construction, label or vectors can still change
+before publication. UV-PQ pins revision **-04** and its Appendix B.3 vectors
+(`vectors/mlkem1024-p384-draft04-vectors.json`, all 10 must pass). If the published RFC differs in
+any byte, it gets a **new** KEM suite id and stored data moves with `rewrap` (§7.1); `0x0002` keeps
+the -04 meaning. The same object is registered as HPKE KEM `0x0051` in draft-ietf-hpke-pq-05 and uses
+the curve/level pairing of TLS SecP384r1MLKEM1024 (RFC 10024); UV-PQ does not claim interoperability
+with either until it has been cross-checked.
 
 ### 5.2 Hybrid signatures
 Message representative (same shape as draft-ietf-lamps-pq-composite-sigs, UV prefix):
@@ -221,7 +273,10 @@ until PQ/composite WebPKI certificates are deployable. Migration of UV's own ser
 | Dart, Kotlin | liboqs FFI/JNI (as UVChat) or Rust core bindings | PLANNED |
 
 Every implementation MUST pass `vectors/xwing-draft11-vector1.json`,
-`vectors/liboqs-0.16.0-crosscheck.json` and `vectors/uvpq-v1-vectors.json`.
+`vectors/mlkem1024-p384-draft04-vectors.json`, `vectors/liboqs-0.16.0-crosscheck.json` and
+`vectors/uvpq-v1-vectors.json`. (TS checks the MLKEM1024-P384 vectors by key generation, the P-384
+half of the ciphertext and decapsulation, because OpenSSL's ML-KEM has no derandomized Encaps; the
+Rust core also checks deterministic encapsulation byte for byte.)
 
 ## 11. Versioning
 A change to any byte layout, label, or derivation is a new `version` (header

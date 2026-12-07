@@ -4,17 +4,19 @@ UV-PQ contains **no implementation of any cryptographic primitive**. It calls:
 
 | Library | Version (measured 2026-12-07) | Source | Used for | Audit / standing |
 |---|---|---|---|---|
-| OpenSSL (bundled in Node.js) | 3.5.7, Node 24.19.0 | nodejs.org official Windows build | ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s/256s, X25519, Ed25519, AES-256-GCM, SHA-2/3, SHAKE, HKDF, Argon2id | OpenSSL 3.5 is an LTS release; its PQ code is maintained by the OpenSSL project. FIPS-provider validation of the PQ algorithms is not claimed here. |
+| OpenSSL (bundled in Node.js) | 3.5.7, Node 24.19.0 | nodejs.org official Windows build | ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s/256s, X25519, P-384 ECDH (`createECDH('secp384r1')`), Ed25519, AES-256-GCM, SHA-2/3, SHAKE, HKDF, Argon2id | OpenSSL 3.5 is an LTS release; its PQ code is maintained by the OpenSSL project. FIPS-provider validation of the PQ algorithms is not claimed here. |
 | liboqs (Open Quantum Safe) | 0.16.0, commit `5a1a854b0dc9f2141bdc771c555ee60c37950183` | built from the official liboqs 0.16.0 tag (tag commit verified before build); the same build UV's messaging app uses | cross-check only (and UVChat's production FFI) | Linux Foundation PQCA project; ML-KEM from mlkem-native, ML-DSA from mldsa-native (formally verified components in parts). Windows test DLL sha256 `acf9cc37dd956e00591fe125c7b1e1b759e1bcf2f2ed5d0d4f00983838da6af3`. |
 | X-Wing test vector | draft-connolly-cfrg-xwing-kem-11, Appendix C, vector 1 | ietf.org archive, retrieved 2026-12-07 | KAT for the hybrid KEM | IETF draft (code components under the IETF Trust licence) |
+| MLKEM1024-P384 test vectors | draft-irtf-cfrg-concrete-hybrid-kems-04, Appendix B.3, all 10 vectors | https://www.ietf.org/archive/id/draft-irtf-cfrg-concrete-hybrid-kems-04.txt, retrieved 2026-12-07 | KAT for KEM suite `0x0002` | IRTF/CFRG Internet-Draft, not an RFC; can change before publication (code components under the IETF Trust licence) |
 
 Rust core (`rust/uvpq`, built 2026-12-07 with Rust 1.100.1, `stable-x86_64-pc-windows-gnu`,
 installer sha256 verified). Versions pinned with `=` in `Cargo.toml`; exact checksums in `Cargo.lock`
-(98 crates in total including the FFI/JNI layer, all from crates.io):
+(110 crates in total including the FFI/JNI layer, all from crates.io):
 
 | Crate | Version | Cargo.lock checksum (prefix) | Used for |
 |---|---|---|---|
-| `ml-kem` | 0.3.4 | `84ca78b66f46050d` | ML-KEM-768 (FIPS 203) inside X-Wing |
+| `ml-kem` | 0.3.4 | `84ca78b66f46050d` | ML-KEM-768 (FIPS 203) inside X-Wing, ML-KEM-1024 inside MLKEM1024-P384 |
+| `p384` (features `ecdh`, `alloc`; default features off) | 0.14.0 | `d17b851e6b3e378a` | P-384 group (RandomScalar range check, scalar multiplication, SEC1 encoding) inside MLKEM1024-P384. Added 2026-12-07 with `elliptic-curve` 0.14.3 (`900f37e7e18d74a2`), `primeorder` 0.14.0, `primefield` 0.14.0, `crypto-bigint` 0.7.12, `sec1` 0.8.1, `ff`/`group` 0.14.0. **Audit status: UNVERIFIED.** |
 | `ml-dsa` | 0.1.2 | `6f6d49c3f3f0e10e` | ML-DSA-65/87 (FIPS 204) |
 | `slh-dsa` | 0.2.0 | `0dd7976c8380341e` | SLH-DSA-SHA2-128s and -256s (FIPS 205) |
 | `x25519-dalek` / `curve25519-dalek` | 3.0.0 / 5.1.0 | `e7e8131a03190127` / `94c1aa5a9b7626ed` | X25519 |
@@ -28,9 +30,10 @@ installer sha256 verified). Versions pinned with `=` in `Cargo.toml`; exact chec
 | Dart `ffi` package (only `dart/uvpq`) | ^2.1.4 (from local pub cache) | `dart/uvpq/pubspec.lock`, not committed | native memory for the Dart binding; no cryptography |
 
 Status of these crates, stated honestly: they are maintained by the RustCrypto / dalek
-projects. `ml-dsa` and `slh-dsa` are pre-1.0. UV has **not** verified whether any of them
+projects. `ml-dsa`, `slh-dsa` and `p384` are pre-1.0. UV has **not** verified whether any of them
 has had an independent audit; treat that as unknown until checked against the projects'
-own audit pages. Correctness here is shown only by our tests: the IETF X-Wing vector,
+own audit pages. Correctness here is shown only by our tests: the IETF X-Wing vector, the 10
+MLKEM1024-P384 vectors of concrete-hybrid-kems-04 Appendix B.3 (including deterministic encapsulation),
 all 20 liboqs 0.16.0 cases (ML-KEM-768/1024 keygen+encaps+decaps, ML-DSA-65/87 keygen+verify,
 SLH-DSA verify), every UV-PQ v1 vector, and byte-level interop with the TS reference.
 

@@ -2,7 +2,7 @@
 
 Hybrid post-quantum envelope encryption, signatures and key rotation for Node.js.
 **Built on NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), always combined with
-X25519/Ed25519. Preview `0.1.0-preview.x`; not yet independently audited.** No primitive is
+X25519, P-384 or Ed25519. Preview `0.1.0-preview.x`; not yet independently audited.** No primitive is
 implemented here: everything runs on Node's OpenSSL 3.5. Zero runtime dependencies.
 
 ```
@@ -13,6 +13,7 @@ npm install uvpq      # Node >= 24.7
 import { generateKemKey, generateSigKey, SigSuite, seal, open, sign, verify } from 'uvpq';
 
 const alice = generateKemKey();                         // X-Wing (ML-KEM-768 + X25519)
+// data at rest / backups: generateKemKeyForProfile(Profile.LONG_LIVED) -> MLKEM1024-P384 (ML-KEM-1024 + P-384)
 const signer = generateSigKey(SigSuite.MLDSA65_ED25519); // ML-DSA-65 + Ed25519, both must verify
 const env = seal(Buffer.from('hello'), { context: 'my-app/message', recipients: [alice.publicKey], signer });
 const { plaintext } = open(env, { context: 'my-app/message', keys: [alice], signers: [signer.publicKey], requireSignature: true });

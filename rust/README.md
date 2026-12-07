@@ -1,7 +1,7 @@
 # UV-PQ Rust core
 
 Status: **built and tested locally (2026-12-07); not published, not externally audited.**
-Built on NIST FIPS 203/204/205 via RustCrypto, always hybrid with X25519/Ed25519.
+Built on NIST FIPS 203/204/205 via RustCrypto, always hybrid with X25519, P-384 or Ed25519.
 No primitive is implemented here: the crate does protocol, encoding and key management only.
 
 ## What is in `uvpq/`
@@ -10,7 +10,9 @@ No primitive is implemented here: the crate does protocol, encoding and key mana
 | `encoding` | §2 | strict big-endian Writer/Reader, 64 MiB field ceiling |
 | `suites` | §3 | suite ids, `Policy` allow-list (unknown → `SUITE`, not allowed → `POLICY`) |
 | `primitives` | — | thin wrappers: SHA3-256, SHA-512, SHAKE256, HKDF-SHA-512, AES-256-GCM, CSPRNG |
-| `kem` | §5.1 | X-Wing (draft-11) + UV low-order X25519 refusal |
+| `kem` | §5.1.1 | X-Wing (draft-11) + UV low-order X25519 refusal |
+| `mlkem1024_p384` | §5.1.2 | MLKEM1024-P384 (concrete-hybrid-kems-04, CG framework), P-384 via RustCrypto `p384` |
+| `kem_suite` | §3 | KEM suite id -> implementation dispatch |
 | `sig` | §5.2 | ML-DSA-65/87 or SLH-DSA-128s **and** Ed25519 (both must verify) |
 | `objects` | §4 | headers, key ids, key objects, detached signatures |
 | `envelope` | §6 | multi-recipient seal/open, 64 KiB STREAM, optional hidden signature, rewrap |
@@ -24,6 +26,9 @@ reference (`Error::code()`).
 cargo test --release --workspace   # tests/vectors.rs + tests/fuzz.rs
 ```
 - `xwing_draft11_vector`: IETF keygen, deterministic encaps (eseed) and decaps match byte for byte.
+- `mlkem1024_p384_draft04_vectors`: all 10 Appendix B.3 vectors: keygen, deterministic encaps
+  (randomness = m || P-384 seed) and decaps byte for byte. `mlkem1024_p384_roundtrip_and_rejections`,
+  `profiles_and_suite_0002_objects`: off-curve/non-uncompressed points rejected, profiles, policy refusal.
 - `liboqs_crosscheck`: all 20 liboqs 0.16.0 cases (ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA).
 - `uvpq_v1_signatures` / `uvpq_v1_envelopes`: every vector made by the TS reference decodes,
   verifies and opens. Wrong context, a tampered byte and rewrap (payload untouched, old key refused) are also checked.
