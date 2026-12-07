@@ -5,11 +5,13 @@
 //!   2. AES-GCM unwrap: tag wrong in first vs last byte.
 //!   3. Hybrid verify: PQ part broken vs Ed25519 part broken (no short-circuit allowed).
 //!   4. X25519 inside decaps: two different valid ciphertexts (secret-independent).
+//!   5. Decaps under two different secret keys (each with its own valid ciphertext): key-independent.
+//!   6. Envelope open: payload tag error in the first vs the last chunk byte (DEK check added after F-02).
 
 use std::hint::black_box;
 use std::time::Instant;
 use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, random};
-use uvpq::{kem, sig, SIG_MLDSA65_ED25519};
+use uvpq::{kem, open, seal, sig, OpenOptions, Policy, SealOptions, SIG_MLDSA65_ED25519};
 
 fn welch(a: &[f64], b: &[f64]) -> f64 {
     let m = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
@@ -75,5 +77,21 @@ fn main() {
     all &= measure("hybrid verify: PQ part broken vs Ed25519 part broken", n / 3,
         || { black_box(sig::verify(SIG_MLDSA65_ED25519, &spk, b"ct", b"m", black_box(&pq_broken))); },
         || { black_box(sig::verify(SIG_MLDSA65_ED25519, &spk, b"ct", b"m", black_box(&ed_broken))); });
+    let (sk2, pk2) = kem::generate();
+    let (_, ct_b) = kem::encapsulate(&pk2).unwrap();
+    all &= measure("X-Wing decaps under two different secret keys", n,
+        || { black_box(kem::decapsulate(black_box(&ct), &sk[..]).unwrap()); },
+        || { black_box(kem::decapsulate(black_box(&ct_b), &sk2[..]).unwrap()); });
+
+    let rk = uvpq::generate_kem_key();
+    let env = seal(&[7u8; 1000], &SealOptions { context: "ct/env", recipients: &[rk.public_key.clone()], signer: None }).unwrap();
+    let (mut e_first, mut e_last) = (env.clone(), env.clone());
+    let tail = env.len() - 1;
+    e_first[tail - 1015] ^= 1; // inside the payload ciphertext, near its start
+    e_last[tail] ^= 1; // last tag byte
+    let o = OpenOptions { context: "ct/env", keys: &[&rk], signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() };
+    all &= measure("envelope open: payload error near start vs last tag byte", n / 3,
+        || { black_box(open(black_box(&e_first), &o).is_err()); },
+        || { black_box(open(black_box(&e_last), &o).is_err()); });
     println!("{}", if all { "no gross timing differences found (indicative only)" } else { "at least one check needs investigation" });
 }
