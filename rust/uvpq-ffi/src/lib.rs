@@ -154,7 +154,10 @@ impl<T> Code<T> for Result<T, Error> {
 /// NUL-terminated version/status string (static; do not free).
 #[unsafe(no_mangle)]
 pub extern "C" fn uvpq_version() -> *const std::ffi::c_char {
-    c"UV-PQ v1 / uvpq-ffi 0.1.0-preview.1 (RustCrypto; NIST FIPS 203/204/205 hybrid; not yet externally audited)".as_ptr()
+    // Version comes from Cargo.toml so the string cannot drift from the crate version.
+    concat!("UV-PQ v1 / uvpq-ffi ", env!("CARGO_PKG_VERSION"), " (RustCrypto; NIST FIPS 203/204/205 hybrid; not yet externally audited)\0")
+        .as_ptr()
+        .cast()
 }
 
 /// Generate an X-Wing KEM key pair as UV-PQ objects.
