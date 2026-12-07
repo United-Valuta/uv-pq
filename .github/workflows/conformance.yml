@@ -1,6 +1,9 @@
 # UV-PQ standards conformance and differential interop (lane J).
 # - Crucible (symbolicsoft/crucible) ML-KEM / ML-DSA batteries against the Rust core's backends.
 #   Crucible has no LICENSE file: it is cloned and built here at a pinned commit, never vendored.
+# - Wycheproof (C2SP, Apache-2.0) ML-KEM / ML-DSA vectors, and NIST ACVP vectors (usnistgov/ACVP-Server,
+#   no LICENSE file, NIST software notice in its README: clone-only, never vendored) for ML-KEM,
+#   ML-DSA and SLH-DSA (SHA2-128s/256s), both fetched at pinned commits.
 # - Differential checks of raw ML-KEM / ML-DSA (not the UV-PQ envelope) against liboqs (built from
 #   a pinned tag), Go crypto/mlkem and OpenSSL 3.5 (Node 24 and, if new enough, the runner's CLI).
 # Every job fails on a mismatch. Throwaway random keys only; no secrets.
@@ -31,6 +34,7 @@ env:
   LIBOQS_TAG: '0.16.0'
   LIBOQS_COMMIT: 5a1a854b0dc9f2141bdc771c555ee60c37950183
   WYCHEPROOF_COMMIT: c0cfeee0654850a5f407628a00381e6e685227cd # C2SP/wycheproof main, 2026-11-29 (Apache-2.0)
+  ACVP_COMMIT: c719d09ba78c58c8a2083f0967c23fafb2e088bc # usnistgov/ACVP-Server master, 2026-12-01 "RELEASE/v1.1.0.44"
 
 jobs:
   crucible:
@@ -76,7 +80,7 @@ jobs:
           if-no-files-found: ignore
 
   wycheproof:
-    name: Wycheproof ML-KEM / ML-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2
+    name: Wycheproof ML-KEM (decaps, encaps, keygen, semi-expanded) / ML-DSA (verify, sign) vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +94,35 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: Run vectors
         working-directory: rust
-        run: cargo run --release --locked --example wycheproof -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "Wycheproof C2SP/wycheproof@$WYCHEPROOF_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --release --locked --example wycheproof -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  acvp:
+    name: NIST ACVP ML-KEM / ML-DSA / SLH-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 / slh-dsa 0.2.0
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Fetch the ACVP-Server vector sets at the pinned commit (sparse, not vendored)
+        run: |
+          git init -q "$RUNNER_TEMP/acvp"
+          cd "$RUNNER_TEMP/acvp"
+          git remote add origin https://github.com/usnistgov/ACVP-Server
+          git sparse-checkout set --no-cone $(for d in ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-KEM-encapDecap-FIPS203-tr1             ML-DSA-keyGen-FIPS204 ML-DSA-sigGen-FIPS204 ML-DSA-sigGen-FIPS204-tr1 ML-DSA-sigVer-FIPS204             SLH-DSA-keyGen-FIPS205 SLH-DSA-sigGen-FIPS205 SLH-DSA-sigGen-FIPS205-tr1 SLH-DSA-sigVer-FIPS205 SLH-DSA-sigVer-FIPS205-tr1; do
+              echo "/gen-val/json-files/$d/internalProjection.json"; done)
+          git fetch -q --depth 1 --filter=blob:none origin "$ACVP_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ACVP_COMMIT"
+          du -sh gen-val/json-files
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --locked --example acvp
+      - name: Run vectors
+        run: |
+          echo "NIST ACVP usnistgov/ACVP-Server@$ACVP_COMMIT (internalProjection.json per vector set)" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$GITHUB_WORKSPACE/rust/target/release/examples/acvp" "$RUNNER_TEMP/acvp/gen-val/json-files" | tee -a "$GITHUB_STEP_SUMMARY"
 
   liboqs:
     name: liboqs 0.16.0 <-> Rust core and OpenSSL 3.5 (raw ML-KEM / ML-DSA / SLH-DSA)
