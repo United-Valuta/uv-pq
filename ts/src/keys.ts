@@ -2,12 +2,12 @@
 // See SPEC.md §7 and §8.
 
 import * as nc from 'node:crypto';
-import { Reader, UvPqError, Writer, utf8 } from './encoding.ts';
+import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
 import { AeadSuite, DEFAULT_POLICY, Kind, requireAead, requireSig } from './suites.ts';
 import { aesGcmOpen, aesGcmSeal, hkdf, randomBytes, wipe } from './primitives.ts';
 import type { PublicKey, SecretKey } from './objects.ts';
-import { decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, readHeader, sign, verify, writeHeader } from './objects.ts';
+import { decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, parseSignature, readHeader, signInternal, verifyInternal, writeHeader } from './objects.ts';
 
 // ---- protected secret keys -------------------------------------------------
 
@@ -22,6 +22,15 @@ export interface Argon2Params {
 /** OWASP-style interactive minimum; servers should raise memoryKiB. */
 export const DEFAULT_ARGON2: Argon2Params = { memoryKiB: 64 * 1024, passes: 3, parallelism: 1 };
 const ARGON2_MIN: Argon2Params = { memoryKiB: 19 * 1024, passes: 2, parallelism: 1 };
+// Upper bounds: parameters are read from the blob before its tag can be checked, so they cap
+// the work a crafted blob can force (attack-lab F-09). Same range in every implementation.
+const ARGON2_MAX: Argon2Params = { memoryKiB: 1024 * 1024, passes: 10, parallelism: 8 };
+
+function argon2InRange(p: Argon2Params): boolean {
+  const ok = (v: number, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
+  return ok(p.memoryKiB, ARGON2_MIN.memoryKiB, ARGON2_MAX.memoryKiB) && ok(p.passes, ARGON2_MIN.passes, ARGON2_MAX.passes) &&
+    ok(p.parallelism, ARGON2_MIN.parallelism, ARGON2_MAX.parallelism);
+}
 
 function argon2(pass: Uint8Array, salt: Uint8Array, p: Argon2Params): Buffer {
   return Buffer.from(nc.argon2Sync('argon2id', {
@@ -45,11 +54,12 @@ export function protectSecretKey(sk: SecretKey, protector: Protector, label = ''
     key = hkdf(protector.kek, salt, PROTECT_INFO, 32);
   } else {
     const p = protector.argon2 ?? DEFAULT_ARGON2;
+    if (!argon2InRange(p)) throw new UvPqError('POLICY', 'Argon2id parameters out of range');
     const salt = randomBytes(16);
     w.u8(ProtectMethod.Argon2id).u32(p.memoryKiB).u32(p.passes).u32(p.parallelism).raw(salt);
     key = argon2(utf8(protector.passphrase), salt, p);
   }
-  w.short(utf8(label));
+  w.short(contextBytes(label));
   const nonce = randomBytes(12);
   w.raw(nonce);
   const aad = w.done();
@@ -67,19 +77,17 @@ export function unprotectSecretKey(blob: Uint8Array, protector: Protector, kind:
   let key: Buffer;
   if (method === ProtectMethod.Kek) {
     if (!('kek' in protector)) throw new UvPqError('KEY', 'blob needs a KEK');
+    if (protector.kek.length !== 32) throw new UvPqError('KEY', 'KEK must be 32 bytes');
     key = hkdf(protector.kek, r.raw(32), PROTECT_INFO, 32);
   } else if (method === ProtectMethod.Argon2id) {
     if (!('passphrase' in protector)) throw new UvPqError('KEY', 'blob needs a passphrase');
     const p: Argon2Params = { memoryKiB: r.u32(), passes: r.u32(), parallelism: r.u32() };
-    if (p.memoryKiB < ARGON2_MIN.memoryKiB || p.passes < ARGON2_MIN.passes || p.parallelism < 1 ||
-        p.memoryKiB > 4 * 1024 * 1024 || p.passes > 64 || p.parallelism > 64) {
-      throw new UvPqError('POLICY', 'Argon2id parameters out of range');
-    }
+    if (!argon2InRange(p)) throw new UvPqError('POLICY', 'Argon2id parameters out of range');
     key = argon2(utf8(protector.passphrase), r.raw(16), p);
   } else {
     throw new UvPqError('DECODE', 'unknown protection method');
   }
-  const label = r.short().toString('utf8');
+  const label = decodeUtf8Strict(r.short());
   const nonce = r.raw(12);
   const aad = Buffer.from(blob).subarray(0, r.offset);
   const ct = r.bytes();
@@ -128,14 +136,15 @@ export function issueRotation(args: {
 }): Buffer {
   if (args.oldKey.kind !== args.newKey.kind) throw new UvPqError('KEY', 'old/new key kind differ');
   if (!Object.values(RotationReason).includes(args.reason as 1 | 2 | 3)) throw new UvPqError('ENCODE', 'reason');
+  if (args.oldKeyNotAfterMs < args.issuedAtMs) throw new UvPqError('ENCODE', 'oldKeyNotAfterMs before issuedAtMs');
   const oldEnc = encodePublicKey(args.oldKey);
   const newEnc = encodePublicKey(args.newKey);
   const tbs = rotationTbs(oldEnc, newEnc, args.issuedAtMs, args.oldKeyNotAfterMs, args.reason);
-  const authSig = sign(args.authority, ROTATION_CTX, tbs);
+  const authSig = signInternal(args.authority, ROTATION_CTX, tbs);
   let pop: Buffer = Buffer.alloc(0);
   if (args.newKey.kind === Kind.SigPublicKey) {
     if (!args.newSecret || !args.newSecret.publicKey.kid.equals(args.newKey.kid)) throw new UvPqError('KEY', 'new signing key must sign the rotation');
-    pop = sign(args.newSecret, ROTATION_CTX, tbs);
+    pop = signInternal(args.newSecret, ROTATION_CTX, tbs);
   }
   return writeHeader(new Writer(), Kind.RotationStatement, args.authority.suite)
     .raw(tbs)
@@ -158,12 +167,17 @@ export function verifyRotation(stmt: Uint8Array, authority: PublicKey, policy: P
   const authSig = r.bytes();
   const pop = r.bytes();
   r.end();
+  // Validation gaps found by the attack lab (F-07): reason range, time order, and the
+  // unsigned header suite must match the authority signature's suite.
+  if (!Object.values(RotationReason).includes(reason as 1 | 2 | 3)) throw new UvPqError('DECODE', 'rotation reason');
+  if (oldKeyNotAfterMs < issuedAtMs) throw new UvPqError('DECODE', 'oldKeyNotAfterMs before issuedAtMs');
+  if (parseSignature(authSig, policy).suite !== h.suite) throw new UvPqError('DECODE', 'header suite does not match authority signature');
   const kindOf = (enc: Buffer) => (enc[5] === Kind.SigPublicKey ? Kind.SigPublicKey : Kind.KemPublicKey);
   const oldKey = decodePublicKey(oldEnc, kindOf(oldEnc), policy);
   const newKey = decodePublicKey(newEnc, kindOf(newEnc), policy);
   if (oldKey.kind !== newKey.kind) throw new UvPqError('DECODE', 'old/new key kind differ');
-  if (!verify(authority, ROTATION_CTX, tbs, authSig, policy)) throw new UvPqError('BAD_SIGNATURE', 'rotation not signed by authority');
-  if (newKey.kind === Kind.SigPublicKey && !verify(newKey, ROTATION_CTX, tbs, pop, policy)) {
+  if (!verifyInternal(authority, ROTATION_CTX, tbs, authSig, policy)) throw new UvPqError('BAD_SIGNATURE', 'rotation not signed by authority');
+  if (newKey.kind === Kind.SigPublicKey && !verifyInternal(newKey, ROTATION_CTX, tbs, pop, policy)) {
     throw new UvPqError('BAD_SIGNATURE', 'missing proof of possession of new key');
   }
   if (newKey.kind !== Kind.SigPublicKey && pop.length !== 0) throw new UvPqError('DECODE', 'unexpected proof');

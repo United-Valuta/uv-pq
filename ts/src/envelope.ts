@@ -10,13 +10,13 @@
 // Recipient stanzas are bound to the core but not to each other: that is
 // what lets rewrap() rotate recipient keys without touching the payload.
 
-import { Reader, UvPqError, Writer, utf8 } from './encoding.ts';
+import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
 import { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, requireAead, requireKem } from './suites.ts';
 import { aesGcmOpen, aesGcmSeal, hkdf, randomBytes, sha3_256, wipe } from './primitives.ts';
 import { XWING, xwingDecapsulate, xwingEncapsulate } from './kem.ts';
 import type { PublicKey, SecretKey } from './objects.ts';
-import { parseSignature, readHeader, sign, verify, writeHeader } from './objects.ts';
+import { parseSignature, readHeader, signInternal, verifyInternal, writeHeader } from './objects.ts';
 
 export const CHUNK_LOG2 = 16; // 64 KiB
 const MAX_RECIPIENTS = 1024;
@@ -24,12 +24,15 @@ const FLAG_SIGNED = 0x01;
 const WRAP_INFO = utf8('UVPQ-v1-WRAP\0');
 const PAYLOAD_INFO = utf8('UVPQ-v1-PAYLOAD\0');
 const ZERO_NONCE = Buffer.alloc(12);
+/** Envelope contexts are capped so that the seal signature context "uvpq-seal/" + context fits in 255 bytes. */
+export const MAX_CONTEXT_BYTES = 245;
 
 interface Core {
   aead: number;
   flags: number;
   chunkLog2: number;
   context: string;
+  contextBytes: Buffer;
   salt: Buffer;
   bytes: Buffer;
   hash: Buffer;
@@ -42,8 +45,9 @@ interface Stanza {
 }
 
 function encodeCore(aead: number, flags: number, context: string, salt: Buffer): Core {
-  const bytes = writeHeader(new Writer(), Kind.Envelope, aead).u8(flags).u8(CHUNK_LOG2).short(utf8(context)).raw(salt).done();
-  return { aead, flags, chunkLog2: CHUNK_LOG2, context, salt, bytes, hash: sha3_256(bytes) };
+  const ctx = contextBytes(context, MAX_CONTEXT_BYTES);
+  const bytes = writeHeader(new Writer(), Kind.Envelope, aead).u8(flags).u8(CHUNK_LOG2).short(ctx).raw(salt).done();
+  return { aead, flags, chunkLog2: CHUNK_LOG2, context, contextBytes: ctx, salt, bytes, hash: sha3_256(bytes) };
 }
 
 function stanzaAad(coreHash: Buffer, kemSuite: number, kid: Buffer): Buffer {
@@ -106,7 +110,7 @@ function encryptPayload(w: Writer, key: Buffer, data: Buffer): void {
 }
 
 export interface SealOptions {
-  /** Application context, e.g. "uvchat/attachment", "uv-mail/body", "uv-backup/archive". Max 255 bytes. */
+  /** Application context, e.g. "uvchat/attachment", "uv-mail/body", "uv-backup/archive". Max 245 bytes (UTF-8). */
   context: string;
   recipients: PublicKey[];
   /** Optional sender signature (sign-then-encrypt; the signature is hidden inside the ciphertext). */
@@ -121,7 +125,7 @@ export function seal(plaintext: Uint8Array, opts: SealOptions): Buffer {
   const stanzas = opts.recipients.map((r) => wrapFor(core, r, dek));
   let body: Buffer = Buffer.from(plaintext);
   if (opts.signer) {
-    const sig = sign(opts.signer, sealSigContext(opts.context), Buffer.concat([core.hash, body]));
+    const sig = signInternal(opts.signer, sealSigContext(opts.context), Buffer.concat([core.hash, body]));
     body = new Writer().bytes(sig).raw(body).done();
   }
   const w = new Writer().raw(core.bytes);
@@ -150,10 +154,12 @@ function parse(env: Uint8Array, policy: Policy): Parsed {
   if ((flags & ~FLAG_SIGNED) !== 0) throw new UvPqError('DECODE', 'unknown envelope flags');
   const chunkLog2 = r.u8();
   if (chunkLog2 !== CHUNK_LOG2) throw new UvPqError('DECODE', 'unsupported chunk size');
-  const context = r.short().toString('utf8');
+  const ctxRaw = Buffer.from(r.short());
+  if (ctxRaw.length > MAX_CONTEXT_BYTES) throw new UvPqError('DECODE', 'context too long');
+  const context = decodeUtf8Strict(ctxRaw);
   const salt = r.raw(32);
   const coreBytes = raw.subarray(0, r.offset);
-  const core: Core = { aead: h.suite, flags, chunkLog2, context, salt, bytes: Buffer.from(coreBytes), hash: sha3_256(coreBytes) };
+  const core: Core = { aead: h.suite, flags, chunkLog2, context, contextBytes: ctxRaw, salt, bytes: Buffer.from(coreBytes), hash: sha3_256(coreBytes) };
   const n = r.u16();
   if (n < 1 || n > MAX_RECIPIENTS) throw new UvPqError('DECODE', 'recipient count');
   const stanzas: Stanza[] = [];
@@ -169,15 +175,45 @@ function parse(env: Uint8Array, policy: Policy): Parsed {
   return { core, stanzas, payloadOffset: r.offset, raw };
 }
 
+// Stanzas are not authenticated as a set (SPEC §6), so a stanza for our kid may have been
+// injected by someone with write access to the stored envelope. Try every stanza that
+// matches one of our keys, skip any that fails to decapsulate/unwrap, and accept only a
+// data key that authenticates the first payload record (attack-lab F-02).
 function recoverDek(p: Parsed, keys: SecretKey[]): Buffer {
+  let matched = false;
   for (const k of keys) {
     if (k.kind !== Kind.KemSecretKey) continue;
     for (const s of p.stanzas) {
-      const dek = unwrapWith(p.core, s, k);
-      if (dek) return dek;
+      if (s.kemSuite !== k.suite || !s.kid.equals(k.publicKey.kid)) continue;
+      let dek: Buffer | null = null;
+      try {
+        dek = unwrapWith(p.core, s, k);
+      } catch {
+        dek = null; // e.g. low-order X25519 share in an injected stanza
+      }
+      if (!dek) continue;
+      matched = true;
+      if (dekOpensFirstRecord(p, dek)) return dek;
+      wipe(dek);
     }
   }
+  if (matched) throw new UvPqError('AUTH', 'payload authentication failed');
   throw new UvPqError('NO_KEY', 'no matching recipient key');
+}
+
+function dekOpensFirstRecord(p: Parsed, dek: Buffer): boolean {
+  const pk = payloadKey(dek, p.core);
+  try {
+    const r = new Reader(p.raw.subarray(p.payloadOffset));
+    if (r.remaining() === 0) return false;
+    const ct = r.bytes((1 << CHUNK_LOG2) + 16);
+    aesGcmOpen(pk, chunkNonce(0, r.remaining() === 0), Buffer.alloc(0), ct);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    wipe(pk);
+  }
 }
 
 function decryptPayload(p: Parsed, key: Buffer): Buffer {
@@ -204,7 +240,11 @@ export interface OpenOptions {
   keys: SecretKey[];
   /** Known sender keys. Required if the envelope is signed. */
   signers?: PublicKey[];
-  /** Refuse unsigned envelopes. */
+  /**
+   * Refuse unsigned envelopes. Defaults to true when `signers` is non-empty: naming the
+   * expected senders means "only accept it from them" (attack-lab F-04a). Pass false
+   * explicitly to accept both signed (by a listed signer) and unsigned envelopes.
+   */
   requireSignature?: boolean;
   policy?: Policy;
 }
@@ -218,9 +258,10 @@ export interface Opened {
 export function open(env: Uint8Array, opts: OpenOptions): Opened {
   const policy = opts.policy ?? DEFAULT_POLICY;
   const p = parse(env, policy);
-  if (p.core.context !== opts.context) throw new UvPqError('CONTEXT', 'envelope context mismatch');
+  if (!p.core.contextBytes.equals(contextBytes(opts.context, MAX_CONTEXT_BYTES))) throw new UvPqError('CONTEXT', 'envelope context mismatch');
   const signed = (p.core.flags & FLAG_SIGNED) !== 0;
-  if (opts.requireSignature && !signed) throw new UvPqError('UNSIGNED', 'signature required');
+  const requireSignature = opts.requireSignature ?? (opts.signers ?? []).length > 0;
+  if (requireSignature && !signed) throw new UvPqError('UNSIGNED', 'signature required');
   const dek = recoverDek(p, opts.keys);
   const pk = payloadKey(dek, p.core);
   let body: Buffer;
@@ -236,7 +277,7 @@ export function open(env: Uint8Array, opts: OpenOptions): Opened {
   const parsedSig = parseSignature(sigObj, policy);
   const signer = (opts.signers ?? []).find((s) => s.kid.equals(parsedSig.kid) && s.suite === parsedSig.suite);
   if (!signer) throw new UvPqError('SIGNER_UNKNOWN', 'envelope signed by an unknown key');
-  if (!verify(signer, sealSigContext(p.core.context), Buffer.concat([p.core.hash, plaintext]), sigObj, policy)) {
+  if (!verifyInternal(signer, sealSigContext(p.core.context), Buffer.concat([p.core.hash, plaintext]), sigObj, policy)) {
     throw new UvPqError('BAD_SIGNATURE', 'sender signature invalid');
   }
   return { plaintext, context: p.core.context, signer };

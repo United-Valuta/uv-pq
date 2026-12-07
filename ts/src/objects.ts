@@ -3,7 +3,7 @@
 // Header (8 bytes): "UVPQ" | u8 version=1 | u8 kind | u16 suite
 // Everything after the header is the kind-specific body (see SPEC.md §4).
 
-import { Reader, UvPqError, Writer, utf8 } from './encoding.ts';
+import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
 import { DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, requireKem, requireSig } from './suites.ts';
 import { sha3_256 } from './primitives.ts';
@@ -116,9 +116,22 @@ export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy
 // The context (e.g. "uv-auth/access-token", "uv-release/windows") is part of
 // what is signed, so a signature made for one purpose never verifies for another.
 
+// Contexts the library itself signs under. Public sign()/verify() refuse them, so an
+// application that signs caller-chosen (context, message) pairs cannot be turned into an
+// oracle for rotation statements or envelope signatures (SPEC §5.2, attack-lab F-08).
+const RESERVED_EXACT = new Set(['uvpq-rotation']);
+const RESERVED_PREFIX = ['uvpq-seal/'];
+const isReserved = (c: string) => RESERVED_EXACT.has(c) || RESERVED_PREFIX.some((p) => c.startsWith(p));
+
 export function sign(signer: SecretKey, context: string, message: Uint8Array): Buffer {
+  if (isReserved(context)) throw new UvPqError('CONTEXT', 'context is reserved for the library');
+  return signInternal(signer, context, message);
+}
+
+/** @internal library-reserved contexts (rotation, seal). */
+export function signInternal(signer: SecretKey, context: string, message: Uint8Array): Buffer {
   if (signer.kind !== Kind.SigSecretKey) throw new UvPqError('KEY', 'not a signature key');
-  const ctx = utf8(context);
+  const ctx = contextBytes(context);
   const sig = sigSign({ suite: signer.suite, secretKey: signer.key }, ctx, message);
   return writeHeader(new Writer(), Kind.Signature, signer.suite)
     .raw(signer.publicKey.kid)
@@ -131,6 +144,7 @@ export interface ParsedSignature {
   suite: number;
   kid: Buffer;
   context: string;
+  contextBytes: Buffer;
   signature: Buffer;
 }
 
@@ -139,11 +153,12 @@ export function parseSignature(buf: Uint8Array, policy: Policy = DEFAULT_POLICY)
   const h = readHeader(r, Kind.Signature);
   const p = requireSig(policy, h.suite);
   const kid = r.raw(16);
-  const context = r.short().toString('utf8');
+  const ctxRaw = r.short();
+  const context = decodeUtf8Strict(ctxRaw);
   const signature = r.bytes();
   r.end();
   if (signature.length !== p.pqSignatureBytes + ED25519_SIG_BYTES) throw new UvPqError('DECODE', 'signature length');
-  return { suite: h.suite, kid, context, signature };
+  return { suite: h.suite, kid, context, contextBytes: Buffer.from(ctxRaw), signature };
 }
 
 /**
@@ -152,9 +167,16 @@ export function parseSignature(buf: Uint8Array, policy: Policy = DEFAULT_POLICY)
  * any invalid signature; throws only for malformed/disallowed objects.
  */
 export function verify(signer: PublicKey, expectedContext: string, message: Uint8Array, sigObject: Uint8Array, policy: Policy = DEFAULT_POLICY): boolean {
+  if (isReserved(expectedContext)) throw new UvPqError('CONTEXT', 'context is reserved for the library');
+  return verifyInternal(signer, expectedContext, message, sigObject, policy);
+}
+
+/** @internal */
+export function verifyInternal(signer: PublicKey, expectedContext: string, message: Uint8Array, sigObject: Uint8Array, policy: Policy = DEFAULT_POLICY): boolean {
+  const expected = contextBytes(expectedContext);
   const s = parseSignature(sigObject, policy);
   if (signer.kind !== Kind.SigPublicKey) throw new UvPqError('KEY', 'not a signature public key');
   if (s.suite !== signer.suite || !s.kid.equals(signer.kid)) return false;
-  if (s.context !== expectedContext) return false;
-  return sigVerify(s.suite, signer.key, utf8(s.context), message, s.signature);
+  if (!s.contextBytes.equals(expected)) return false;
+  return sigVerify(s.suite, signer.key, s.contextBytes, message, s.signature);
 }

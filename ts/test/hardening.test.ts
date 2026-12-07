@@ -1,0 +1,111 @@
+// Regression tests for the 2026-12-07 attack-lab findings (research lane F).
+// Each test names the finding it pins down.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as nc from 'node:crypto';
+import * as uv from '../src/index.ts';
+import { Writer, utf8 } from '../src/encoding.ts';
+import { aesGcmSeal, hkdf, sha3_256 } from '../src/primitives.ts';
+import { xwingEncapsulate } from '../src/kem.ts';
+
+const code = (fn: () => unknown) => {
+  try {
+    fn();
+  } catch (e) {
+    return (e as uv.UvPqError).code;
+  }
+  return 'NO_ERROR';
+};
+
+// Build a stanza the way an attacker with write access (but no secret key) can: wrap any DEK for the victim's kid.
+function injectedStanza(coreBytes: Buffer, r: uv.PublicKey, dek: Buffer, lowOrder = false): Buffer {
+  const h = sha3_256(coreBytes);
+  const { sharedSecret, ciphertext } = xwingEncapsulate(r.key);
+  const aad = new Writer().raw(h).u16(r.suite).raw(r.kid).done();
+  const kek = hkdf(sharedSecret, h, Buffer.concat([utf8('UVPQ-v1-WRAP\0'), aad.subarray(32)]), 32);
+  const ct = lowOrder ? Buffer.concat([ciphertext.subarray(0, ciphertext.length - 32), Buffer.alloc(32)]) : ciphertext;
+  return new Writer().u16(r.suite).raw(r.kid).bytes(ct).bytes(aesGcmSeal(kek, Buffer.alloc(12), aad, dek)).done();
+}
+function prependStanza(env: Buffer, st: Buffer): Buffer {
+  const coreLen = 8 + 3 + env[10] + 32;
+  const n = env.readUInt16BE(coreLen);
+  const cnt = Buffer.alloc(2);
+  cnt.writeUInt16BE(n + 1);
+  return Buffer.concat([env.subarray(0, coreLen), cnt, st, env.subarray(coreLen + 2)]);
+}
+
+test('F-02: an injected stanza for our kid is skipped; open and rewrap use the DEK that authenticates the payload', () => {
+  const ctx = 'uv-backup/archive';
+  const oldKey = uv.generateKemKey();
+  const newKey = uv.generateKemKey();
+  const env = uv.seal(Buffer.from('precious backup'), { context: ctx, recipients: [oldKey.publicKey] });
+  const coreBytes = env.subarray(0, 8 + 3 + env[10] + 32);
+  for (const lowOrder of [false, true]) {
+    const t = prependStanza(env, injectedStanza(coreBytes, oldKey.publicKey, nc.randomBytes(32), lowOrder));
+    assert.equal(uv.open(t, { context: ctx, keys: [oldKey] }).plaintext.toString(), 'precious backup');
+    const moved = uv.rewrap(t, { using: [oldKey], add: [newKey.publicKey], remove: [oldKey.publicKey.kid] });
+    assert.equal(uv.open(moved, { context: ctx, keys: [newKey] }).plaintext.toString(), 'precious backup');
+  }
+  // Only a junk stanza for our kid (the genuine one removed): refused, never a wrong plaintext.
+  const other = uv.generateKemKey();
+  const env2 = uv.seal(Buffer.from('x'), { context: ctx, recipients: [other.publicKey] });
+  const junk = prependStanza(env2, injectedStanza(env2.subarray(0, 8 + 3 + env2[10] + 32), oldKey.publicKey, nc.randomBytes(32)));
+  assert.equal(code(() => uv.open(junk, { context: ctx, keys: [oldKey] })), 'AUTH');
+  assert.equal(code(() => uv.rewrap(junk, { using: [oldKey], add: [newKey.publicKey] })), 'AUTH');
+});
+
+test('F-04a: naming signers makes a signature required (opt out with requireSignature: false)', () => {
+  const alice = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
+  const bob = uv.generateKemKey();
+  const forged = uv.seal(Buffer.from('pay Mallory'), { context: 'uv-mail/body', recipients: [bob.publicKey] });
+  assert.equal(code(() => uv.open(forged, { context: 'uv-mail/body', keys: [bob], signers: [alice.publicKey] })), 'UNSIGNED');
+  assert.equal(uv.open(forged, { context: 'uv-mail/body', keys: [bob], signers: [alice.publicKey], requireSignature: false }).signer, undefined);
+  const real = uv.seal(Buffer.from('hi'), { context: 'uv-mail/body', recipients: [bob.publicKey], signer: alice });
+  assert.ok(uv.open(real, { context: 'uv-mail/body', keys: [bob], signers: [alice.publicKey] }).signer?.kid.equals(alice.publicKey.kid));
+});
+
+test('F-04c: envelope contexts are capped at 245 bytes for signed and unsigned seals alike', () => {
+  const k = uv.generateKemKey();
+  const s = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
+  const ok = 'a'.repeat(245);
+  assert.equal(uv.open(uv.seal(Buffer.from('x'), { context: ok, recipients: [k.publicKey], signer: s }), { context: ok, keys: [k], signers: [s.publicKey] }).plaintext.toString(), 'x');
+  assert.equal(code(() => uv.seal(Buffer.from('x'), { context: 'a'.repeat(246), recipients: [k.publicKey] })), 'ENCODE');
+});
+
+test('F-05: contexts compare as bytes; ill-formed strings and invalid UTF-8 are refused', () => {
+  const s = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
+  assert.equal(code(() => uv.sign(s, 'a\uD800', Buffer.from('m'))), 'ENCODE');
+  const sig = uv.sign(s, 'ctx�', Buffer.from('m'));
+  assert.equal(uv.verify(s.publicKey, 'ctx�', Buffer.from('m'), sig), true);
+  assert.equal(code(() => uv.verify(s.publicKey, 'ctx\uD800', Buffer.from('m'), sig)), 'ENCODE');
+  // Replace the stored EF BF BD (U+FFFD) by a lone FF byte: not valid UTF-8 -> decode error, not a match.
+  const i = sig.indexOf(Buffer.from([0xef, 0xbf, 0xbd]));
+  const mal = Buffer.concat([sig.subarray(0, i - 4), Buffer.from([4]), sig.subarray(i - 3, i), Buffer.from([0xff]), sig.subarray(i + 3)]);
+  assert.equal(code(() => uv.verify(s.publicKey, 'ctx�', Buffer.from('m'), mal)), 'DECODE');
+});
+
+test('F-06/F-09: Argon2id parameters are range-checked on protect; KEK length on unprotect', () => {
+  const k = uv.generateKemKey();
+  assert.equal(code(() => uv.protectSecretKey(k, { passphrase: 'pw', argon2: { memoryKiB: 8, passes: 1, parallelism: 1 } })), 'POLICY');
+  assert.equal(code(() => uv.protectSecretKey(k, { passphrase: 'pw', argon2: { memoryKiB: 2 * 1024 * 1024, passes: 3, parallelism: 1 } })), 'POLICY');
+  assert.equal(code(() => uv.protectSecretKey(k, { passphrase: 'pw', argon2: { memoryKiB: 64 * 1024, passes: 11, parallelism: 1 } })), 'POLICY');
+  const blob = uv.protectSecretKey(k, { kek: Buffer.alloc(32, 7) });
+  assert.equal(code(() => uv.unprotectSecretKey(blob, { kek: Buffer.alloc(16, 7) }, uv.Kind.KemSecretKey)), 'KEY');
+});
+
+test('F-07/F-08: rotation statements are validated and library contexts are reserved', () => {
+  const auth = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
+  const a = uv.generateKemKey();
+  const b = uv.generateKemKey();
+  assert.equal(code(() => uv.issueRotation({ authority: auth, oldKey: a.publicKey, newKey: b.publicKey, issuedAtMs: 10n, oldKeyNotAfterMs: 5n, reason: 1 })), 'ENCODE');
+  const stmt = uv.issueRotation({ authority: auth, oldKey: a.publicKey, newKey: b.publicKey, issuedAtMs: 10n, oldKeyNotAfterMs: 20n, reason: 1 });
+  assert.ok(uv.verifyRotation(stmt, auth.publicKey).newKey.kid.equals(b.publicKey.kid));
+  // Rewrite the unsigned header suite: refused.
+  const t = Buffer.from(stmt);
+  t.writeUInt16BE(uv.SigSuite.MLDSA87_ED25519, 6);
+  assert.equal(code(() => uv.verifyRotation(t, auth.publicKey)), 'DECODE');
+  // A generic signing oracle can no longer mint rotation or seal signatures.
+  assert.equal(code(() => uv.sign(auth, 'uvpq-rotation', Buffer.from('x'))), 'CONTEXT');
+  assert.equal(code(() => uv.sign(auth, 'uvpq-seal/uv-mail/body', Buffer.from('x'))), 'CONTEXT');
+  assert.equal(code(() => uv.verify(auth.publicKey, 'uvpq-rotation', Buffer.from('x'), stmt)), 'CONTEXT');
+});

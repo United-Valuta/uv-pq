@@ -92,7 +92,8 @@ Every UV-PQ object starts with an 8-byte header:
 with `kind` = the public-key kind.
 
 Secret keys are stored as **seeds** where the standard defines one (X-Wing,
-ML-DSA ξ, Ed25519): small, and re-derivation re-checks consistency.
+ML-DSA ξ, Ed25519): small, and re-derivation re-checks consistency. The SLH-DSA
+secret embeds PK.root and is not yet re-derived on import (known gap, attack-lab F-10).
 
 ## 5. Primitives as used
 
@@ -117,11 +118,16 @@ signature = pqSig || edSig        (fixed lengths per suite)
 Valid **iff both** components verify. Detached signature object (kind `0x20`):
 `header(0x20, suite) | kid (16) | short(ctx) | bytes(signature)`.
 Verifiers state the context they expect; a mismatch is "invalid".
+Contexts are UTF-8 and compared as bytes; an ill-formed string (lone surrogate) or
+invalid stored UTF-8 is an error, never replaced. The contexts `uvpq-rotation` and
+`uvpq-seal/*` are reserved: the public sign/verify API refuses them, so an application
+that signs caller-chosen (context, message) pairs cannot mint rotation statements or
+envelope signatures.
 
 ## 6. Envelope (messages, files, mail, cloud objects, backups)
 
 ```
-core    = header(0x10, aeadSuite) | u8 flags | u8 chunkLog2 (=16) | short(context) | salt (32)
+core    = header(0x10, aeadSuite) | u8 flags | u8 chunkLog2 (=16) | short(context, max 245 B) | salt (32)
 stanzas = u16 n (1..1024) | n × ( u16 kemSuite | kid (16) | bytes(kemCt) | bytes(wrappedDek) )
 payload = chunk records: bytes(AEAD ciphertext)
 ```
@@ -142,12 +148,26 @@ payload = chunk records: bytes(AEAD ciphertext)
   `coreHash || plaintext` under context `"uvpq-seal/" || context`. The sender
   identity is therefore hidden from anyone who is not a recipient.
 - Opening: caller supplies expected context (mismatch = error), its keys, and
-  (for signed envelopes) the known signer keys. Unknown signer = error.
+  (for signed envelopes) the known signer keys. Unknown signer = error. Supplying
+  signer keys means a signature is required unless the caller explicitly opts out.
+- Recovering the DEK: every stanza for one of the caller's keys is tried; a stanza
+  that fails to decapsulate or unwrap is skipped, and a DEK is accepted only if it
+  authenticates the first payload record. `rewrap` uses the same rule, so an
+  injected stanza can neither block opening nor make a migration wrap a wrong key.
 
 Properties: any change to the core breaks every stanza and the payload.
 Stanzas are bound to the core but not to each other; this is what makes
 `rewrap` possible. Recipient-set integrity requires a signature that covers
 it (applications put recipients in the signed content when they need that).
+
+**Not key-committing (v1).** AES-256-GCM does not commit to its key. A *malicious
+sender* can build one envelope that opens for two recipients to different plaintexts
+(different DEKs in their stanzas). Recipients of one envelope must therefore not assume
+they saw the same content unless it is signed. A v2 envelope adds a key commitment that
+every recipient and `rewrap` check (attack-lab F-01).
+A signed envelope can be rewrapped by a recipient to a third party, who then sees it as
+signed by the original sender (surreptitious forwarding); bind recipients in the content
+if that matters.
 
 ## 7. Key rotation
 
@@ -164,6 +184,9 @@ body = tbs | bytes(authoritySig) | bytes(proofOfPossession)
 `authoritySig` = detached signature by the identity/authority key under context
 `uvpq-rotation`. If the new key is a signing key, `proofOfPossession` is its own
 signature over `tbs`; otherwise empty. Reasons: 1 scheduled, 2 compromise, 3 suite migration.
+Verifiers refuse any other reason, `oldKeyNotAfterMs < issuedAtMs`, and a header suite
+that differs from the authority signature's suite. A statement carries no sequence number:
+applications that may issue several statements for one key keep their own ordering.
 
 ### 7.3 Key states
 `active` (one per kind) → `decrypt-only` (after rotation, until every object is
@@ -175,8 +198,10 @@ header(0x40, 0x0201) | u8 method | method params | short(label) | nonce (12) | b
 method 1 (KEK from KMS/HSM/OS keystore): salt (32);  key = HKDF(kek, salt, "UVPQ-v1-PROTECT\0", 32)
 method 2 (passphrase): u32 memoryKiB | u32 passes | u32 parallelism | salt (16);  key = Argon2id(pass, salt, 32)
 ```
-Argon2id parameters below 19 MiB / 2 passes, or absurdly high, are refused on open
-(prevents an attacker lowering the cost in a stored blob).
+Argon2id parameters must lie in 19 MiB..1 GiB memory, 2..10 passes, 1..8 lanes, on
+protect and on open. The lower bound stops a weak blob being written; the parameters are
+also covered by the AEAD tag. The upper bound limits the work a crafted blob can force
+before its tag is checked. The KEK must be 32 bytes.
 
 ## 9. Transport (TLS) profile
 UV-PQ does not replace TLS. For connections the profile is:

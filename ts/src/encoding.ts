@@ -124,6 +124,25 @@ export class Reader {
 
 export const utf8 = (s: string): Buffer => Buffer.from(s, 'utf8');
 
+/** UTF-8 of a context/label string; refuses strings with lone surrogates (they would alias U+FFFD). */
+export function contextBytes(s: string, max = 255): Buffer {
+  if (typeof s !== 'string') throw new UvPqError('ENCODE', 'context must be a string');
+  const b = Buffer.from(s, 'utf8');
+  if (b.toString('utf8') !== s) throw new UvPqError('ENCODE', 'context is not well-formed Unicode');
+  if (b.length > max) throw new UvPqError('ENCODE', `context > ${max} bytes`);
+  return b;
+}
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/** Decodes stored context/label bytes; invalid UTF-8 is a decode error, never replaced. */
+export function decodeUtf8Strict(b: Uint8Array): string {
+  try {
+    return STRICT_UTF8.decode(b);
+  } catch {
+    throw new UvPqError('DECODE', 'invalid UTF-8');
+  }
+}
+
 export function concat(...parts: Uint8Array[]): Buffer {
   return Buffer.concat(parts.map((p) => Buffer.from(p)));
 }
