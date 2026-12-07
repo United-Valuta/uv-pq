@@ -1,0 +1,92 @@
+package com.unitedvaluta.pq;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Plain-JDK test (no Gradle/JUnit needed):
+ *   javac -d out src/main/java/com/unitedvaluta/pq/*.java src/test/java/com/unitedvaluta/pq/*.java
+ *   java -cp out com.unitedvaluta.pq.UvPqTest <abs path to uvpq_ffi library built with --features jni> <path to uvpq-v1-vectors.json>
+ */
+public final class UvPqTest {
+  static int checks = 0;
+
+  static void check(boolean c, String what) {
+    if (!c) throw new AssertionError("FAIL: " + what);
+    checks++;
+  }
+
+  static void throwsCode(Runnable r, String code, String what) {
+    try {
+      r.run();
+    } catch (UvPqException e) {
+      check(e.code.equals(code), what + " (got " + e.code + ")");
+      return;
+    }
+    throw new AssertionError("FAIL (no exception): " + what);
+  }
+
+  static String field(String json, String key, String name) {
+    Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\\{[^}]*?\"" + name + "\"\\s*:\\s*\"([0-9a-f]*)\"", Pattern.DOTALL).matcher(json);
+    if (!m.find()) throw new IllegalStateException(key + "." + name);
+    return m.group(1);
+  }
+
+  public static void main(String[] args) throws Exception {
+    UvPq.load(args[0]);
+    HexFormat hx = HexFormat.of();
+    byte[] msg = "UV-PQ JVM".getBytes(StandardCharsets.UTF_8);
+
+    // 1. vectors made by the TS reference
+    String v = Files.readString(Path.of(args[1]));
+    for (String k : List.of("alice_kem", "bob_kem", "signer_mldsa65_ed25519", "signer_mldsa87_ed25519")) {
+      byte[] sec = hx.parseHex(field(v, k, "secret_object"));
+      byte[] pub = hx.parseHex(field(v, k, "public_object"));
+      check(Arrays.equals(UvPq.publicKey(sec), pub), k + " public rebuilds");
+      check(Arrays.equals(UvPq.keyId(pub), hx.parseHex(field(v, k, "kid"))), k + " kid");
+    }
+    Matcher env = Pattern.compile("\"name\":\\s*\"single-recipient\".*?\"plaintext\":\\s*\"([0-9a-f]*)\".*?\"object\":\\s*\"([0-9a-f]*)\"", Pattern.DOTALL).matcher(v);
+    check(env.find(), "vector envelope present");
+    UvPq.Opened o0 = UvPq.open(hx.parseHex(env.group(2)), "uv-test/envelope", List.of(hx.parseHex(field(v, "alice_kem", "secret_object"))), List.of(), false);
+    check(Arrays.equals(o0.plaintext, hx.parseHex(env.group(1))), "TS-made envelope opens on the JVM");
+
+    // 2. round trips with all suites
+    byte[][] alice = UvPq.generateKemKey(), bob = UvPq.generateKemKey(), carol = UvPq.generateKemKey();
+    for (int suite : new int[] {UvPq.SIG_MLDSA65_ED25519, UvPq.SIG_MLDSA87_ED25519, UvPq.SIG_SLHDSA128S_ED25519}) {
+      byte[][] s = UvPq.generateSigKey(suite);
+      byte[] e = UvPq.seal(msg, "uv-jvm/msg", List.of(alice[1], bob[1]), s[0]);
+      UvPq.Opened o = UvPq.open(e, "uv-jvm/msg", List.of(bob[0]), List.of(s[1]), true);
+      check(Arrays.equals(o.plaintext, msg), "open suite " + suite);
+      check(Arrays.equals(o.signerKid, UvPq.keyId(s[1])), "signer kid");
+      throwsCode(() -> UvPq.open(e, "uv-jvm/other", List.of(bob[0]), List.of(s[1]), true), "CONTEXT", "wrong context");
+      throwsCode(() -> UvPq.open(e, "uv-jvm/msg", List.of(carol[0]), List.of(s[1]), true), "NO_KEY", "not a recipient");
+      byte[] moved = UvPq.rewrap(e, List.of(alice[0]), List.of(carol[1]), List.of(UvPq.keyId(alice[1]), UvPq.keyId(bob[1])));
+      check(Arrays.equals(UvPq.open(moved, "uv-jvm/msg", List.of(carol[0]), List.of(s[1]), true).plaintext, msg), "rewrapped");
+      byte[] sig = UvPq.sign(s[0], "uv-jvm/sig", msg);
+      check(UvPq.verify(s[1], "uv-jvm/sig", msg, sig), "verify");
+      byte[] bad = sig.clone();
+      bad[bad.length - 1] ^= 1;
+      check(!UvPq.verify(s[1], "uv-jvm/sig", msg, bad), "Ed25519 part required");
+    }
+    byte[] unsigned = UvPq.seal(msg, "uv-jvm/msg", List.of(alice[1]), null);
+    throwsCode(() -> UvPq.open(unsigned, "uv-jvm/msg", List.of(alice[0]), List.of(), true), "UNSIGNED", "unsigned refused");
+    check(UvPq.open(unsigned, "uv-jvm/msg", List.of(alice[0]), List.of(), false).signerKid == null, "unsigned has no kid");
+
+    // 3. protected keys
+    byte[] kek = new byte[32];
+    Arrays.fill(kek, (byte) 9);
+    check(Arrays.equals(UvPq.unprotectWithKek(UvPq.protectWithKek(alice[0], kek, "android-keystore"), kek), alice[0]), "KEK round trip");
+    byte[] blob = UvPq.protectWithPassphrase(alice[0], "correct horse battery staple", 19 * 1024, 2, 1, "");
+    check(Arrays.equals(UvPq.unprotectWithPassphrase(blob, "correct horse battery staple"), alice[0]), "passphrase round trip");
+    throwsCode(() -> UvPq.unprotectWithPassphrase(blob, "wrong"), "AUTH", "wrong passphrase");
+    throwsCode(() -> UvPq.publicKey(new byte[3]), "TRUNCATED", "garbage key");
+
+    System.out.println("UvPqTest: " + checks + " checks passed");
+  }
+}

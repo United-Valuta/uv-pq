@@ -1,0 +1,21 @@
+package com.unitedvaluta.pq;
+
+/** Raw JNI surface of uvpq-ffi (feature "jni"). Use {@link UvPq} instead. */
+final class UvPqNative {
+  private UvPqNative() {}
+
+  static native byte[] kemGenerate();
+  static native byte[] sigGenerate(int suite);
+  static native byte[] publicKey(byte[] secret);
+  static native byte[] keyId(byte[] pub);
+  static native byte[] seal(byte[] plaintext, String context, byte[] recipientsFramed, byte[] signerOrNull);
+  /** signerKid(16, zeros if unsigned) || plaintext */
+  static native byte[] open(byte[] envelope, String context, byte[] keysFramed, byte[] signersFramed, boolean requireSignature);
+  static native byte[] rewrap(byte[] envelope, byte[] keysFramed, byte[] addFramed, byte[] removeKids);
+  static native byte[] sign(byte[] secret, String context, byte[] message);
+  static native int verify(byte[] pub, String context, byte[] message, byte[] signature);
+  static native byte[] protectKek(byte[] secret, byte[] kek32, String label);
+  static native byte[] unprotectKek(byte[] blob, byte[] kek32);
+  static native byte[] protectPassphrase(byte[] secret, String passphrase, int memoryKiB, int passes, int parallelism, String label);
+  static native byte[] unprotectPassphrase(byte[] blob, String passphrase);
+}

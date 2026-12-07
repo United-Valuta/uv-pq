@@ -1,0 +1,12 @@
+United Valuta PQ (UV-PQ)
+Copyright 2026 United Valuta
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Built on NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), always combined
+with X25519/Ed25519. UV-PQ implements no cryptographic primitive itself; it uses OpenSSL 3.5
+(TypeScript/Node) and the RustCrypto / dalek crates (Rust core). See PROVENANCE.md.
+Not yet independently audited.
+
+The X-Wing test vector in vectors/xwing-draft11-vector1.json is taken from
+draft-connolly-cfrg-xwing-kem-11 (IETF Trust; code components under the Revised BSD License).

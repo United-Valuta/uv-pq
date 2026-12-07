@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["uvpq", "uvpq-ffi"]
+
+[profile.release]
+# keep secrets' code paths predictable; no LTO surprises across the FFI boundary
+panic = "unwind"

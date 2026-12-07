@@ -1,0 +1,160 @@
+// UV-PQ v1 objects: common header, key objects, key ids, detached signatures.
+//
+// Header (8 bytes): "UVPQ" | u8 version=1 | u8 kind | u16 suite
+// Everything after the header is the kind-specific body (see SPEC.md §4).
+
+import { Reader, UvPqError, Writer, utf8 } from './encoding.ts';
+import type { Policy } from './suites.ts';
+import { DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, requireKem, requireSig } from './suites.ts';
+import { sha3_256 } from './primitives.ts';
+import { XWING, xwingGenerate, xwingKeyPairDerand } from './kem.ts';
+import { ED25519_SIG_BYTES, sigGenerate, sigKeyPairFromSecret, sigSign, sigVerify } from './sig.ts';
+
+export interface Header {
+  kind: number;
+  suite: number;
+}
+
+export function writeHeader(w: Writer, kind: number, suite: number): Writer {
+  return w.raw(MAGIC).u8(VERSION).u8(kind).u16(suite);
+}
+
+export function readHeader(r: Reader, expectKind: number): Header {
+  const magic = r.raw(4);
+  if (!magic.equals(MAGIC)) throw new UvPqError('DECODE', 'not a UV-PQ object');
+  const version = r.u8();
+  if (version !== VERSION) throw new UvPqError('VERSION', `unsupported UV-PQ version ${version}`);
+  const kind = r.u8();
+  if (kind !== expectKind) throw new UvPqError('DECODE', `expected kind 0x${expectKind.toString(16)}, got 0x${kind.toString(16)}`);
+  return { kind, suite: r.u16() };
+}
+
+/** Key id: first 16 bytes of SHA3-256("UVPQ-v1-KID\0" || kind || suite || publicKey). */
+export function keyId(kind: number, suite: number, publicKey: Uint8Array): Buffer {
+  const pre = new Writer().raw(utf8('UVPQ-v1-KID\0')).u8(kind).u16(suite).done();
+  return sha3_256(pre, publicKey).subarray(0, 16);
+}
+
+// ---- key objects ----------------------------------------------------------
+
+export interface PublicKey {
+  kind: typeof Kind.KemPublicKey | typeof Kind.SigPublicKey;
+  suite: number;
+  key: Buffer;
+  kid: Buffer;
+}
+export interface SecretKey {
+  kind: typeof Kind.KemSecretKey | typeof Kind.SigSecretKey;
+  suite: number;
+  key: Buffer;
+  publicKey: PublicKey;
+}
+
+function pubSize(kind: number, suite: number): number {
+  if (kind === Kind.KemPublicKey) {
+    if (suite === KemSuite.XWING) return XWING.publicKeyBytes;
+  } else {
+    const p = SIG_PARAMS.get(suite);
+    if (p) return p.pqPublicKeyBytes + 32;
+  }
+  throw new UvPqError('SUITE', `unknown suite 0x${suite.toString(16)}`);
+}
+
+function mkPublic(kind: PublicKey['kind'], suite: number, key: Buffer): PublicKey {
+  return { kind, suite, key, kid: keyId(kind, suite, key) };
+}
+
+export function generateKemKey(suite: number = KemSuite.XWING): SecretKey {
+  requireKem(DEFAULT_POLICY, suite);
+  const kp = xwingGenerate();
+  return { kind: Kind.KemSecretKey, suite, key: kp.secretKey, publicKey: mkPublic(Kind.KemPublicKey, suite, kp.publicKey) };
+}
+
+export function generateSigKey(suite: number): SecretKey {
+  requireSig(DEFAULT_POLICY, suite);
+  const kp = sigGenerate(suite);
+  return { kind: Kind.SigSecretKey, suite, key: kp.secretKey, publicKey: mkPublic(Kind.SigPublicKey, suite, kp.publicKey) };
+}
+
+export function encodePublicKey(pk: PublicKey): Buffer {
+  return writeHeader(new Writer(), pk.kind, pk.suite).bytes(pk.key).done();
+}
+
+export function decodePublicKey(buf: Uint8Array, kind: PublicKey['kind'], policy: Policy = DEFAULT_POLICY): PublicKey {
+  const r = new Reader(buf);
+  const h = readHeader(r, kind);
+  if (kind === Kind.KemPublicKey) requireKem(policy, h.suite);
+  else requireSig(policy, h.suite);
+  const key = r.bytes();
+  r.end();
+  if (key.length !== pubSize(kind, h.suite)) throw new UvPqError('KEY', 'public key length');
+  return mkPublic(kind, h.suite, key);
+}
+
+/** Plain secret key encoding. Store it only inside protectSecretKey() / a KMS. */
+export function encodeSecretKey(sk: SecretKey): Buffer {
+  return writeHeader(new Writer(), sk.kind, sk.suite).bytes(sk.key).done();
+}
+
+export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy: Policy = DEFAULT_POLICY): SecretKey {
+  const r = new Reader(buf);
+  const h = readHeader(r, kind);
+  const key = r.bytes();
+  r.end();
+  if (kind === Kind.KemSecretKey) {
+    requireKem(policy, h.suite);
+    const kp = xwingKeyPairDerand(key);
+    return { kind, suite: h.suite, key, publicKey: mkPublic(Kind.KemPublicKey, h.suite, kp.publicKey) };
+  }
+  requireSig(policy, h.suite);
+  const kp = sigKeyPairFromSecret(h.suite, key);
+  return { kind, suite: h.suite, key, publicKey: mkPublic(Kind.SigPublicKey, h.suite, kp.publicKey) };
+}
+
+// ---- detached signatures --------------------------------------------------
+// Body: kid(16) | short context | bytes signature
+// The context (e.g. "uv-auth/access-token", "uv-release/windows") is part of
+// what is signed, so a signature made for one purpose never verifies for another.
+
+export function sign(signer: SecretKey, context: string, message: Uint8Array): Buffer {
+  if (signer.kind !== Kind.SigSecretKey) throw new UvPqError('KEY', 'not a signature key');
+  const ctx = utf8(context);
+  const sig = sigSign({ suite: signer.suite, secretKey: signer.key }, ctx, message);
+  return writeHeader(new Writer(), Kind.Signature, signer.suite)
+    .raw(signer.publicKey.kid)
+    .short(ctx)
+    .bytes(sig)
+    .done();
+}
+
+export interface ParsedSignature {
+  suite: number;
+  kid: Buffer;
+  context: string;
+  signature: Buffer;
+}
+
+export function parseSignature(buf: Uint8Array, policy: Policy = DEFAULT_POLICY): ParsedSignature {
+  const r = new Reader(buf);
+  const h = readHeader(r, Kind.Signature);
+  const p = requireSig(policy, h.suite);
+  const kid = r.raw(16);
+  const context = r.short().toString('utf8');
+  const signature = r.bytes();
+  r.end();
+  if (signature.length !== p.pqSignatureBytes + ED25519_SIG_BYTES) throw new UvPqError('DECODE', 'signature length');
+  return { suite: h.suite, kid, context, signature };
+}
+
+/**
+ * Verify a detached signature. The caller states the context it expects;
+ * a signature made under any other context is rejected. Returns false for
+ * any invalid signature; throws only for malformed/disallowed objects.
+ */
+export function verify(signer: PublicKey, expectedContext: string, message: Uint8Array, sigObject: Uint8Array, policy: Policy = DEFAULT_POLICY): boolean {
+  const s = parseSignature(sigObject, policy);
+  if (signer.kind !== Kind.SigPublicKey) throw new UvPqError('KEY', 'not a signature public key');
+  if (s.suite !== signer.suite || !s.kid.equals(signer.kid)) return false;
+  if (s.context !== expectedContext) return false;
+  return sigVerify(s.suite, signer.key, utf8(s.context), message, s.signature);
+}

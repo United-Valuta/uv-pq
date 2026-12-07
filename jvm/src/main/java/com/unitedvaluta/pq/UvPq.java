@@ -1,0 +1,109 @@
+package com.unitedvaluta.pq;
+
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * United Valuta PQ (UV-PQ v1) for Kotlin/Java (Android and JVM), over the Rust core.
+ * Built on NIST FIPS 203/204/205, always hybrid with X25519/Ed25519. Not yet externally audited.
+ *
+ * <p>Load once: {@code System.loadLibrary("uvpq_ffi")} on Android (jniLibs), or
+ * {@link #load(String)} with an absolute path on the JVM. Kotlin calls this class directly.
+ * Keys are UV-PQ objects (SPEC.md §4); store secret objects only via protect*.
+ */
+public final class UvPq {
+  public static final int SIG_MLDSA65_ED25519 = 0x0101;
+  public static final int SIG_MLDSA87_ED25519 = 0x0102;
+  public static final int SIG_SLHDSA128S_ED25519 = 0x0103;
+
+  private UvPq() {}
+
+  public static void load(String absolutePath) {
+    System.load(absolutePath);
+  }
+
+  /** {secretObject, publicObject} */
+  public static byte[][] generateKemKey() {
+    byte[] s = UvPqNative.kemGenerate();
+    return new byte[][] {s, UvPqNative.publicKey(s)};
+  }
+
+  public static byte[][] generateSigKey(int suite) {
+    byte[] s = UvPqNative.sigGenerate(suite);
+    return new byte[][] {s, UvPqNative.publicKey(s)};
+  }
+
+  public static byte[] publicKey(byte[] secret) { return UvPqNative.publicKey(secret); }
+
+  public static byte[] keyId(byte[] pub) { return UvPqNative.keyId(pub); }
+
+  public static byte[] seal(byte[] plaintext, String context, List<byte[]> recipients, byte[] signerOrNull) {
+    return UvPqNative.seal(plaintext, context, frame(recipients), signerOrNull);
+  }
+
+  public static final class Opened {
+    public final byte[] plaintext;
+    /** null for an unsigned envelope */
+    public final byte[] signerKid;
+
+    Opened(byte[] plaintext, byte[] signerKid) {
+      this.plaintext = plaintext;
+      this.signerKid = signerKid;
+    }
+  }
+
+  public static Opened open(byte[] envelope, String context, List<byte[]> keys, List<byte[]> signers, boolean requireSignature) {
+    byte[] framedKeys = frame(keys);
+    try {
+      byte[] r = UvPqNative.open(envelope, context, framedKeys, frame(signers), requireSignature);
+      byte[] kid = Arrays.copyOfRange(r, 0, 16);
+      byte[] pt = Arrays.copyOfRange(r, 16, r.length);
+      Arrays.fill(r, (byte) 0);
+      boolean unsigned = true;
+      for (byte b : kid) unsigned &= b == 0;
+      return new Opened(pt, unsigned ? null : kid);
+    } finally {
+      Arrays.fill(framedKeys, (byte) 0);
+    }
+  }
+
+  public static byte[] rewrap(byte[] envelope, List<byte[]> keys, List<byte[]> add, List<byte[]> removeKids) {
+    byte[] framedKeys = frame(keys);
+    try {
+      ByteArrayOutputStream rm = new ByteArrayOutputStream();
+      for (byte[] k : removeKids) rm.writeBytes(k);
+      return UvPqNative.rewrap(envelope, framedKeys, frame(add), rm.toByteArray());
+    } finally {
+      Arrays.fill(framedKeys, (byte) 0);
+    }
+  }
+
+  public static byte[] sign(byte[] secret, String context, byte[] message) { return UvPqNative.sign(secret, context, message); }
+
+  /** true only if BOTH the PQ and the Ed25519 signature verify; malformed input throws. */
+  public static boolean verify(byte[] pub, String context, byte[] message, byte[] signature) {
+    return UvPqNative.verify(pub, context, message, signature) == 1;
+  }
+
+  public static byte[] protectWithKek(byte[] secret, byte[] kek32, String label) { return UvPqNative.protectKek(secret, kek32, label); }
+
+  public static byte[] unprotectWithKek(byte[] blob, byte[] kek32) { return UvPqNative.unprotectKek(blob, kek32); }
+
+  /** Argon2id; all zeros = library defaults (64 MiB, 3 passes, 1 lane). */
+  public static byte[] protectWithPassphrase(byte[] secret, String passphrase, int memoryKiB, int passes, int parallelism, String label) {
+    return UvPqNative.protectPassphrase(secret, passphrase, memoryKiB, passes, parallelism, label);
+  }
+
+  public static byte[] unprotectWithPassphrase(byte[] blob, String passphrase) { return UvPqNative.unprotectPassphrase(blob, passphrase); }
+
+  /** Framed list: repeated (u32 big-endian length || object). */
+  static byte[] frame(List<byte[]> items) {
+    ByteArrayOutputStream o = new ByteArrayOutputStream();
+    for (byte[] i : items) {
+      o.write(i.length >>> 24); o.write(i.length >>> 16); o.write(i.length >>> 8); o.write(i.length);
+      o.writeBytes(i);
+    }
+    return o.toByteArray();
+  }
+}

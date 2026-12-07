@@ -1,0 +1,170 @@
+//! Object header, key objects, key ids, detached signatures (SPEC.md §4, §5.2).
+
+use zeroize::Zeroizing;
+
+use crate::encoding::{Reader, Writer};
+use crate::primitives::sha3_256;
+use crate::suites::{Policy, KEM_XWING, KIND, MAGIC, VERSION};
+use crate::{kem, sig, Error};
+
+pub fn write_header(kind: u8, suite: u16) -> Writer {
+    Writer::new().raw(MAGIC).u8(VERSION).u8(kind).u16(suite)
+}
+
+pub fn read_header(r: &mut Reader<'_>, expect_kind: u8) -> Result<u16, Error> {
+    if r.raw(4)? != MAGIC {
+        return Err(Error::Decode("not a UV-PQ object"));
+    }
+    if r.u8()? != VERSION {
+        return Err(Error::Version);
+    }
+    if r.u8()? != expect_kind {
+        return Err(Error::Decode("unexpected object kind"));
+    }
+    r.u16()
+}
+
+/// kid = SHA3-256("UVPQ-v1-KID\0" || u8 kind || u16 suite || pk)[0..16]
+pub fn key_id(kind: u8, suite: u16, pk: &[u8]) -> [u8; 16] {
+    let pre = Writer::new().raw(b"UVPQ-v1-KID\0").u8(kind).u16(suite).done();
+    sha3_256(&[&pre, pk])[..16].try_into().unwrap()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicKey {
+    pub kind: u8,
+    pub suite: u16,
+    pub key: Vec<u8>,
+    pub kid: [u8; 16],
+}
+
+pub struct SecretKey {
+    pub kind: u8,
+    pub suite: u16,
+    pub key: Zeroizing<Vec<u8>>,
+    pub public_key: PublicKey,
+}
+
+fn mk_public(kind: u8, suite: u16, key: Vec<u8>) -> PublicKey {
+    PublicKey { kind, suite, kid: key_id(kind, suite, &key), key }
+}
+
+pub fn generate_kem_key() -> SecretKey {
+    let (sk, pk) = kem::generate();
+    SecretKey {
+        kind: KIND::KEM_SECRET_KEY,
+        suite: KEM_XWING,
+        key: Zeroizing::new(sk.to_vec()),
+        public_key: mk_public(KIND::KEM_PUBLIC_KEY, KEM_XWING, pk),
+    }
+}
+
+pub fn generate_sig_key(suite: u16) -> Result<SecretKey, Error> {
+    Policy::default().require_sig(suite)?;
+    let (sk, pk) = sig::generate(suite)?;
+    Ok(SecretKey { kind: KIND::SIG_SECRET_KEY, suite, key: sk, public_key: mk_public(KIND::SIG_PUBLIC_KEY, suite, pk) })
+}
+
+/// Rebuild a secret key (and its public key) from raw secret bytes.
+pub fn secret_from_raw(kind: u8, suite: u16, key: &[u8]) -> Result<SecretKey, Error> {
+    let public = match kind {
+        KIND::KEM_SECRET_KEY => {
+            if suite != KEM_XWING {
+                return Err(Error::Suite(suite));
+            }
+            mk_public(KIND::KEM_PUBLIC_KEY, suite, kem::public_key(key)?)
+        }
+        KIND::SIG_SECRET_KEY => mk_public(KIND::SIG_PUBLIC_KEY, suite, sig::public_from_secret(suite, key)?),
+        _ => return Err(Error::Key("not a secret key kind")),
+    };
+    Ok(SecretKey { kind, suite, key: Zeroizing::new(key.to_vec()), public_key: public })
+}
+
+fn public_size(kind: u8, suite: u16) -> Result<usize, Error> {
+    if kind == KIND::KEM_PUBLIC_KEY {
+        if suite == KEM_XWING {
+            return Ok(kem::PUBLIC_KEY_BYTES);
+        }
+    } else if let Some(p) = crate::suites::sig_params(suite) {
+        return Ok(p.pq_public_key_bytes + 32);
+    }
+    Err(Error::Suite(suite))
+}
+
+pub fn encode_public_key(pk: &PublicKey) -> Vec<u8> {
+    write_header(pk.kind, pk.suite).bytes(&pk.key).expect("key size").done()
+}
+
+pub fn decode_public_key(buf: &[u8], kind: u8, policy: &Policy) -> Result<PublicKey, Error> {
+    let mut r = Reader::new(buf);
+    let suite = read_header(&mut r, kind)?;
+    if kind == KIND::KEM_PUBLIC_KEY {
+        policy.require_kem(suite)?;
+    } else {
+        policy.require_sig(suite)?;
+    }
+    let key = r.bytes()?;
+    r.end()?;
+    if key.len() != public_size(kind, suite)? {
+        return Err(Error::Key("public key length"));
+    }
+    Ok(mk_public(kind, suite, key.to_vec()))
+}
+
+pub fn encode_secret_key(sk: &SecretKey) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(write_header(sk.kind, sk.suite).bytes(&sk.key).expect("key size").done())
+}
+
+pub fn decode_secret_key(buf: &[u8], kind: u8, policy: &Policy) -> Result<SecretKey, Error> {
+    let mut r = Reader::new(buf);
+    let suite = read_header(&mut r, kind)?;
+    let key = r.bytes()?;
+    r.end()?;
+    if kind == KIND::KEM_SECRET_KEY {
+        policy.require_kem(suite)?;
+    } else {
+        policy.require_sig(suite)?;
+    }
+    secret_from_raw(kind, suite, key)
+}
+
+pub struct ParsedSignature<'a> {
+    pub suite: u16,
+    pub kid: [u8; 16],
+    pub context: &'a [u8],
+    pub signature: &'a [u8],
+}
+
+pub fn sign(signer: &SecretKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
+    if signer.kind != KIND::SIG_SECRET_KEY {
+        return Err(Error::Key("not a signature key"));
+    }
+    let s = sig::sign(signer.suite, &signer.key, context.as_bytes(), message)?;
+    Ok(write_header(KIND::SIGNATURE, signer.suite).raw(&signer.public_key.kid).short(context.as_bytes())?.bytes(&s)?.done())
+}
+
+pub fn parse_signature<'a>(buf: &'a [u8], policy: &Policy) -> Result<ParsedSignature<'a>, Error> {
+    let mut r = Reader::new(buf);
+    let suite = read_header(&mut r, KIND::SIGNATURE)?;
+    let p = policy.require_sig(suite)?;
+    let kid: [u8; 16] = r.raw(16)?.try_into().unwrap();
+    let context = r.short()?;
+    let signature = r.bytes()?;
+    r.end()?;
+    if signature.len() != p.pq_signature_bytes + sig::ED25519_SIG_BYTES {
+        return Err(Error::Decode("signature length"));
+    }
+    Ok(ParsedSignature { suite, kid, context, signature })
+}
+
+/// Ok(false) for any invalid signature; Err only for malformed/disallowed objects.
+pub fn verify(signer: &PublicKey, expected_context: &str, message: &[u8], sig_object: &[u8], policy: &Policy) -> Result<bool, Error> {
+    let s = parse_signature(sig_object, policy)?;
+    if signer.kind != KIND::SIG_PUBLIC_KEY {
+        return Err(Error::Key("not a signature public key"));
+    }
+    if s.suite != signer.suite || s.kid != signer.kid || s.context != expected_context.as_bytes() {
+        return Ok(false);
+    }
+    Ok(sig::verify(s.suite, &signer.key, s.context, message, s.signature))
+}

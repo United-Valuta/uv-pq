@@ -1,0 +1,11 @@
+# Local build workaround (Windows GNU toolchain without a MinGW assembler): getrandom's default
+# Windows backend links bcryptprimitives via raw-dylib, which needs dlltool+as. The documented
+# `windows_legacy` backend uses RtlGenRandom (advapi32), also the OS CSPRNG. Applies only to
+# builds started in this directory; MSVC/Linux/macOS builds and downstream users are unaffected.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["--cfg", 'getrandom_backend="windows_legacy"']
+
+# Browser/WASM: randomness comes from the host's crypto.getRandomValues via getrandom's
+# documented "custom" hook, implemented in uvpq-ffi/src/wasm.rs (import env.uvpq_host_random).
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

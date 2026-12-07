@@ -1,0 +1,201 @@
+# UV-PQ v1 — United Valuta PQ specification
+
+Status: **DRAFT v1 (SOURCE_READY, wire format frozen by `vectors/uvpq-v1-vectors.json`)**.
+Built on NIST FIPS 203 / 204 / 205. **Not yet externally audited.** No claim of
+"quantum-proof" or certification is made or implied.
+
+Editor: United Valuta. Date: 2026-12-07.
+
+---
+
+## 1. Scope and principles
+
+UV-PQ is a protocol, object format, API and key-management layer. It defines
+**no new cryptographic primitive**. Every primitive comes from a standard and
+from an audited, maintained implementation (§10).
+
+1. **Hybrid always.** Every public-key operation combines a NIST post-quantum
+   algorithm with a mature classical one (X25519 / Ed25519). An attacker must
+   break both.
+2. **One suite id per role, bound everywhere.** No per-field negotiation inside
+   an object. The suite id is in the header and is input to every KDF and
+   signature, so a changed id breaks the object instead of weakening it.
+3. **Fail closed.** Unknown version, kind, suite, flag, length or trailing byte
+   is an error. A suite that the caller's **Policy** does not list is an error
+   even if the library implements it.
+4. **Domain separation.** Every derivation and signature carries a fixed UV-PQ
+   label plus an application **context** string (e.g. `uv-auth/access-token`).
+   An object made for one context never validates in another.
+5. **Agility by policy, not by code paths.** Retiring a suite is a policy change
+   (remove it from the allow list), followed by `rewrap` (§7) of stored data.
+
+## 2. Notation
+
+- `||` concatenation. All integers big-endian.
+- `u8`, `u16`, `u32`, `u64` fixed-width unsigned integers.
+- `bytes(x)` = `u32 len(x) || x` (max 64 MiB). `short(x)` = `u8 len(x) || x` (max 255).
+- `SHA3-256`, `SHA-512`, `SHAKE256` per FIPS 202 / 180-4.
+- `HKDF(ikm, salt, info, L)` = HKDF-SHA-512 (RFC 5869).
+- `AEAD` = AES-256-GCM (SP 800-38D), 96-bit nonce, 128-bit tag.
+
+## 3. Algorithm suites
+
+| Role | Id | Name | Components | Status |
+|---|---|---|---|---|
+| KEM | `0x0001` | `UVPQ-KEM-XWING` | X-Wing = ML-KEM-768 (FIPS 203) + X25519, SHA3-256 combiner (draft-connolly-cfrg-xwing-kem-11) | v1 default |
+| KEM | `0x0002` | reserved | ML-KEM-1024 + X25519 | refused in v1 |
+| SIG | `0x0101` | `UVPQ-SIG-MLDSA65-ED25519` | ML-DSA-65 (FIPS 204) + Ed25519 | v1 default |
+| SIG | `0x0102` | `UVPQ-SIG-MLDSA87-ED25519` | ML-DSA-87 + Ed25519 | v1, high assurance |
+| SIG | `0x0103` | `UVPQ-SIG-SLHDSA128S-ED25519` | SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519 | v1, roots / release signing |
+| AEAD | `0x0201` | `UVPQ-AEAD-AES256GCM-STREAM64K` | AES-256-GCM, STREAM, 64 KiB | v1 default |
+| AEAD | `0x0202` | reserved | XChaCha20-Poly1305 STREAM | refused until native backends ship it |
+
+Default Policy: KEM {`0x0001`}, SIG {`0x0101`,`0x0102`,`0x0103`}, AEAD {`0x0201`}.
+Applications SHOULD narrow it (e.g. release verification: SIG {`0x0103`} only).
+
+Why these choices:
+- **X-Wing** is a published, analysed hybrid KEM with a fixed combiner and test
+  vectors; UV-PQ uses it unchanged (one documented addition: §5.1 low-order check).
+  Standing (checked 2026-12-07): X-Wing is an individual draft (draft-connolly-cfrg-xwing-kem-11,
+  Independent Submission stream), **not** a CFRG-adopted document; CFRG's own work is
+  draft-irtf-cfrg-hybrid-kems / concrete-hybrid-kems. If those converge on a different
+  combiner, UV-PQ adds it as a new KEM suite id and moves stored data with `rewrap` (§7.1).
+- The signature construction has the same shape as RFC 10073 (LAMPS composite ML-DSA,
+  Nov 2026) but uses a UV prefix and is **not** wire-compatible with X.509 composite
+  signatures; a later suite may adopt RFC 10073 encodings for certificate use.
+- TLS (§9) uses RFC 10024 X25519MLKEM768 (codepoint 0x11EC).
+- **ML-DSA-65** gives category 3 at practical sizes (sig 3309 B). **SLH-DSA**
+  rests only on hash assumptions, a deliberate second family for long-lived roots.
+- **Ed25519/X25519** keep today's security if a lattice scheme is broken.
+
+## 4. Object header and key objects
+
+Every UV-PQ object starts with an 8-byte header:
+
+```
+"UVPQ" (4) | u8 version = 1 | u8 kind | u16 suite
+```
+
+| kind | Object |
+|---|---|
+| `0x01` | KEM public key — body `bytes(pk)` (X-Wing: 1216 B = ML-KEM-768 ek 1184 ‖ X25519 32) |
+| `0x02` | KEM secret key — body `bytes(sk)` (X-Wing: 32-byte seed) |
+| `0x03` | SIG public key — body `bytes(pqPk || ed25519Pk)` |
+| `0x04` | SIG secret key — body `bytes(pqSecret || ed25519Seed)`; ML-DSA: 32-byte ξ, SLH-DSA: 64-byte sk |
+| `0x10` | Envelope (§6) |
+| `0x20` | Detached signature (§5.2) |
+| `0x30` | Rotation statement (§7.2) |
+| `0x40` | Protected secret key (§8) |
+
+**Key id** (16 bytes):
+`kid = SHA3-256("UVPQ-v1-KID\0" || u8 kind || u16 suite || pk)[0..16]`
+with `kind` = the public-key kind.
+
+Secret keys are stored as **seeds** where the standard defines one (X-Wing,
+ML-DSA ξ, Ed25519): small, and re-derivation re-checks consistency.
+
+## 5. Primitives as used
+
+### 5.1 Hybrid KEM (X-Wing)
+Exactly as draft-connolly-cfrg-xwing-kem-11 §5:
+`expand(sk) = SHAKE256(sk, 96)`; ML-KEM-768 `KeyGen_internal(d=e[0:32], z=e[32:64])`;
+X25519 secret `e[64:96]`; `ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || 0x5c2e2f2f5e5c)`;
+`ct = ct_M (1088) || ct_X (32)`.
+UV addition: an all-zero X25519 output (low-order point) is rejected (RFC 7748 §6.1).
+This only changes behaviour for malicious inputs.
+
+### 5.2 Hybrid signatures
+Message representative (same shape as draft-ietf-lamps-pq-composite-sigs, UV prefix):
+
+```
+M' = "UVPQ-v1-SIG\0" || u16 suite || short(ctx) || SHA-512(M)
+pqSig = ML-DSA.Sign / SLH-DSA.Sign(sk_pq, M', context = ASCII suite name)   (FIPS 204/205 pure, hedged)
+edSig = Ed25519.Sign(sk_ed, M')
+signature = pqSig || edSig        (fixed lengths per suite)
+```
+
+Valid **iff both** components verify. Detached signature object (kind `0x20`):
+`header(0x20, suite) | kid (16) | short(ctx) | bytes(signature)`.
+Verifiers state the context they expect; a mismatch is "invalid".
+
+## 6. Envelope (messages, files, mail, cloud objects, backups)
+
+```
+core    = header(0x10, aeadSuite) | u8 flags | u8 chunkLog2 (=16) | short(context) | salt (32)
+stanzas = u16 n (1..1024) | n × ( u16 kemSuite | kid (16) | bytes(kemCt) | bytes(wrappedDek) )
+payload = chunk records: bytes(AEAD ciphertext)
+```
+
+- `coreHash = SHA3-256(core)`. `flags` bit 0 = signed; other bits MUST be 0.
+- `DEK` = 32 random bytes per envelope.
+- Per recipient: `(ss, kemCt) = KEM.Encaps(pk)`;
+  `aad_r = coreHash || u16 kemSuite || kid`;
+  `kek = HKDF(ss, coreHash, "UVPQ-v1-WRAP\0" || u16 kemSuite || kid, 32)`;
+  `wrappedDek = AEAD(kek, nonce = 0^12, aad_r, DEK)` (kek is single-use).
+- `payloadKey = HKDF(DEK, coreHash, "UVPQ-v1-PAYLOAD\0", 32)`.
+- Payload: plaintext split in 64 KiB chunks (an empty plaintext is one empty
+  chunk). Chunk `i` nonce = `u88 i || u8 last` (STREAM, Hoang–Reyhanitabar–Rogaway–Vizár);
+  AAD empty. Exactly one final chunk, it must be the last record; every non-final
+  chunk is exactly 64 KiB. Truncation, reordering, and appending all fail.
+- **Signed** envelopes (sign-then-encrypt): the encrypted body is
+  `bytes(sigObject) || plaintext`, where `sigObject` signs
+  `coreHash || plaintext` under context `"uvpq-seal/" || context`. The sender
+  identity is therefore hidden from anyone who is not a recipient.
+- Opening: caller supplies expected context (mismatch = error), its keys, and
+  (for signed envelopes) the known signer keys. Unknown signer = error.
+
+Properties: any change to the core breaks every stanza and the payload.
+Stanzas are bound to the core but not to each other; this is what makes
+`rewrap` possible. Recipient-set integrity requires a signature that covers
+it (applications put recipients in the signed content when they need that).
+
+## 7. Key rotation
+
+### 7.1 Rewrap
+`rewrap(env, using, add, remove)` recovers the DEK and rebuilds only the
+stanzas. Payload bytes are unchanged; this is how stored data, mailboxes and
+backups move to new keys or (later) a new KEM suite without re-encryption.
+
+### 7.2 Rotation statement (kind `0x30`)
+```
+tbs  = bytes(oldPublicKeyObject) | bytes(newPublicKeyObject) | u64 issuedAtMs | u64 oldKeyNotAfterMs | u8 reason
+body = tbs | bytes(authoritySig) | bytes(proofOfPossession)
+```
+`authoritySig` = detached signature by the identity/authority key under context
+`uvpq-rotation`. If the new key is a signing key, `proofOfPossession` is its own
+signature over `tbs`; otherwise empty. Reasons: 1 scheduled, 2 compromise, 3 suite migration.
+
+### 7.3 Key states
+`active` (one per kind) → `decrypt-only` (after rotation, until every object is
+rewrapped) → `retired`. A key is never retired while active.
+
+## 8. Secret keys at rest (kind `0x40`)
+```
+header(0x40, 0x0201) | u8 method | method params | short(label) | nonce (12) | bytes(AEAD(key, nonce, aad = all previous bytes, secretKeyObject))
+method 1 (KEK from KMS/HSM/OS keystore): salt (32);  key = HKDF(kek, salt, "UVPQ-v1-PROTECT\0", 32)
+method 2 (passphrase): u32 memoryKiB | u32 passes | u32 parallelism | salt (16);  key = Argon2id(pass, salt, 32)
+```
+Argon2id parameters below 19 MiB / 2 passes, or absurdly high, are refused on open
+(prevents an attacker lowering the cost in a stored blob).
+
+## 9. Transport (TLS) profile
+UV-PQ does not replace TLS. For connections the profile is:
+TLS 1.3 with `X25519MLKEM768` (IANA group 0x11EC) preferred, `X25519` fallback
+only where a client cannot do the hybrid; certificate chains on ECDSA P-384 or RSA
+until PQ/composite WebPKI certificates are deployable. Migration of UV's own services is planned separately.
+
+## 10. Implementations and provenance
+| Implementation | Primitives from | Status |
+|---|---|---|
+| `ts/` (Node ≥ 24.7) | OpenSSL 3.5.x via `node:crypto` (measured: 3.5.7) | reference, tests green |
+| Cross-check | liboqs 0.16.0, commit `5a1a854b…` (as built for UVChat; DLL sha256 `acf9cc37…6af3`) | agrees both directions |
+| Rust core | RustCrypto `ml-kem`/`ml-dsa`/`slh-dsa` or `aws-lc-rs` (already used by UV Browser rustls) | PLANNED — toolchain not on this machine (`rust/README.md`) |
+| Dart, Kotlin | liboqs FFI/JNI (as UVChat) or Rust core bindings | PLANNED |
+
+Every implementation MUST pass `vectors/xwing-draft11-vector1.json`,
+`vectors/liboqs-0.16.0-crosscheck.json` and `vectors/uvpq-v1-vectors.json`.
+
+## 11. Versioning
+A change to any byte layout, label, or derivation is a new `version` (header
+byte 5). v1 objects stay readable as long as Policy allows their suites.
+New suites get new ids; ids are never reused.

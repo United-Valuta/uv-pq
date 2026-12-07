@@ -1,0 +1,420 @@
+//! C ABI for UV-PQ v1 (header: include/uvpq.h). Consumed by Dart FFI (Flutter app, UVChat),
+//! Swift, C/C++, and via the optional `jni` feature by Kotlin/Java on Android.
+//!
+//! Rules of this boundary:
+//! - Inputs are (pointer, length); a zero length may pass a null pointer.
+//! - Every output is a `UvpqBuf` allocated here; release it with `uvpq_buf_free`, which zeroizes.
+//! - Return value: 0 = ok (for `uvpq_verify`: 1 = valid, 0 = invalid), negative = error code.
+//! - Lists (recipients, keys, signers) are framed: repeated `u32 big-endian length || object`.
+//! - Panics never cross the boundary (caught, returned as UVPQ_ERR_PANIC).
+//! - Keys cross the boundary only as UV-PQ objects (SPEC §4); secret objects should be stored
+//!   protected (`uvpq_protect_*`), never raw.
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+
+use uvpq::keys::{protect_secret_key, unprotect_secret_key_any, Argon2Params, Protector, DEFAULT_ARGON2};
+use uvpq::suites::Policy;
+use uvpq::{objects, Error, OpenOptions, SealOptions, KIND};
+use zeroize::Zeroize;
+
+#[cfg(feature = "jni")]
+pub mod jni_bridge;
+
+#[cfg(target_arch = "wasm32")]
+pub mod wasm;
+
+pub const UVPQ_OK: i32 = 0;
+pub const UVPQ_ERR_NULL: i32 = -20;
+pub const UVPQ_ERR_PANIC: i32 = -99;
+
+/// Stable mapping of `Error::code()` to integers (same order as include/uvpq.h).
+pub fn err_code(e: &Error) -> i32 {
+    match e {
+        Error::Encode(_) => -1,
+        Error::Decode(_) => -2,
+        Error::Version => -3,
+        Error::Suite(_) => -4,
+        Error::Policy(_) => -5,
+        Error::Context => -6,
+        Error::NoKey => -7,
+        Error::Auth => -8,
+        Error::Truncated => -9,
+        Error::Unsigned => -10,
+        Error::SignerUnknown => -11,
+        Error::BadSignature => -12,
+        Error::Key(_) => -13,
+        Error::Kem(_) => -14,
+        Error::Backend(_) => -15,
+    }
+}
+
+#[repr(C)]
+pub struct UvpqBuf {
+    pub ptr: *mut u8,
+    pub len: usize,
+}
+
+fn give(out: *mut UvpqBuf, mut v: Vec<u8>) -> Result<(), i32> {
+    if out.is_null() {
+        v.zeroize();
+        return Err(UVPQ_ERR_NULL);
+    }
+    let b = v.into_boxed_slice();
+    let len = b.len();
+    let p = Box::into_raw(b) as *mut u8;
+    // SAFETY: caller passed a valid, writable UvpqBuf pointer (checked non-null above).
+    unsafe { out.write(UvpqBuf { ptr: p, len }) };
+    Ok(())
+}
+
+/// Free (and zeroize) a buffer returned by this library. Safe on {NULL, 0}.
+///
+/// # Safety
+/// `buf` must be null or point to a `UvpqBuf` filled by this library and not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_buf_free(buf: *mut UvpqBuf) {
+    if buf.is_null() {
+        return;
+    }
+    // SAFETY: per contract, buf came from `give`, so ptr/len describe a Box<[u8]>.
+    unsafe {
+        let b = &mut *buf;
+        if !b.ptr.is_null() {
+            let mut boxed = Box::from_raw(ptr::slice_from_raw_parts_mut(b.ptr, b.len));
+            boxed.zeroize();
+        }
+        b.ptr = ptr::null_mut();
+        b.len = 0;
+    }
+}
+
+/// SAFETY contract for all inputs: `p` points to `n` readable bytes, or `n == 0`.
+unsafe fn input<'a>(p: *const u8, n: usize) -> Result<&'a [u8], i32> {
+    if n == 0 {
+        return Ok(&[]);
+    }
+    if p.is_null() {
+        return Err(UVPQ_ERR_NULL);
+    }
+    // SAFETY: caller guarantees p..p+n is readable for the duration of the call.
+    Ok(unsafe { std::slice::from_raw_parts(p, n) })
+}
+
+fn utf8(b: &[u8]) -> Result<&str, i32> {
+    std::str::from_utf8(b).map_err(|_| err_code(&Error::Encode("context/label must be UTF-8")))
+}
+
+fn framed(b: &[u8]) -> Result<Vec<&[u8]>, i32> {
+    let mut r = uvpq::encoding::Reader::new(b);
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        out.push(r.bytes().map_err(|e| err_code(&e))?);
+        if out.len() > 1024 {
+            return Err(err_code(&Error::Decode("too many list entries")));
+        }
+    }
+    Ok(out)
+}
+
+fn secret_obj(b: &[u8]) -> Result<objects::SecretKey, Error> {
+    let kind = *b.get(5).ok_or(Error::Truncated)?;
+    if kind != KIND::KEM_SECRET_KEY && kind != KIND::SIG_SECRET_KEY {
+        return Err(Error::Decode("not a secret key object"));
+    }
+    objects::decode_secret_key(b, kind, &Policy::default())
+}
+
+fn public_obj(b: &[u8]) -> Result<objects::PublicKey, Error> {
+    let kind = *b.get(5).ok_or(Error::Truncated)?;
+    if kind != KIND::KEM_PUBLIC_KEY && kind != KIND::SIG_PUBLIC_KEY {
+        return Err(Error::Decode("not a public key object"));
+    }
+    objects::decode_public_key(b, kind, &Policy::default())
+}
+
+fn guard(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => e,
+        Err(_) => UVPQ_ERR_PANIC,
+    }
+}
+
+trait Code<T> {
+    fn c(self) -> Result<T, i32>;
+}
+impl<T> Code<T> for Result<T, Error> {
+    fn c(self) -> Result<T, i32> {
+        self.map_err(|e| err_code(&e))
+    }
+}
+
+/// NUL-terminated version/status string (static; do not free).
+#[unsafe(no_mangle)]
+pub extern "C" fn uvpq_version() -> *const std::ffi::c_char {
+    c"UV-PQ v1 / uvpq-ffi 0.1.0-preview.1 (RustCrypto; NIST FIPS 203/204/205 hybrid; not yet externally audited)".as_ptr()
+}
+
+/// Generate an X-Wing KEM key pair as UV-PQ objects.
+///
+/// # Safety
+/// Output pointers must be valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_generate(out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let sk = objects::generate_kem_key();
+        give(out_public, objects::encode_public_key(&sk.public_key))?;
+        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Generate a hybrid signature key pair (suite 0x0101, 0x0102 or 0x0103).
+///
+/// # Safety
+/// Output pointers must be valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_sig_generate(suite: u16, out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let sk = objects::generate_sig_key(suite).c()?;
+        give(out_public, objects::encode_public_key(&sk.public_key))?;
+        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Public key object for a secret key object.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_public_key(secret: *const u8, secret_len: usize, out: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let sk = secret_obj(unsafe { input(secret, secret_len) }?).c()?;
+        give(out, objects::encode_public_key(&sk.public_key))?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// 16-byte key id of a public key object.
+///
+/// # Safety
+/// Input must be readable; `out16` must point to 16 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_key_id(public: *const u8, public_len: usize, out16: *mut u8) -> i32 {
+    guard(|| {
+        let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
+        if out16.is_null() {
+            return Err(UVPQ_ERR_NULL);
+        }
+        // SAFETY: caller guarantees 16 writable bytes.
+        unsafe { ptr::copy_nonoverlapping(pk.kid.as_ptr(), out16, 16) };
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Encrypt for 1..1024 recipients (framed public KEM key objects). `signer` may be empty.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_seal(
+    plaintext: *const u8, plaintext_len: usize,
+    context: *const u8, context_len: usize,
+    recipients: *const u8, recipients_len: usize,
+    signer: *const u8, signer_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let pt = unsafe { input(plaintext, plaintext_len) }?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let rec = framed(unsafe { input(recipients, recipients_len) }?)?.into_iter().map(public_obj).collect::<Result<Vec<_>, _>>().c()?;
+        let s = unsafe { input(signer, signer_len) }?;
+        let signer = if s.is_empty() { None } else { Some(secret_obj(s).c()?) };
+        let env = uvpq::seal(pt, &SealOptions { context: ctx, recipients: &rec, signer: signer.as_ref() }).c()?;
+        give(out, env)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Decrypt. `keys` = framed KEM secret key objects; `signers` = framed signature public key
+/// objects (may be empty). On success `out_signer_kid16` (optional, may be NULL) receives the
+/// signer's kid, or 16 zero bytes for an unsigned envelope.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`;
+/// `out_signer_kid16` is NULL or 16 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_open(
+    envelope: *const u8, envelope_len: usize,
+    context: *const u8, context_len: usize,
+    keys: *const u8, keys_len: usize,
+    signers: *const u8, signers_len: usize,
+    require_signature: i32,
+    out: *mut UvpqBuf,
+    out_signer_kid16: *mut u8,
+) -> i32 {
+    guard(|| {
+        let env = unsafe { input(envelope, envelope_len) }?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let ks = framed(unsafe { input(keys, keys_len) }?)?.into_iter().map(secret_obj).collect::<Result<Vec<_>, _>>().c()?;
+        let kr: Vec<&objects::SecretKey> = ks.iter().collect();
+        let ss = framed(unsafe { input(signers, signers_len) }?)?.into_iter().map(public_obj).collect::<Result<Vec<_>, _>>().c()?;
+        let o = OpenOptions { context: ctx, keys: &kr, signers: &ss, require_signature: require_signature != 0, policy: Policy::default() };
+        let r = uvpq::open(env, &o).c()?;
+        if !out_signer_kid16.is_null() {
+            let kid = r.signer.as_ref().map(|s| s.kid).unwrap_or([0u8; 16]);
+            // SAFETY: caller guarantees 16 writable bytes when non-null.
+            unsafe { ptr::copy_nonoverlapping(kid.as_ptr(), out_signer_kid16, 16) };
+        }
+        give(out, r.plaintext.to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Move an envelope to new recipients without touching the payload.
+/// `remove_kids` = n × 16 bytes.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_rewrap(
+    envelope: *const u8, envelope_len: usize,
+    keys: *const u8, keys_len: usize,
+    add: *const u8, add_len: usize,
+    remove_kids: *const u8, remove_kids_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let env = unsafe { input(envelope, envelope_len) }?;
+        let ks = framed(unsafe { input(keys, keys_len) }?)?.into_iter().map(secret_obj).collect::<Result<Vec<_>, _>>().c()?;
+        let kr: Vec<&objects::SecretKey> = ks.iter().collect();
+        let addk = framed(unsafe { input(add, add_len) }?)?.into_iter().map(public_obj).collect::<Result<Vec<_>, _>>().c()?;
+        let rk = unsafe { input(remove_kids, remove_kids_len) }?;
+        if rk.len() % 16 != 0 {
+            return Err(err_code(&Error::Decode("remove_kids must be n*16 bytes")));
+        }
+        let remove: Vec<[u8; 16]> = rk.chunks_exact(16).map(|c| c.try_into().unwrap()).collect();
+        give(out, uvpq::rewrap(env, &kr, &addk, &remove, &Policy::default()).c()?)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Detached hybrid signature object.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_sign(
+    secret: *const u8, secret_len: usize,
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let sk = secret_obj(unsafe { input(secret, secret_len) }?).c()?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        give(out, objects::sign(&sk, ctx, unsafe { input(message, message_len) }?).c()?)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// 1 = valid, 0 = invalid (wrong key/context/message/signature), < 0 = malformed or disallowed.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_verify(
+    public: *const u8, public_len: usize,
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    guard(|| {
+        let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::default()).c()?;
+        Ok(ok as i32)
+    })
+}
+
+/// Protect a secret key object for storage with a 32-byte KEK (KMS/HSM/OS keystore).
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `kek32` points to 32 bytes; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_protect_kek(
+    secret: *const u8, secret_len: usize,
+    kek32: *const u8,
+    label: *const u8, label_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let sk = secret_obj(unsafe { input(secret, secret_len) }?).c()?;
+        let kek: &[u8; 32] = unsafe { input(kek32, 32) }?.try_into().unwrap();
+        let label = utf8(unsafe { input(label, label_len) }?)?;
+        give(out, protect_secret_key(&sk, &Protector::Kek(kek), label).c()?)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Protect with a passphrase (Argon2id). `memory_kib`/`passes`/`parallelism` = 0 => defaults
+/// (64 MiB, 3, 1). Minimum 19 MiB / 2 passes.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_protect_passphrase(
+    secret: *const u8, secret_len: usize,
+    passphrase: *const u8, passphrase_len: usize,
+    memory_kib: u32, passes: u32, parallelism: u32,
+    label: *const u8, label_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let sk = secret_obj(unsafe { input(secret, secret_len) }?).c()?;
+        let pass = utf8(unsafe { input(passphrase, passphrase_len) }?)?;
+        let label = utf8(unsafe { input(label, label_len) }?)?;
+        let p = if memory_kib == 0 && passes == 0 && parallelism == 0 {
+            DEFAULT_ARGON2
+        } else {
+            Argon2Params { memory_kib, passes, parallelism }
+        };
+        give(out, protect_secret_key(&sk, &Protector::Passphrase(pass, p), label).c()?)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+fn unprotect(blob: &[u8], prot: &Protector<'_>, out: *mut UvpqBuf) -> Result<i32, i32> {
+    let (sk, _label) = unprotect_secret_key_any(blob, prot, &Policy::default()).c()?;
+    give(out, objects::encode_secret_key(&sk).to_vec())?;
+    Ok(UVPQ_OK)
+}
+
+/// Recover a secret key object protected with `uvpq_protect_kek`.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `kek32` points to 32 bytes; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_unprotect_kek(blob: *const u8, blob_len: usize, kek32: *const u8, out: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let b = unsafe { input(blob, blob_len) }?;
+        let kek: &[u8; 32] = unsafe { input(kek32, 32) }?.try_into().unwrap();
+        unprotect(b, &Protector::Kek(kek), out)
+    })
+}
+
+/// Recover a secret key object protected with `uvpq_protect_passphrase`.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_unprotect_passphrase(blob: *const u8, blob_len: usize, passphrase: *const u8, passphrase_len: usize, out: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let b = unsafe { input(blob, blob_len) }?;
+        let pass = utf8(unsafe { input(passphrase, passphrase_len) }?)?;
+        unprotect(b, &Protector::Passphrase(pass, DEFAULT_ARGON2), out)
+    })
+}

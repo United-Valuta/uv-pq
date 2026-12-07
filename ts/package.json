@@ -1,0 +1,63 @@
+{
+  "name": "uvpq",
+  "version": "0.1.0-preview.1",
+  "description": "United Valuta PQ (UV-PQ v1): hybrid post-quantum envelope encryption, signatures and key rotation. Built on NIST FIPS 203/204/205 (via OpenSSL 3.5), always hybrid with X25519/Ed25519. Preview; not yet independently audited.",
+  "license": "Apache-2.0",
+  "author": "United Valuta",
+  "homepage": "https://unitedvaluta.com/postquantum",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/United-Valuta/uv-pq.git",
+    "directory": "ts"
+  },
+  "bugs": {
+    "url": "https://github.com/United-Valuta/uv-pq/issues",
+    "email": "security@unitedvaluta.com"
+  },
+  "keywords": [
+    "post-quantum",
+    "ml-kem",
+    "ml-dsa",
+    "slh-dsa",
+    "x-wing",
+    "hybrid",
+    "encryption",
+    "signatures",
+    "fips-203",
+    "fips-204",
+    "fips-205"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.7"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "fuzz": "node test/fuzz.ts",
+    "vectors": "node tools/gen-vectors.ts",
+    "ct": "node tools/ct-check.ts",
+    "scan": "node tools/scan.ts",
+    "challenge": "node tools/challenge.ts",
+    "build": "node tools/build.ts",
+    "prepublishOnly": "node tools/build.ts && node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  }
+}

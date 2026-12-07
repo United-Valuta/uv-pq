@@ -1,0 +1,22 @@
+[package]
+name = "uvpq-ffi"
+version = "0.1.0-preview.1"
+edition = "2024"
+license = "Apache-2.0"
+description = "C ABI (and optional JNI) for the UV-PQ v1 Rust core. Not yet externally audited."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+default = []
+jni = ["dep:jni"]
+
+[dependencies]
+uvpq = { path = "../uvpq" }
+zeroize = "1.9.2"
+jni = { version = "=0.21.1", optional = true, default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = "0.4.3"
