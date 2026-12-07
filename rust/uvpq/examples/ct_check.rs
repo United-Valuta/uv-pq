@@ -7,11 +7,49 @@
 //!   4. X25519 inside decaps: two different valid ciphertexts (secret-independent).
 //!   5. Decaps under two different secret keys (each with its own valid ciphertext): key-independent.
 //!   6. Envelope open: payload tag error in the first vs the last chunk byte (DEK check added after F-02).
+//!   7-9. KEM 0x0002 (MLKEM1024-P384) decaps: valid vs ML-KEM-invalid ciphertext, two different
+//!        valid ciphertexts, two different secret keys (same classes as X-Wing 1, 4, 5).
+//!   10. Envelope v2 open: key commitment wrong in the first vs the last byte. The DEK is wrapped
+//!       correctly for the recipient (as an attacker with write access can do), so open() unwraps
+//!       it and both classes are refused at the commitment comparison (attack-lab F-01).
 
 use std::hint::black_box;
 use std::time::Instant;
-use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, random};
-use uvpq::{kem, open, seal, sig, OpenOptions, Policy, SealOptions, SIG_MLDSA65_ED25519};
+use uvpq::encoding::Writer;
+use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random, sha3_256};
+use uvpq::{kem, kem_suite, open, seal, sig, Error, OpenOptions, Policy, SealOptions, SecretKey, KEM_MLKEM1024_P384, SIG_MLDSA65_ED25519};
+
+/// Rebuild a single-recipient v2 envelope with an attacker-chosen DEK wrapped for `rk` and a key
+/// commitment that is correct for that DEK except for one flipped bit in byte `flip`
+/// (SPEC §6.1 layout: pre-core || commitment(32) || u16 n || stanza || payload).
+fn forged_commitment(env: &[u8], rk: &SecretKey, dek: &[u8; 32], flip: usize) -> Vec<u8> {
+    let pre_len = 11 + env[10] as usize + 32; // magic..chunk(10) || short context || salt(32)
+    let pre = &env[..pre_len];
+    let mut c = [0u8; 32];
+    hkdf(dek, &sha3_256(&[pre]), b"UVPQ-v2-COMMIT\0", &mut c);
+    c[flip] ^= 1;
+    let core = [pre, &c[..]].concat();
+    let h = sha3_256(&[&core]);
+    let suite = rk.public_key.suite;
+    let (ss, kem_ct) = kem_suite::encapsulate(suite, &rk.public_key.key).unwrap();
+    let aad = Writer::new().raw(&h).u16(suite).raw(&rk.public_key.kid).done();
+    let mut kek = [0u8; 32];
+    hkdf(&ss[..], &h, &[&b"UVPQ-v2-WRAP\0"[..], &aad[32..]].concat(), &mut kek);
+    let wrapped = aes_gcm_seal(&kek, &[0u8; 12], &aad, dek);
+    let stanza_len = 2 + 16 + 4 + kem_suite::ciphertext_bytes(suite).unwrap() + 4 + 48;
+    let payload = &env[pre_len + 32 + 2 + stanza_len..];
+    Writer::new()
+        .raw(&core)
+        .u16(1)
+        .u16(suite)
+        .raw(&rk.public_key.kid)
+        .bytes(&kem_ct)
+        .unwrap()
+        .bytes(&wrapped)
+        .unwrap()
+        .raw(payload)
+        .done()
+}
 
 fn welch(a: &[f64], b: &[f64]) -> f64 {
     let m = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
@@ -93,5 +131,32 @@ fn main() {
     all &= measure("envelope open: payload error near start vs last tag byte", n / 3,
         || { black_box(open(black_box(&e_first), &o).is_err()); },
         || { black_box(open(black_box(&e_last), &o).is_err()); });
+
+    let s2 = KEM_MLKEM1024_P384;
+    let (k2a, p2a) = kem_suite::generate(s2).unwrap();
+    let (_, c2a) = kem_suite::encapsulate(s2, &p2a).unwrap();
+    let (_, c2a2) = kem_suite::encapsulate(s2, &p2a).unwrap();
+    let mut c2bad = c2a.clone();
+    c2bad[5] ^= 1; // inside the ML-KEM-1024 ciphertext: implicit rejection path
+    all &= measure("KEM 0x0002 decaps valid vs ML-KEM-invalid ciphertext", n,
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2a), &k2a[..]).unwrap()); },
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2bad), &k2a[..]).unwrap()); });
+    all &= measure("KEM 0x0002 decaps two different valid ciphertexts", n,
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2a), &k2a[..]).unwrap()); },
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2a2), &k2a[..]).unwrap()); });
+    let (k2b, p2b) = kem_suite::generate(s2).unwrap();
+    let (_, c2b) = kem_suite::encapsulate(s2, &p2b).unwrap();
+    all &= measure("KEM 0x0002 decaps under two different secret keys", n,
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2a), &k2a[..]).unwrap()); },
+        || { black_box(kem_suite::decapsulate(s2, black_box(&c2b), &k2b[..]).unwrap()); });
+
+    let dek = random::<32>();
+    let (c_first, c_last) = (forged_commitment(&env, &rk, &dek, 0), forged_commitment(&env, &rk, &dek, 31));
+    // AUTH (not NO_KEY) shows the DEK was unwrapped and the commitment comparison refused it.
+    assert_eq!(open(&c_first, &o).err(), Some(Error::Auth));
+    assert_eq!(open(&c_last, &o).err(), Some(Error::Auth));
+    all &= measure("envelope v2 open: key commitment wrong in first vs last byte", n / 3,
+        || { black_box(open(black_box(&c_first), &o).is_err()); },
+        || { black_box(open(black_box(&c_last), &o).is_err()); });
     println!("{}", if all { "no gross timing differences found (indicative only)" } else { "at least one check needs investigation" });
 }

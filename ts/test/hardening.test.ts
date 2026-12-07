@@ -112,3 +112,20 @@ test('F-07/F-08: rotation statements are validated and library contexts are rese
   assert.equal(code(() => uv.sign(auth, 'uvpq-seal/uv-mail/body', Buffer.from('x'))), 'CONTEXT');
   assert.equal(code(() => uv.verify(auth.publicKey, 'uvpq-rotation', Buffer.from('x'), stmt)), 'CONTEXT');
 });
+
+test('F-10: SLH-DSA secret key import recomputes PK.root and refuses a mismatch (0x0103, 0x0104)', () => {
+  for (const suite of [uv.SigSuite.SLHDSA128S_ED25519, uv.SigSuite.SLHDSA256S_ED25519]) {
+    const k = uv.generateSigKey(suite);
+    const enc = uv.encodeSecretKey(k);
+    // Intact key round-trips to the same public key.
+    assert.ok(uv.decodeSecretKey(enc, uv.Kind.SigSecretKey).publicKey.kid.equals(k.publicKey.kid));
+    // Encoding ends with pqSecret (SK.seed || SK.prf || PK.seed || PK.root) || ed25519 seed(32).
+    const bad = Buffer.from(enc);
+    bad[bad.length - 33] ^= 0x01; // last byte of PK.root
+    assert.equal(code(() => uv.decodeSecretKey(bad, uv.Kind.SigSecretKey)), 'KEY');
+    // Same through the protected-key path.
+    const kek = { kek: Buffer.alloc(32, 9) };
+    const blob = uv.protectSecretKey({ ...k, key: bad.subarray(bad.length - k.key.length) }, kek);
+    assert.equal(code(() => uv.unprotectSecretKey(blob, kek, uv.Kind.SigSecretKey)), 'KEY');
+  }
+});

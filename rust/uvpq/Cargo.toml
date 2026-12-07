@@ -1,6 +1,6 @@
 [package]
 name = "uvpq"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 edition = "2024"
 license = "Apache-2.0"
 description = "United Valuta PQ (UV-PQ v1): hybrid post-quantum KEM, signatures, envelopes and key rotation. Built on NIST FIPS 203/204/205 (RustCrypto); not yet externally audited."

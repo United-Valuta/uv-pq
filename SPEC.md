@@ -120,9 +120,10 @@ with `kind` = the public-key kind.
 
 Secret keys are stored as **seeds** where the standard defines one (X-Wing,
 ML-DSA ξ, Ed25519): small, and re-derivation re-checks consistency. The SLH-DSA
-secret embeds PK.root. The Rust core recomputes PK.root from the seeds on import and refuses a
-mismatch; the TS reference does not yet (OpenSSL has no seeded SLH-DSA keygen API in Node), so
-for TS this remains a known gap (attack-lab F-10).
+secret embeds PK.root. Both implementations recompute PK.root from SK.seed and PK.seed on import
+(FIPS 205 Alg. 18) and refuse a mismatch with `KEY` (attack-lab F-10): Rust via `slh_keygen_internal`,
+TS via the FIPS 205 SHA2 key-generation path on node:crypto SHA-256/SHA-512 (OpenSSL 3.5 imports
+SLH-DSA keys without this check and Node exposes no seeded keygen).
 
 ## 5. Primitives as used
 

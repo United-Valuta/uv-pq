@@ -11,6 +11,7 @@ import * as nc from 'node:crypto';
 import { UvPqError, Writer, utf8 } from './encoding.ts';
 import type { SigParams } from './suites.ts';
 import { SIG_PARAMS } from './suites.ts';
+import { slhComputeRoot } from './slhroot.ts';
 import { OID, curvePrivate, exportRawPublic, exportRawSlhPrivate, rawPrivate, rawPublic, seedPrivate, sha512, randomBytes } from './primitives.ts';
 
 const SIG_PREFIX = Buffer.from('UVPQ-v1-SIG\0', 'ascii');
@@ -32,9 +33,19 @@ function pqPrivate(p: SigParams, sec: Uint8Array): nc.KeyObject {
   return p.pqType.startsWith('slh-dsa') ? rawPrivate(p.pqOid, sec) : seedPrivate(p.pqOid, sec);
 }
 
-export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array): SigKeyPair {
+// SLH-DSA secret = SK.seed || SK.prf || PK.seed || PK.root (n bytes each). OpenSSL imports it
+// without recomputing PK.root, so the root is re-derived from the seeds here and a mismatch
+// is refused instead of producing signatures that never verify (SPEC §4, attack-lab F-10).
+// `checkRoot` is false only for keys sigGenerate() just produced through OpenSSL.
+export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array, checkRoot = true): SigKeyPair {
   const p = params(suite);
   if (secretKey.length !== p.pqSecretBytes + 32) throw new UvPqError('KEY', `${p.name} secret key length`);
+  if (checkRoot && p.pqType.startsWith('slh-dsa')) {
+    const sk = secretKey.subarray(0, p.pqSecretBytes);
+    if (!nc.timingSafeEqual(slhComputeRoot(p.pqType, sk), sk.subarray((3 * p.pqSecretBytes) / 4))) {
+      throw new UvPqError('KEY', 'SLH-DSA secret key inconsistent (PK.root)');
+    }
+  }
   const pq = pqPrivate(p, secretKey.subarray(0, p.pqSecretBytes));
   const ed = curvePrivate(OID.Ed25519, secretKey.subarray(p.pqSecretBytes));
   return {
@@ -53,7 +64,7 @@ export function sigGenerate(suite: number): SigKeyPair {
   } else {
     pqSecret = randomBytes(32); // ML-DSA seed xi (FIPS 204 KeyGen_internal input)
   }
-  return sigKeyPairFromSecret(suite, Buffer.concat([pqSecret, randomBytes(32)]));
+  return sigKeyPairFromSecret(suite, Buffer.concat([pqSecret, randomBytes(32)]), false);
 }
 
 export function messageRepresentative(suite: number, context: Uint8Array, message: Uint8Array): Buffer {

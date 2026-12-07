@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-preview.5 — 2026-12-07
+- **TS: SLH-DSA secret keys are checked on import** (suites `0x0103`, `0x0104`; closes the TS side of attack-lab
+  F-10). `decodeSecretKey` / `unprotectSecretKey` recompute PK.root from SK.seed and PK.seed exactly as FIPS 205
+  `slh_keygen_internal` (Alg. 18: `xmss_node` over `wots_pkGen`, SHA2 instantiation) on node:crypto SHA-256/SHA-512
+  and refuse a mismatch with `KEY` (`SLH-DSA secret key inconsistent (PK.root)`), as Rust already did. OpenSSL 3.5
+  imports such keys without the check. Cost: one SLH-DSA top-tree computation per import (comparable to a keygen;
+  about 1 s on a slow laptop). Freshly generated keys are not re-checked. Regression test with a corrupted PK.root.
+- **Timing check** (`rust/uvpq/examples/ct_check.rs`, informational, CI rust job + platforms matrix): new classes
+  for KEM `0x0002` MLKEM1024-P384 decaps (valid vs ML-KEM-invalid ciphertext, two valid ciphertexts, two secret
+  keys) and for envelope v2 open (DEK unwrapped, key commitment wrong in the first vs the last byte). The rust job
+  now uploads its timing output as an artifact too (`timing-ubuntu-latest`).
+- No wire-format or API change; all vectors unchanged.
+
 ## 0.1.0-preview.4 — 2026-12-07
 - **Envelope format v2 — key-committing, now the default** (SPEC §6.1, fixes attack-lab F-01). The core gains
   `commitment = HKDF(DEK, SHA3-256(core up to the salt), "UVPQ-v2-COMMIT\0", 32)`; header version byte = 2
