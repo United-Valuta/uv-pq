@@ -12,12 +12,50 @@
 //!   10. Envelope v2 open: key commitment wrong in the first vs the last byte. The DEK is wrapped
 //!       correctly for the recipient (as an attacker with write access can do), so open() unwraps
 //!       it and both classes are refused at the commitment comparison (attack-lab F-01).
+//!
+//! Classes 5 and 9 (two secret keys): decapsulation from a 32-byte seed re-runs ML-KEM KeyGen,
+//! which expands the matrix A from the PUBLIC seed rho by rejection sampling (FIPS 203 Alg. 7).
+//! Its cost (SHAKE128 blocks) differs per key and is public, permitted variable time. Two random
+//! keys therefore differ in time without any secret leaking (seen on CI: t up to -34 on arm).
+//! Key B is drawn until its matrix costs exactly as many SHAKE128 blocks as key A's, so what is
+//! left in classes 5 and 9 is secret-dependent. The block counts are printed.
 
+use shake::{ExtendableOutput, Shake128, Update};
 use std::hint::black_box;
 use std::time::Instant;
 use uvpq::encoding::Writer;
 use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random, sha3_256};
 use uvpq::{kem, kem_suite, open, seal, sig, Error, OpenOptions, Policy, SealOptions, SecretKey, KEM_MLKEM1024_P384, SIG_MLDSA65_ED25519};
+
+/// SHAKE128 blocks (168 B) SampleNTT consumes to expand the k x k matrix A from public `rho`
+/// (FIPS 203 Alg. 7: XOF(rho || j || i), 3 bytes -> two 12-bit candidates, accept if < q).
+fn matrix_blocks(rho: &[u8], k: u8) -> usize {
+    let mut total = 0;
+    for i in 0..k {
+        for j in 0..k {
+            let mut h = Shake128::default();
+            Update::update(&mut h, rho);
+            Update::update(&mut h, &[j, i]);
+            let mut buf = [0u8; 168 * 16];
+            h.finalize_xof_into(&mut buf);
+            let (mut n, mut pos) = (0usize, 0usize);
+            while n < 256 {
+                let (b0, b1, b2) = (buf[pos] as u16, buf[pos + 1] as u16, buf[pos + 2] as u16);
+                pos += 3;
+                let d1 = b0 | ((b1 & 15) << 8);
+                let d2 = (b1 >> 4) | (b2 << 4);
+                if d1 < 3329 {
+                    n += 1;
+                }
+                if d2 < 3329 && n < 256 {
+                    n += 1;
+                }
+            }
+            total += pos.div_ceil(168);
+        }
+    }
+    total
+}
 
 /// Rebuild a single-recipient v2 envelope with an attacker-chosen DEK wrapped for `rk` and a key
 /// commitment that is correct for that DEK except for one flipped bit in byte `flip`
@@ -115,7 +153,16 @@ fn main() {
     all &= measure("hybrid verify: PQ part broken vs Ed25519 part broken", n / 3,
         || { black_box(sig::verify(SIG_MLDSA65_ED25519, &spk, b"ct", b"m", black_box(&pq_broken))); },
         || { black_box(sig::verify(SIG_MLDSA65_ED25519, &spk, b"ct", b"m", black_box(&ed_broken))); });
-    let (sk2, pk2) = kem::generate();
+    // X-Wing pk = ML-KEM-768 ek (1184, rho = last 32) || X25519 (32).
+    let xw_blocks = |p: &[u8]| matrix_blocks(&p[1152..1184], 3);
+    let want = xw_blocks(&pk);
+    let (sk2, pk2) = loop {
+        let (s, p) = kem::generate();
+        if xw_blocks(&p) == want {
+            break (s, p);
+        }
+    };
+    println!("            X-Wing matrix A: {} SHAKE128 blocks for key A and key B", want);
     let (_, ct_b) = kem::encapsulate(&pk2).unwrap();
     all &= measure("X-Wing decaps under two different secret keys", n,
         || { black_box(kem::decapsulate(black_box(&ct), &sk[..]).unwrap()); },
@@ -144,7 +191,16 @@ fn main() {
     all &= measure("KEM 0x0002 decaps two different valid ciphertexts", n,
         || { black_box(kem_suite::decapsulate(s2, black_box(&c2a), &k2a[..]).unwrap()); },
         || { black_box(kem_suite::decapsulate(s2, black_box(&c2a2), &k2a[..]).unwrap()); });
-    let (k2b, p2b) = kem_suite::generate(s2).unwrap();
+    // 0x0002 pk = ML-KEM-1024 ek (1568, rho = last 32) || P-384 element (97).
+    let m_blocks = |p: &[u8]| matrix_blocks(&p[1536..1568], 4);
+    let want2 = m_blocks(&p2a);
+    let (k2b, p2b) = loop {
+        let (k, p) = kem_suite::generate(s2).unwrap();
+        if m_blocks(&p) == want2 {
+            break (k, p);
+        }
+    };
+    println!("            KEM 0x0002 matrix A: {} SHAKE128 blocks for key A and key B", want2);
     let (_, c2b) = kem_suite::encapsulate(s2, &p2b).unwrap();
     all &= measure("KEM 0x0002 decaps under two different secret keys", n,
         || { black_box(kem_suite::decapsulate(s2, black_box(&c2a), &k2a[..]).unwrap()); },
