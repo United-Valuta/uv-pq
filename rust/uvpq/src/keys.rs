@@ -3,7 +3,7 @@
 use zeroize::Zeroizing;
 
 use crate::encoding::{Reader, Writer};
-use crate::objects::{decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, read_header, sign, verify, write_header, PublicKey, SecretKey};
+use crate::objects::{decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, parse_signature, read_header, sign_internal, verify_internal, write_header, PublicKey, SecretKey};
 use crate::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random};
 use crate::suites::{Policy, AEAD_AES256GCM, KIND};
 use crate::Error;
@@ -38,7 +38,8 @@ fn argon2id(pass: &[u8], salt: &[u8], p: Argon2Params) -> Result<Zeroizing<[u8; 
 }
 
 fn argon2_in_range(p: &Argon2Params) -> bool {
-    p.memory_kib >= 19 * 1024 && p.passes >= 2 && p.parallelism >= 1 && p.memory_kib <= 4 * 1024 * 1024 && p.passes <= 64 && p.parallelism <= 64
+    // Upper bounds cap the work a crafted blob can force before its tag is checked (SPEC §8).
+    (19 * 1024..=1024 * 1024).contains(&p.memory_kib) && (2..=10).contains(&p.passes) && (1..=8).contains(&p.parallelism)
 }
 
 pub fn protect_secret_key(sk: &SecretKey, protector: &Protector<'_>, label: &str) -> Result<Vec<u8>, Error> {
@@ -146,6 +147,9 @@ pub fn issue_rotation(a: &RotationArgs<'_>) -> Result<Vec<u8>, Error> {
     if !(1..=3).contains(&a.reason) {
         return Err(Error::Encode("reason"));
     }
+    if a.old_key_not_after_ms < a.issued_at_ms {
+        return Err(Error::Encode("old_key_not_after_ms before issued_at_ms"));
+    }
     let tbs = Writer::new()
         .bytes(&encode_public_key(a.old_key))?
         .bytes(&encode_public_key(a.new_key))?
@@ -153,10 +157,10 @@ pub fn issue_rotation(a: &RotationArgs<'_>) -> Result<Vec<u8>, Error> {
         .u64(a.old_key_not_after_ms)
         .u8(a.reason)
         .done();
-    let auth_sig = sign(a.authority, ROTATION_CTX, &tbs)?;
+    let auth_sig = sign_internal(a.authority, ROTATION_CTX, &tbs)?;
     let pop = if a.new_key.kind == KIND::SIG_PUBLIC_KEY {
         match a.new_secret {
-            Some(s) if s.public_key.kid == a.new_key.kid => sign(s, ROTATION_CTX, &tbs)?,
+            Some(s) if s.public_key.kid == a.new_key.kid => sign_internal(s, ROTATION_CTX, &tbs)?,
             _ => return Err(Error::Key("new signing key must sign the rotation")),
         }
     } else {
@@ -179,17 +183,27 @@ pub fn verify_rotation(stmt: &[u8], authority: &PublicKey, policy: &Policy) -> R
     let auth_sig = r.bytes()?;
     let pop = r.bytes()?;
     r.end()?;
+    // SPEC §7.2: reason range, time order, and the unsigned header suite must match the authority signature.
+    if !(1..=3).contains(&reason) {
+        return Err(Error::Decode("rotation reason"));
+    }
+    if old_key_not_after_ms < issued_at_ms {
+        return Err(Error::Decode("old_key_not_after_ms before issued_at_ms"));
+    }
+    if parse_signature(auth_sig, policy)?.suite != suite {
+        return Err(Error::Decode("header suite does not match authority signature"));
+    }
     let kind_of = |e: &[u8]| if e.get(5) == Some(&KIND::SIG_PUBLIC_KEY) { KIND::SIG_PUBLIC_KEY } else { KIND::KEM_PUBLIC_KEY };
     let old_key = decode_public_key(old_enc, kind_of(old_enc), policy)?;
     let new_key = decode_public_key(new_enc, kind_of(new_enc), policy)?;
     if old_key.kind != new_key.kind {
         return Err(Error::Decode("old/new key kind differ"));
     }
-    if !verify(authority, ROTATION_CTX, tbs, auth_sig, policy)? {
+    if !verify_internal(authority, ROTATION_CTX, tbs, auth_sig, policy)? {
         return Err(Error::BadSignature);
     }
     if new_key.kind == KIND::SIG_PUBLIC_KEY {
-        if !verify(&new_key, ROTATION_CTX, tbs, pop, policy)? {
+        if !verify_internal(&new_key, ROTATION_CTX, tbs, pop, policy)? {
             return Err(Error::BadSignature);
         }
     } else if !pop.is_empty() {

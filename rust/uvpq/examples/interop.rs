@@ -81,7 +81,7 @@ fn consume(path: &str) -> Result<(), uvpq::Error> {
     let mut n = 0;
     for (i, e) in envs.iter().enumerate() {
         let keys = [&alice];
-        let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: !e["signer"].is_null(), policy: p.clone() };
+        let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: !e["signer"].is_null(), allow_unsigned: true, policy: p.clone() };
         match open(&hx(&e["object"]), &o) {
             Ok(r) => {
                 check(*r.plaintext == hx(&e["plaintext"]), "envelope plaintext");

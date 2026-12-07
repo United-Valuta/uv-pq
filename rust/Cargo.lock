@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "uvpq"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "uvpq-ffi"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "getrandom",
  "jni",

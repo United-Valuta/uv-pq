@@ -262,7 +262,8 @@ pub unsafe extern "C" fn uvpq_open(
         let ks = framed(unsafe { input(keys, keys_len) }?)?.into_iter().map(secret_obj).collect::<Result<Vec<_>, _>>().c()?;
         let kr: Vec<&objects::SecretKey> = ks.iter().collect();
         let ss = framed(unsafe { input(signers, signers_len) }?)?.into_iter().map(public_obj).collect::<Result<Vec<_>, _>>().c()?;
-        let o = OpenOptions { context: ctx, keys: &kr, signers: &ss, require_signature: require_signature != 0, policy: Policy::default() };
+        // 0 = default (a non-empty signer list requires a signature), 1 = always require, 2 = allow unsigned.
+        let o = OpenOptions { context: ctx, keys: &kr, signers: &ss, require_signature: require_signature == 1, allow_unsigned: require_signature == 2, policy: Policy::default() };
         let r = uvpq::open(env, &o).c()?;
         if !out_signer_kid16.is_null() {
             let kid = r.signer.as_ref().map(|s| s.kid).unwrap_or([0u8; 16]);

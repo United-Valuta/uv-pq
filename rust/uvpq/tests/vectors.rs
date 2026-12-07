@@ -129,7 +129,7 @@ fn uvpq_v1_envelopes() {
         let obj = hx(&e["object"]);
         let ctx = e["context"].as_str().unwrap();
         let keys = [key];
-        let mut o = OpenOptions { context: ctx, keys: &keys, signers: &signers, require_signature: e.get("signer").is_some(), policy: Policy::default() };
+        let mut o = OpenOptions { context: ctx, keys: &keys, signers: &signers, require_signature: e.get("signer").is_some(), allow_unsigned: true, policy: Policy::default() };
         let r = open(&obj, &o).unwrap();
         assert_eq!(*r.plaintext, hx(&e["plaintext"]), "{}", e["name"]);
         assert_eq!(r.signer.is_some(), e.get("signer").is_some());

@@ -135,7 +135,19 @@ pub struct ParsedSignature<'a> {
     pub signature: &'a [u8],
 }
 
+// Contexts the library signs under itself (SPEC §5.2): public sign/verify refuse them.
+fn is_reserved(ctx: &str) -> bool {
+    ctx == "uvpq-rotation" || ctx.starts_with("uvpq-seal/")
+}
+
 pub fn sign(signer: &SecretKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
+    if is_reserved(context) {
+        return Err(Error::Context);
+    }
+    sign_internal(signer, context, message)
+}
+
+pub(crate) fn sign_internal(signer: &SecretKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
     if signer.kind != KIND::SIG_SECRET_KEY {
         return Err(Error::Key("not a signature key"));
     }
@@ -149,6 +161,7 @@ pub fn parse_signature<'a>(buf: &'a [u8], policy: &Policy) -> Result<ParsedSigna
     let p = policy.require_sig(suite)?;
     let kid: [u8; 16] = r.raw(16)?.try_into().unwrap();
     let context = r.short()?;
+    std::str::from_utf8(context).map_err(|_| Error::Decode("invalid UTF-8"))?;
     let signature = r.bytes()?;
     r.end()?;
     if signature.len() != p.pq_signature_bytes + sig::ED25519_SIG_BYTES {
@@ -159,6 +172,13 @@ pub fn parse_signature<'a>(buf: &'a [u8], policy: &Policy) -> Result<ParsedSigna
 
 /// Ok(false) for any invalid signature; Err only for malformed/disallowed objects.
 pub fn verify(signer: &PublicKey, expected_context: &str, message: &[u8], sig_object: &[u8], policy: &Policy) -> Result<bool, Error> {
+    if is_reserved(expected_context) {
+        return Err(Error::Context);
+    }
+    verify_internal(signer, expected_context, message, sig_object, policy)
+}
+
+pub(crate) fn verify_internal(signer: &PublicKey, expected_context: &str, message: &[u8], sig_object: &[u8], policy: &Policy) -> Result<bool, Error> {
     let s = parse_signature(sig_object, policy)?;
     if signer.kind != KIND::SIG_PUBLIC_KEY {
         return Err(Error::Key("not a signature public key"));

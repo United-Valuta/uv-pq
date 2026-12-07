@@ -3,7 +3,7 @@
 use zeroize::Zeroizing;
 
 use crate::encoding::{Reader, Writer};
-use crate::objects::{parse_signature, read_header, sign, verify, write_header, PublicKey, SecretKey};
+use crate::objects::{parse_signature, read_header, sign_internal, verify_internal, write_header, PublicKey, SecretKey};
 use crate::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random, sha3_256};
 use crate::suites::{Policy, AEAD_AES256GCM, KIND};
 use crate::{kem, Error};
@@ -30,7 +30,13 @@ struct Stanza {
     wrapped: Vec<u8>,
 }
 
+/// Envelope contexts are capped so "uvpq-seal/" + context fits in a short field (SPEC §6).
+pub const MAX_CONTEXT_BYTES: usize = 245;
+
 fn encode_core(flags: u8, context: &[u8], salt: &[u8; 32]) -> Result<Core, Error> {
+    if context.len() > MAX_CONTEXT_BYTES {
+        return Err(Error::Encode("context > 245 bytes"));
+    }
     let bytes = write_header(KIND::ENVELOPE, AEAD_AES256GCM).u8(flags).u8(CHUNK_LOG2).short(context)?.raw(salt).done();
     let hash = sha3_256(&[&bytes]);
     Ok(Core { flags, context: context.to_vec(), bytes, hash })
@@ -114,7 +120,7 @@ pub fn seal(plaintext: &[u8], o: &SealOptions<'_>) -> Result<Vec<u8>, Error> {
     let stanzas = o.recipients.iter().map(|r| wrap_for(&core, r, &dek, &policy)).collect::<Result<Vec<_>, _>>()?;
     let body: Zeroizing<Vec<u8>> = match o.signer {
         Some(s) => {
-            let sig = sign(s, &seal_sig_context(&core.context), &[&core.hash[..], plaintext].concat())?;
+            let sig = sign_internal(s, &seal_sig_context(&core.context), &[&core.hash[..], plaintext].concat())?;
             Zeroizing::new(Writer::new().bytes(&sig)?.raw(plaintext).done())
         }
         None => Zeroizing::new(plaintext.to_vec()),
@@ -154,6 +160,10 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
         return Err(Error::Decode("unsupported chunk size"));
     }
     let context = r.short()?.to_vec();
+    if context.len() > MAX_CONTEXT_BYTES {
+        return Err(Error::Decode("context too long"));
+    }
+    std::str::from_utf8(&context).map_err(|_| Error::Decode("invalid UTF-8"))?;
     r.raw(32)?;
     let bytes = env[..r.offset()].to_vec();
     let hash = sha3_256(&[&bytes]);
@@ -178,15 +188,32 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
     Ok(Parsed { core, stanzas, payload: &env[off..] })
 }
 
+// Stanzas are not authenticated as a set (SPEC §6): try every stanza for one of our keys,
+// skip any that fails to decapsulate or unwrap, and accept only a DEK that authenticates
+// the first payload record. Used by open and rewrap.
 fn recover_dek(p: &Parsed<'_>, keys: &[&SecretKey]) -> Result<Zeroizing<[u8; 32]>, Error> {
+    let mut unwrapped_any = false;
     for k in keys.iter().filter(|k| k.kind == KIND::KEM_SECRET_KEY) {
         for s in &p.stanzas {
-            if let Some(d) = unwrap_with(&p.core, s, k)? {
-                return Ok(d);
+            if let Ok(Some(d)) = unwrap_with(&p.core, s, k) {
+                unwrapped_any = true;
+                if dek_opens_first_record(p, &d) {
+                    return Ok(d);
+                }
             }
         }
     }
-    Err(Error::NoKey)
+    Err(if unwrapped_any { Error::Auth } else { Error::NoKey })
+}
+
+fn dek_opens_first_record(p: &Parsed<'_>, dek: &[u8; 32]) -> bool {
+    let mut r = Reader::new(p.payload);
+    if r.remaining() == 0 {
+        return false;
+    }
+    let Ok(ct) = r.bytes_max(CHUNK + 16) else { return false };
+    let last = r.remaining() == 0;
+    aes_gcm_open(&payload_key(dek, &p.core), &chunk_nonce(0, last), &[], ct).is_ok()
 }
 
 fn decrypt_payload(p: &Parsed<'_>, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -216,7 +243,10 @@ pub struct OpenOptions<'a> {
     pub context: &'a str,
     pub keys: &'a [&'a SecretKey],
     pub signers: &'a [PublicKey],
+    /// Refuse unsigned envelopes. A non-empty `signers` list also requires a signature
+    /// unless `allow_unsigned` is set (SPEC §6).
     pub require_signature: bool,
+    pub allow_unsigned: bool,
     pub policy: Policy,
 }
 
@@ -231,7 +261,8 @@ pub fn open(env: &[u8], o: &OpenOptions<'_>) -> Result<Opened, Error> {
         return Err(Error::Context);
     }
     let signed = p.core.flags & FLAG_SIGNED != 0;
-    if o.require_signature && !signed {
+    let require = o.require_signature || (!o.signers.is_empty() && !o.allow_unsigned);
+    if require && !signed {
         return Err(Error::Unsigned);
     }
     let dek = recover_dek(&p, o.keys)?;
@@ -245,7 +276,7 @@ pub fn open(env: &[u8], o: &OpenOptions<'_>) -> Result<Opened, Error> {
     let ps = parse_signature(sig_obj, &o.policy)?;
     let signer = o.signers.iter().find(|s| s.kid == ps.kid && s.suite == ps.suite).ok_or(Error::SignerUnknown)?;
     let msg = [&p.core.hash[..], &plaintext[..]].concat();
-    if !verify(signer, &seal_sig_context(&p.core.context), &msg, sig_obj, &o.policy)? {
+    if !verify_internal(signer, &seal_sig_context(&p.core.context), &msg, sig_obj, &o.policy)? {
         return Err(Error::BadSignature);
     }
     Ok(Opened { plaintext, signer: Some(signer.clone()) })

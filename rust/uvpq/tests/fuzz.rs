@@ -95,7 +95,7 @@ fn fuzz_all_decoders() {
                 let m = mutate(&mut r, &orig);
                 let k = if e["open_with"] == "alice_kem" { &alice } else { &bob };
                 let keys = [k];
-                let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, policy: p.clone() };
+                let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
                 if let Ok(got) = open(&m, &o) {
                     // only possible change: the stanza of the recipient who is not opening
                     assert_eq!(e["name"], "two-recipients-two-chunks", "iter {i}: mutated single-recipient envelope accepted");
