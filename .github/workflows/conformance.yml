@@ -20,12 +20,17 @@ concurrency:
   group: conformance-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash # = bash -eo pipefail, so '| tee' keeps the exit status
+
 env:
   CARGO_TERM_COLOR: always
   CRUCIBLE_REPO: https://github.com/symbolicsoft/crucible
   CRUCIBLE_COMMIT: 0522518e19559ef39ed1ff23643f52d2ac606084 # main, 2026-06-10 "Add harness fixes (#8)"
   LIBOQS_TAG: '0.16.0'
   LIBOQS_COMMIT: 5a1a854b0dc9f2141bdc771c555ee60c37950183
+  WYCHEPROOF_COMMIT: c0cfeee0654850a5f407628a00381e6e685227cd # C2SP/wycheproof main, 2026-11-29 (Apache-2.0)
 
 jobs:
   crucible:
@@ -69,6 +74,23 @@ jobs:
           name: crucible-results
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
+
+  wycheproof:
+    name: Wycheproof ML-KEM / ML-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Fetch C2SP/wycheproof at the pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/wycheproof"
+          cd "$RUNNER_TEMP/wycheproof"
+          git fetch -q --depth 1 https://github.com/C2SP/wycheproof "$WYCHEPROOF_COMMIT"
+          git checkout -q FETCH_HEAD
+      - name: Run vectors
+        working-directory: rust
+        run: cargo run --release --locked --example wycheproof -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"
 
   liboqs:
     name: liboqs 0.16.0 <-> Rust core and OpenSSL 3.5 (raw ML-KEM / ML-DSA / SLH-DSA)
@@ -149,21 +171,33 @@ jobs:
           rm -f "$T/rs.json" "$T/ts.json" "$T/go.json"
 
   openssl-cli:
-    name: OpenSSL CLI (runner's own build, only if >= 3.5)
+    name: OpenSSL CLI (runner's own build, if >= 3.5) <-> Rust core (raw ML-KEM / ML-DSA)
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - name: Check version (ML-KEM/ML-DSA need OpenSSL >= 3.5)
+        id: v
         run: |
           v=$(openssl version | awk '{print $2}')
           echo "runner openssl: $(openssl version)" | tee -a "$GITHUB_STEP_SUMMARY"
-          if printf '3.5.0\n%s\n' "$v" | sort -V -C; then
-            openssl list -kem-algorithms | grep -i ml-kem
-            openssl genpkey -algorithm ML-KEM-768 -out "$RUNNER_TEMP/k.pem"
-            openssl pkey -in "$RUNNER_TEMP/k.pem" -pubout -out "$RUNNER_TEMP/p.pem"
-            openssl pkeyutl -encap -inkey "$RUNNER_TEMP/p.pem" -pubin -out "$RUNNER_TEMP/ct" -secret "$RUNNER_TEMP/ss1"
-            openssl pkeyutl -decap -inkey "$RUNNER_TEMP/k.pem" -in "$RUNNER_TEMP/ct" -secret "$RUNNER_TEMP/ss2"
-            cmp "$RUNNER_TEMP/ss1" "$RUNNER_TEMP/ss2"
-            rm -f "$RUNNER_TEMP"/k.pem "$RUNNER_TEMP"/ss1 "$RUNNER_TEMP"/ss2
-          else
+          if printf '3.5.0\n%s\n' "$v" | sort -V -C; then echo "ok=1" >> "$GITHUB_OUTPUT"; else
             echo "SKIPPED: runner OpenSSL $v < 3.5 has no ML-KEM/ML-DSA. OpenSSL 3.5 is still covered through Node 24 in the liboqs and go jobs." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - if: steps.v.outputs.ok == '1'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Cross-check both directions
+        if: steps.v.outputs.ok == '1'
+        run: |
+          (cd rust && cargo build --release --locked --example pq_crosscheck)
+          RS="$GITHUB_WORKSPACE/rust/target/release/examples/pq_crosscheck"
+          T="$RUNNER_TEMP"
+          # OpenSSL CLI -> Rust core
+          python3 -I crosscheck/openssl_cli_crosscheck.py produce "$T/cli.json"
+          "$RS" consume "$T/cli.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Rust core -> OpenSSL CLI
+          "$RS" produce "$T/rs.json" 8
+          python3 -I crosscheck/openssl_cli_crosscheck.py verify "$T/rs.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          # liboqs 0.16.0 fixture -> OpenSSL CLI
+          python3 -I crosscheck/openssl_cli_crosscheck.py verify vectors/liboqs-0.16.0-crosscheck.json | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$T/cli.json" "$T/rs.json"
