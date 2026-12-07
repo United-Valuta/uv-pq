@@ -39,6 +39,8 @@ export const SigSuite = {
   MLDSA87_ED25519: 0x0102,
   /** SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519. Long-lived roots, release signing. */
   SLHDSA128S_ED25519: 0x0103,
+  /** SLH-DSA-SHA2-256s (FIPS 205, pure, category 5) + Ed25519. Roots of trust that must outlive everything else. */
+  SLHDSA256S_ED25519: 0x0104,
 } as const;
 
 /** AEAD suites for payloads and key wrapping. */
@@ -53,7 +55,7 @@ export interface SigParams {
   readonly id: number;
   readonly name: string;
   /** node:crypto key type of the PQ component */
-  readonly pqType: 'ml-dsa-65' | 'ml-dsa-87' | 'slh-dsa-sha2-128s';
+  readonly pqType: 'ml-dsa-65' | 'ml-dsa-87' | 'slh-dsa-sha2-128s' | 'slh-dsa-sha2-256s';
   readonly pqPublicKeyBytes: number;
   /** bytes stored for the PQ secret: ML-DSA = 32-byte seed xi, SLH-DSA = full 4n secret key */
   readonly pqSecretBytes: number;
@@ -75,6 +77,10 @@ export const SIG_PARAMS: ReadonlyMap<number, SigParams> = new Map<number, SigPar
     id: SigSuite.SLHDSA128S_ED25519, name: 'UVPQ-SIG-SLHDSA128S-ED25519', pqType: 'slh-dsa-sha2-128s',
     pqPublicKeyBytes: 32, pqSecretBytes: 64, pqSignatureBytes: 7856, pqOid: '2.16.840.1.101.3.4.3.20',
   }],
+  [SigSuite.SLHDSA256S_ED25519, {
+    id: SigSuite.SLHDSA256S_ED25519, name: 'UVPQ-SIG-SLHDSA256S-ED25519', pqType: 'slh-dsa-sha2-256s',
+    pqPublicKeyBytes: 64, pqSecretBytes: 128, pqSignatureBytes: 29792, pqOid: '2.16.840.1.101.3.4.3.24',
+  }],
 ]);
 
 export const KEM_NAMES: ReadonlyMap<number, string> = new Map([[KemSuite.XWING, 'UVPQ-KEM-XWING']]);
@@ -93,7 +99,7 @@ export interface Policy {
 
 export const DEFAULT_POLICY: Policy = Object.freeze({
   kem: Object.freeze([KemSuite.XWING]),
-  sig: Object.freeze([SigSuite.MLDSA65_ED25519, SigSuite.MLDSA87_ED25519, SigSuite.SLHDSA128S_ED25519]),
+  sig: Object.freeze([SigSuite.MLDSA65_ED25519, SigSuite.MLDSA87_ED25519, SigSuite.SLHDSA128S_ED25519, SigSuite.SLHDSA256S_ED25519]),
   aead: Object.freeze([AeadSuite.AES256GCM]),
 });
 

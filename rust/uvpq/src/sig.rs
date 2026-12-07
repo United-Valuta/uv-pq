@@ -3,7 +3,7 @@
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, MlDsa87, MlDsaParams, Signature as DsaSig, VerifyingKey as DsaVk};
-use slh_dsa::{Sha2_128s, Signature as SlhSig, SigningKey as SlhSk, VerifyingKey as SlhVk};
+use slh_dsa::{ParameterSet, Sha2_128s, Sha2_256s, Signature as SlhSig, SigningKey as SlhSk, VerifyingKey as SlhVk};
 use zeroize::Zeroizing;
 
 use crate::encoding::Writer;
@@ -42,15 +42,47 @@ fn mldsa_verify<P: MlDsaParams>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) ->
     DsaVk::<P>::decode(&epk).verify_with_context(mp, ctx, &s)
 }
 
+// SLH-DSA secret = SK.seed || SK.prf || PK.seed || PK.root (n bytes each). PK.root is
+// recomputed from the seeds and must match, so a corrupted stored key is refused at
+// import instead of producing signatures that never verify (SPEC §4, attack-lab F-10).
+fn slh_pub<P: ParameterSet>(sec: &[u8]) -> Result<Vec<u8>, Error> {
+    let n = sec.len() / 4;
+    let sk = SlhSk::<P>::try_from(sec).map_err(|_| Error::Key("SLH-DSA secret key"))?;
+    let re = SlhSk::<P>::slh_keygen_internal(&sec[..n], &sec[n..2 * n], &sec[2 * n..3 * n]);
+    let vk: &SlhVk<P> = sk.as_ref();
+    let rvk: &SlhVk<P> = re.as_ref();
+    if vk.to_bytes() != rvk.to_bytes() {
+        return Err(Error::Key("SLH-DSA secret key inconsistent (PK.root)"));
+    }
+    Ok(vk.to_bytes().to_vec())
+}
+
+fn slh_generate<P: ParameterSet>(n: usize) -> Zeroizing<Vec<u8>> {
+    let s = Zeroizing::new(random::<96>());
+    let sk = SlhSk::<P>::slh_keygen_internal(&s[..n], &s[n..2 * n], &s[2 * n..3 * n]);
+    Zeroizing::new(sk.to_bytes().to_vec())
+}
+
+fn slh_sign<P: ParameterSet>(sec: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
+    let sk = SlhSk::<P>::try_from(sec).map_err(|_| Error::Key("SLH-DSA secret key"))?;
+    let r = random::<32>();
+    let s = sk.try_sign_with_context(mp, ctx, Some(&r[..sec.len() / 4])).map_err(|_| Error::Backend("SLH-DSA sign"))?;
+    Ok(Vec::from(&s))
+}
+
+fn slh_verify<P: ParameterSet>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    match (SlhVk::<P>::try_from(pk), SlhSig::<P>::try_from(sig)) {
+        (Ok(vk), Ok(s)) => vk.try_verify_with_context(mp, ctx, &s).is_ok(),
+        _ => false,
+    }
+}
+
 fn pq_public(p: &SigParams, sec: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(match p.pq {
         PqSig::MlDsa65 => mldsa_pub::<MlDsa65>(sec),
         PqSig::MlDsa87 => mldsa_pub::<MlDsa87>(sec),
-        PqSig::SlhDsaSha2_128s => {
-            let sk = SlhSk::<Sha2_128s>::try_from(sec).map_err(|_| Error::Key("SLH-DSA secret key"))?;
-            let vk: &SlhVk<Sha2_128s> = sk.as_ref();
-            vk.to_bytes().to_vec()
-        }
+        PqSig::SlhDsaSha2_128s => slh_pub::<Sha2_128s>(sec)?,
+        PqSig::SlhDsaSha2_256s => slh_pub::<Sha2_256s>(sec)?,
     })
 }
 
@@ -71,11 +103,8 @@ pub fn generate(suite: u16) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), Error> {
     let p = params(suite)?;
     let mut secret = Zeroizing::new(Vec::with_capacity(p.pq_secret_bytes + 32));
     match p.pq {
-        PqSig::SlhDsaSha2_128s => {
-            let s = Zeroizing::new(random::<48>());
-            let sk = SlhSk::<Sha2_128s>::slh_keygen_internal(&s[..16], &s[16..32], &s[32..]);
-            secret.extend_from_slice(&sk.to_bytes());
-        }
+        PqSig::SlhDsaSha2_128s => secret.extend_from_slice(&slh_generate::<Sha2_128s>(16)),
+        PqSig::SlhDsaSha2_256s => secret.extend_from_slice(&slh_generate::<Sha2_256s>(32)),
         _ => secret.extend_from_slice(&*Zeroizing::new(random::<32>())),
     }
     secret.extend_from_slice(&*Zeroizing::new(random::<32>()));
@@ -94,12 +123,8 @@ pub fn sign(suite: u16, secret: &[u8], ctx: &[u8], msg: &[u8]) -> Result<Vec<u8>
     let mut out = match p.pq {
         PqSig::MlDsa65 => mldsa_sign::<MlDsa65>(pq, &mp, name)?,
         PqSig::MlDsa87 => mldsa_sign::<MlDsa87>(pq, &mp, name)?,
-        PqSig::SlhDsaSha2_128s => {
-            let sk = SlhSk::<Sha2_128s>::try_from(pq).map_err(|_| Error::Key("SLH-DSA secret key"))?;
-            let r = random::<16>();
-            let s = sk.try_sign_with_context(&mp, name, Some(&r)).map_err(|_| Error::Backend("SLH-DSA sign"))?;
-            Vec::from(&s)
-        }
+        PqSig::SlhDsaSha2_128s => slh_sign::<Sha2_128s>(pq, &mp, name)?,
+        PqSig::SlhDsaSha2_256s => slh_sign::<Sha2_256s>(pq, &mp, name)?,
     };
     let ed = EdSk::from_bytes(ed.try_into().unwrap());
     out.extend_from_slice(&ed.sign(&mp).to_bytes());
@@ -122,10 +147,8 @@ pub fn verify(suite: u16, public: &[u8], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
     let pq_ok = match p.pq {
         PqSig::MlDsa65 => mldsa_verify::<MlDsa65>(pq_pk, &mp, name, pq_sig),
         PqSig::MlDsa87 => mldsa_verify::<MlDsa87>(pq_pk, &mp, name, pq_sig),
-        PqSig::SlhDsaSha2_128s => match (SlhVk::<Sha2_128s>::try_from(pq_pk), SlhSig::<Sha2_128s>::try_from(pq_sig)) {
-            (Ok(vk), Ok(s)) => vk.try_verify_with_context(&mp, name, &s).is_ok(),
-            _ => false,
-        },
+        PqSig::SlhDsaSha2_128s => slh_verify::<Sha2_128s>(pq_pk, &mp, name, pq_sig),
+        PqSig::SlhDsaSha2_256s => slh_verify::<Sha2_256s>(pq_pk, &mp, name, pq_sig),
     };
     let ed_ok = match EdVk::from_bytes(ed_pk.try_into().unwrap()) {
         Ok(vk) => vk.verify_strict(&mp, &ed25519_dalek::Signature::from_bytes(ed_sig.try_into().unwrap())).is_ok(),

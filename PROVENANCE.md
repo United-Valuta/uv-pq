@@ -4,7 +4,7 @@ UV-PQ contains **no implementation of any cryptographic primitive**. It calls:
 
 | Library | Version (measured 2026-12-07) | Source | Used for | Audit / standing |
 |---|---|---|---|---|
-| OpenSSL (bundled in Node.js) | 3.5.7, Node 24.19.0 | nodejs.org official Windows build | ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s, X25519, Ed25519, AES-256-GCM, SHA-2/3, SHAKE, HKDF, Argon2id | OpenSSL 3.5 is an LTS release; its PQ code is maintained by the OpenSSL project. FIPS-provider validation of the PQ algorithms is not claimed here. |
+| OpenSSL (bundled in Node.js) | 3.5.7, Node 24.19.0 | nodejs.org official Windows build | ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s/256s, X25519, Ed25519, AES-256-GCM, SHA-2/3, SHAKE, HKDF, Argon2id | OpenSSL 3.5 is an LTS release; its PQ code is maintained by the OpenSSL project. FIPS-provider validation of the PQ algorithms is not claimed here. |
 | liboqs (Open Quantum Safe) | 0.16.0, commit `5a1a854b0dc9f2141bdc771c555ee60c37950183` | built from the official liboqs 0.16.0 tag (tag commit verified before build); the same build UV's messaging app uses | cross-check only (and UVChat's production FFI) | Linux Foundation PQCA project; ML-KEM from mlkem-native, ML-DSA from mldsa-native (formally verified components in parts). Windows test DLL sha256 `acf9cc37dd956e00591fe125c7b1e1b759e1bcf2f2ed5d0d4f00983838da6af3`. |
 | X-Wing test vector | draft-connolly-cfrg-xwing-kem-11, Appendix C, vector 1 | ietf.org archive, retrieved 2026-12-07 | KAT for the hybrid KEM | IETF draft (code components under the IETF Trust licence) |
 
@@ -16,7 +16,7 @@ installer sha256 verified). Versions pinned with `=` in `Cargo.toml`; exact chec
 |---|---|---|---|
 | `ml-kem` | 0.3.4 | `84ca78b66f46050d` | ML-KEM-768 (FIPS 203) inside X-Wing |
 | `ml-dsa` | 0.1.2 | `6f6d49c3f3f0e10e` | ML-DSA-65/87 (FIPS 204) |
-| `slh-dsa` | 0.2.0 | `0dd7976c8380341e` | SLH-DSA-SHA2-128s (FIPS 205) |
+| `slh-dsa` | 0.2.0 | `0dd7976c8380341e` | SLH-DSA-SHA2-128s and -256s (FIPS 205) |
 | `x25519-dalek` / `curve25519-dalek` | 3.0.0 / 5.1.0 | `e7e8131a03190127` / `94c1aa5a9b7626ed` | X25519 |
 | `ed25519-dalek` | 3.0.0 | `6ebaa1a2bf1290ab` | Ed25519 (strict verify) |
 | `aes-gcm` / `aes` | 0.11.1 / 0.9.4 | `7f2b8006a0c83f52` / `fc0fc36d7440d015` | AES-256-GCM |

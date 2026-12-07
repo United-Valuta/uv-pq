@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- New signature suite `0x0104` SLH-DSA-SHA2-256s + Ed25519 for long-lived roots of trust (TS, Rust and
+  bindings; in the default policy). Vector file extended with one key and two signatures; no existing object changed.
+- Rust: SLH-DSA secret keys are checked on import (PK.root recomputed from the seeds).
+
 ## 0.1.0-preview.2 — 2026-12-07
 Hardening after our own attack-lab review (no change to the wire format; all v1 vectors still pass).
 - `open()`/`rewrap()`: an injected recipient stanza can no longer block opening or make a key migration wrap

@@ -18,7 +18,7 @@ pub mod suites;
 pub use envelope::{open, recipients, rewrap, seal, OpenOptions, Opened, SealOptions};
 pub use keys::{issue_rotation, protect_secret_key, unprotect_secret_key, verify_rotation, Argon2Params, KeyState, Keyring, Protector, Rotation, RotationArgs};
 pub use objects::{decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, generate_kem_key, generate_sig_key, key_id, PublicKey, SecretKey};
-pub use suites::{Policy, AEAD_AES256GCM, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519};
+pub use suites::{Policy, AEAD_AES256GCM, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519};
 
 /// Error codes are identical to the TypeScript reference (`UvPqError.code`).
 #[derive(Debug, Clone, PartialEq, Eq)]

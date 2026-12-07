@@ -37,6 +37,7 @@ Pick the suite by purpose:
 | tokens, messages, API requests | `MLDSA65_ED25519` |
 | identities that live for years, treasury policies | `MLDSA87_ED25519` |
 | root keys, release/update signing (rarely used, long-lived) | `SLHDSA128S_ED25519` (slow to sign, ~1–3 s; fast verify) |
+| roots of trust that must outlive everything else (category 5) | `SLHDSA256S_ED25519` (sign ~4.5 s on a laptop, 29.9 kB signature; verify ~7 ms) |
 
 Restrict verifiers: `uv.verify(pub, ctx, msg, sig, { kem: [], aead: [], sig: [uv.SigSuite.SLHDSA128S_ED25519] })`.
 

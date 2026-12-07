@@ -21,6 +21,8 @@ pub const KEM_XWING: u16 = 0x0001;
 pub const SIG_MLDSA65_ED25519: u16 = 0x0101;
 pub const SIG_MLDSA87_ED25519: u16 = 0x0102;
 pub const SIG_SLHDSA128S_ED25519: u16 = 0x0103;
+/// Root-of-trust suite: SLH-DSA-SHA2-256s (FIPS 205, category 5) + Ed25519.
+pub const SIG_SLHDSA256S_ED25519: u16 = 0x0104;
 pub const AEAD_AES256GCM: u16 = 0x0201;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub enum PqSig {
     MlDsa65,
     MlDsa87,
     SlhDsaSha2_128s,
+    SlhDsaSha2_256s,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +57,10 @@ pub fn sig_params(id: u16) -> Option<SigParams> {
             id, name: "UVPQ-SIG-SLHDSA128S-ED25519", pq: PqSig::SlhDsaSha2_128s,
             pq_public_key_bytes: 32, pq_secret_bytes: 64, pq_signature_bytes: 7856,
         }),
+        SIG_SLHDSA256S_ED25519 => Some(SigParams {
+            id, name: "UVPQ-SIG-SLHDSA256S-ED25519", pq: PqSig::SlhDsaSha2_256s,
+            pq_public_key_bytes: 64, pq_secret_bytes: 128, pq_signature_bytes: 29792,
+        }),
         _ => None,
     }
 }
@@ -70,7 +77,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             kem: vec![KEM_XWING],
-            sig: vec![SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519],
+            sig: vec![SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519],
             aead: vec![AEAD_AES256GCM],
         }
     }

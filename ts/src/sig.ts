@@ -29,7 +29,7 @@ export interface SigKeyPair {
 }
 
 function pqPrivate(p: SigParams, sec: Uint8Array): nc.KeyObject {
-  return p.pqType === 'slh-dsa-sha2-128s' ? rawPrivate(p.pqOid, sec) : seedPrivate(p.pqOid, sec);
+  return p.pqType.startsWith('slh-dsa') ? rawPrivate(p.pqOid, sec) : seedPrivate(p.pqOid, sec);
 }
 
 export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array): SigKeyPair {
@@ -47,8 +47,8 @@ export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array): SigK
 export function sigGenerate(suite: number): SigKeyPair {
   const p = params(suite);
   let pqSecret: Buffer;
-  if (p.pqType === 'slh-dsa-sha2-128s') {
-    const k = nc.generateKeyPairSync('slh-dsa-sha2-128s');
+  if (p.pqType.startsWith('slh-dsa')) {
+    const k = nc.generateKeyPairSync(p.pqType as 'slh-dsa-sha2-128s');
     pqSecret = exportRawSlhPrivate(k.privateKey, p.pqSecretBytes);
   } else {
     pqSecret = randomBytes(32); // ML-DSA seed xi (FIPS 204 KeyGen_internal input)

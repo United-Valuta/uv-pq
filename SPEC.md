@@ -47,6 +47,7 @@ from an audited, maintained implementation (§10).
 | SIG | `0x0101` | `UVPQ-SIG-MLDSA65-ED25519` | ML-DSA-65 (FIPS 204) + Ed25519 | v1 default |
 | SIG | `0x0102` | `UVPQ-SIG-MLDSA87-ED25519` | ML-DSA-87 + Ed25519 | v1, high assurance |
 | SIG | `0x0103` | `UVPQ-SIG-SLHDSA128S-ED25519` | SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519 | v1, roots / release signing |
+| SIG | `0x0104` | `UVPQ-SIG-SLHDSA256S-ED25519` | SLH-DSA-SHA2-256s (FIPS 205, pure, category 5) + Ed25519 | v1, long-lived roots of trust (pk 64+32 B, sig 29 792+64 B, slow to sign) |
 | AEAD | `0x0201` | `UVPQ-AEAD-AES256GCM-STREAM64K` | AES-256-GCM, STREAM, 64 KiB | v1 default |
 | AEAD | `0x0202` | reserved | XChaCha20-Poly1305 STREAM | refused until native backends ship it |
 
@@ -93,7 +94,9 @@ with `kind` = the public-key kind.
 
 Secret keys are stored as **seeds** where the standard defines one (X-Wing,
 ML-DSA ξ, Ed25519): small, and re-derivation re-checks consistency. The SLH-DSA
-secret embeds PK.root and is not yet re-derived on import (known gap, attack-lab F-10).
+secret embeds PK.root. The Rust core recomputes PK.root from the seeds on import and refuses a
+mismatch; the TS reference does not yet (OpenSSL has no seeded SLH-DSA keygen API in Node), so
+for TS this remains a known gap (attack-lab F-10).
 
 ## 5. Primitives as used
 

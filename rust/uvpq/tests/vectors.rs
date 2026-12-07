@@ -156,7 +156,7 @@ fn uvpq_v1_envelopes() {
 
 #[test]
 fn sig_suites_roundtrip_and_negatives() {
-    for suite in [uvpq::SIG_MLDSA65_ED25519, uvpq::SIG_MLDSA87_ED25519, uvpq::SIG_SLHDSA128S_ED25519] {
+    for suite in [uvpq::SIG_MLDSA65_ED25519, uvpq::SIG_MLDSA87_ED25519, uvpq::SIG_SLHDSA128S_ED25519, uvpq::SIG_SLHDSA256S_ED25519] {
         let sk = objects::generate_sig_key(suite).unwrap();
         let s = objects::sign(&sk, "uv-test/rt", b"hello").unwrap();
         let p = Policy::default();
