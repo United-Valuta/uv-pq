@@ -1,7 +1,7 @@
 //! United Valuta PQ (UV-PQ v1) — Rust core.
 //!
 //! Built on NIST FIPS 203/204/205 via RustCrypto (`ml-kem`, `ml-dsa`, `slh-dsa`) plus
-//! X25519/Ed25519 (dalek), AES-256-GCM, HKDF-SHA-512, SHA-3. **Not yet externally audited.**
+//! X25519/Ed25519 (dalek), P-384 (`p384`), AES-256-GCM, HKDF-SHA-512, SHA-3. **Not yet externally audited.**
 //! No primitive is implemented here; this crate is protocol, encoding and key management.
 //! Wire format: `uv-pq/SPEC.md`; must pass the vectors in `uv-pq/vectors/`.
 #![forbid(unsafe_code)]
@@ -9,7 +9,9 @@
 pub mod encoding;
 pub mod envelope;
 pub mod kem;
+pub mod kem_suite;
 pub mod keys;
+pub mod mlkem1024_p384;
 pub mod objects;
 pub mod primitives;
 pub mod sig;
@@ -17,8 +19,11 @@ pub mod suites;
 
 pub use envelope::{open, recipients, rewrap, seal, OpenOptions, Opened, SealOptions};
 pub use keys::{issue_rotation, protect_secret_key, unprotect_secret_key, verify_rotation, Argon2Params, KeyState, Keyring, Protector, Rotation, RotationArgs};
-pub use objects::{decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, generate_kem_key, generate_sig_key, key_id, PublicKey, SecretKey};
-pub use suites::{Policy, AEAD_AES256GCM, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519};
+pub use objects::{
+    decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, generate_kem_key, generate_kem_key_for, generate_kem_key_suite,
+    generate_sig_key, generate_sig_key_for, key_id, PublicKey, SecretKey,
+};
+pub use suites::{Policy, Profile, AEAD_AES256GCM, KEM_MLKEM1024_P384, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519};
 
 /// Error codes are identical to the TypeScript reference (`UvPqError.code`).
 #[derive(Debug, Clone, PartialEq, Eq)]

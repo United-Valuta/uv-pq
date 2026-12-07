@@ -1,6 +1,6 @@
 [package]
 name = "uvpq"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 edition = "2024"
 license = "Apache-2.0"
 description = "United Valuta PQ (UV-PQ v1): hybrid post-quantum KEM, signatures, envelopes and key rotation. Built on NIST FIPS 203/204/205 (RustCrypto); not yet externally audited."
@@ -21,6 +21,7 @@ argon2 = "=0.6.0"
 zeroize = "1.9.2"
 subtle = "2.6.1"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdh", "alloc"] }
 
 [dev-dependencies]
 hex = "0.4"

@@ -5,7 +5,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  Kind, SigSuite, decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, generateKemKey, generateSigKey,
+  KemSuite, Kind, SigSuite, decodePublicKey, mlkem1024p384Decapsulate, mlkem1024p384Encapsulate, decodeSecretKey, encodePublicKey, encodeSecretKey, generateKemKey, generateSigKey,
   issueRotation, open, protectSecretKey, rewrap, seal, sign, unprotectSecretKey, verify, verifyRotation,
 } from '../src/index.ts';
 import type { PublicKey, SecretKey } from '../src/index.ts';
@@ -34,9 +34,16 @@ function produce(path: string): void {
   envelopes.push({ context: 'uv-interop/plain', plaintext: msg, object: rewrapped, signer: null });
   const newKem = generateKemKey();
   const newSig = generateSigKey(SigSuite.MLDSA87_ED25519);
+  // KEM suite 0x0002 (MLKEM1024-P384): raw KEM and a signed two-suite envelope.
+  const carol = generateKemKey(KemSuite.MLKEM1024_P384);
+  const raw = mlkem1024p384Encapsulate(carol.publicKey.key);
+  const llObject = seal(big, { context: 'uv-interop/long-lived', recipients: [bob.publicKey, carol.publicKey], signer: signers[1] });
   const out = {
     producer: 'ts',
     alice: hex(encodeSecretKey(alice)),
+    carol: hex(encodeSecretKey(carol)),
+    carol_raw: { ct: hex(raw.ciphertext), ss: hex(raw.sharedSecret) },
+    long_lived: { context: 'uv-interop/long-lived', plaintext: hex(big), object: hex(llObject), signer: signers[1].suite },
     signer_publics: signers.map((s) => hex(encodePublicKey(s.publicKey))),
     envelopes: envelopes.map((e) => ({ context: e.context, plaintext: hex(e.plaintext), object: hex(e.object), signer: e.signer })),
     signatures: signers.map((s) => ({ suite: s.suite, context: 'uv-interop/sig', message: hex(msg), object: hex(sign(s, 'uv-interop/sig', msg)) })),
@@ -50,7 +57,7 @@ function produce(path: string): void {
     ],
   };
   writeFileSync(path, JSON.stringify(out, null, 1));
-  console.log(`ts produced ${envelopes.length} envelopes, ${out.signatures.length} signatures, 2 protected keys, 2 rotations -> ${path}`);
+  console.log(`ts produced ${envelopes.length} envelopes + 1 KEM-0x0002 envelope/raw pair, ${out.signatures.length} signatures, 2 protected keys, 2 rotations -> ${path}`);
 }
 
 function check(cond: boolean, what: string): void {
@@ -89,6 +96,17 @@ function consume(path: string): void {
     const rot = verifyRotation(unhex(r.stmt), signers[0]);
     check(hex(rot.newKey.kid) === r.new_kid, 'rotation new key');
     n++;
+  }
+  if (j.carol) {
+    const carol: SecretKey = decodeSecretKey(unhex(j.carol), Kind.KemSecretKey);
+    check(carol.suite === KemSuite.MLKEM1024_P384, 'carol is KEM suite 0x0002');
+    check(mlkem1024p384Decapsulate(unhex(j.carol_raw.ct), carol.key).equals(unhex(j.carol_raw.ss)), 'MLKEM1024-P384 raw decapsulation');
+    const ll = j.long_lived;
+    const r = open(unhex(ll.object), { context: ll.context, keys: [carol], signers, requireSignature: true });
+    check(r.plaintext.equals(unhex(ll.plaintext)) && r.signer?.suite === ll.signer, 'KEM-0x0002 envelope');
+    n += 2;
+  } else {
+    throw new Error(`interop FAIL: ${j.producer} produced no KEM suite 0x0002 objects`);
   }
   console.log(`ts consumed ${n} objects from ${j.producer}: all ok`);
 }

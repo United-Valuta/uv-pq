@@ -22,6 +22,8 @@ export class UvPqWasmError extends Error {
 }
 
 export const SigSuite = { MLDSA65_ED25519: 0x0101, MLDSA87_ED25519: 0x0102, SLHDSA128S_ED25519: 0x0103 };
+/** KEM suites: 0x0001 X-Wing (default), 0x0002 MLKEM1024-P384 (long-lived data). */
+export const KemSuite = { XWING: 0x0001, MLKEM1024_P384: 0x0002 };
 
 const enc = new TextEncoder();
 
@@ -124,8 +126,9 @@ export class UvPqWasm {
     }, true);
   }
 
-  generateKemKey() {
-    return this.#pair((s, p) => this.x.uvpq_kem_generate(s, p));
+  /** Default X-Wing (unchanged); pass KemSuite.MLKEM1024_P384 for long-lived data. */
+  generateKemKey(suite = KemSuite.XWING) {
+    return this.#pair((s, p) => this.x.uvpq_kem_generate_suite(suite, s, p));
   }
 
   generateSigKey(suite) {

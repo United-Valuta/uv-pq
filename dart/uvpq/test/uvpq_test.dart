@@ -23,7 +23,7 @@ void main() {
   });
 
   test('UV-PQ v1 vectors made by the TS reference open/verify through Rust', () {
-    for (final n in ['alice_kem', 'bob_kem', 'signer_mldsa65_ed25519', 'signer_mldsa87_ed25519']) {
+    for (final n in ['alice_kem', 'bob_kem', 'carol_kem', 'signer_mldsa65_ed25519', 'signer_mldsa87_ed25519']) {
       final k = key(n);
       expect(eq(uv.publicKey(hx(k['secret_object'] as String)), hx(k['public_object'] as String)), isTrue, reason: n);
       expect(eq(uv.keyId(hx(k['public_object'] as String)), hx(k['kid'] as String)), isTrue, reason: n);
@@ -62,6 +62,17 @@ void main() {
     final unsigned = uv.seal(b('hi'), 'uv-dart/msg', [alice.public]);
     expect(() => uv.open(unsigned, 'uv-dart/msg', [alice.secret], requireSignature: true), throwsA(isA<UvPqException>().having((x) => x.code, 'code', 'UNSIGNED')));
     expect(uv.open(unsigned, 'uv-dart/msg', [alice.secret]).signerKid, isNull);
+  });
+
+  test('KEM suite 0x0002 (MLKEM1024-P384): seal / open / rewrap', () {
+    final x = uv.generateKemKey(), l = uv.generateKemKey(KemSuite.mlKem1024P384);
+    expect(l.public.length, 8 + 4 + 1665);
+    final env = uv.seal(b('backup'), 'uv-dart/backup', [x.public, l.public]);
+    expect(eq(uv.open(env, 'uv-dart/backup', [l.secret]).plaintext, b('backup')), isTrue);
+    expect(eq(uv.open(env, 'uv-dart/backup', [x.secret]).plaintext, b('backup')), isTrue);
+    final moved = uv.rewrap(env, [x.secret], removeKids: [uv.keyId(x.public)]);
+    expect(eq(uv.open(moved, 'uv-dart/backup', [l.secret]).plaintext, b('backup')), isTrue);
+    expect(() => uv.generateKemKey(0x0003), throwsA(isA<UvPqException>().having((e) => e.code, 'code', 'SUITE')));
   });
 
   test('sign / verify: both components required, context bound', () {

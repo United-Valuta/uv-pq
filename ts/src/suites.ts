@@ -27,8 +27,11 @@ export type KindId = (typeof Kind)[keyof typeof Kind];
 export const KemSuite = {
   /** X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 (FIPS 203) + X25519, SHA3-256 combiner. */
   XWING: 0x0001,
-  /** RESERVED: ML-KEM-1024 + X25519. Not implemented in v1; always refused. */
-  MLKEM1024_X25519_RESERVED: 0x0002,
+  /**
+   * MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3): ML-KEM-1024 (FIPS 203, category 5)
+   * + P-384, CG framework, SHA3-256 C2PRI combiner. For long-lived data (Profile.LONG_LIVED).
+   */
+  MLKEM1024_P384: 0x0002,
 } as const;
 
 /** Signature suites (hybrid: BOTH component signatures must verify). */
@@ -83,7 +86,10 @@ export const SIG_PARAMS: ReadonlyMap<number, SigParams> = new Map<number, SigPar
   }],
 ]);
 
-export const KEM_NAMES: ReadonlyMap<number, string> = new Map([[KemSuite.XWING, 'UVPQ-KEM-XWING']]);
+export const KEM_NAMES: ReadonlyMap<number, string> = new Map([
+  [KemSuite.XWING, 'UVPQ-KEM-XWING'],
+  [KemSuite.MLKEM1024_P384, 'UVPQ-KEM-MLKEM1024-P384'],
+]);
 export const AEAD_NAMES: ReadonlyMap<number, string> = new Map([[AeadSuite.AES256GCM, 'UVPQ-AEAD-AES256GCM-STREAM64K']]);
 
 /**
@@ -98,10 +104,45 @@ export interface Policy {
 }
 
 export const DEFAULT_POLICY: Policy = Object.freeze({
-  kem: Object.freeze([KemSuite.XWING]),
+  kem: Object.freeze([KemSuite.XWING, KemSuite.MLKEM1024_P384]),
   sig: Object.freeze([SigSuite.MLDSA65_ED25519, SigSuite.MLDSA87_ED25519, SigSuite.SLHDSA128S_ED25519, SigSuite.SLHDSA256S_ED25519]),
   aead: Object.freeze([AeadSuite.AES256GCM]),
 });
+
+/**
+ * Profiles name a whole choice of suites for a purpose, so callers pick "what is this key for"
+ * instead of algorithms. Existing function defaults are unchanged (X-Wing / caller-chosen
+ * signature suite); profiles are opt-in. See SPEC.md §3.1 and DEVELOPER_GUIDE.md.
+ *
+ * - LONG_LIVED: data at rest, backups, mail store, cloud objects, rotation statements,
+ *   identity/authority keys. Category-5 components: ML-KEM-1024 + P-384 (0x0002) and
+ *   ML-DSA-87 + Ed25519 (0x0102); roots of trust may use SLH-DSA-SHA2-256s + Ed25519 (0x0104).
+ * - INTERACTIVE: sessions, chat messages, tokens, short-lived data: X-Wing (0x0001) and
+ *   ML-DSA-65 + Ed25519 (0x0101).
+ */
+export const Profile = {
+  INTERACTIVE: 'interactive',
+  LONG_LIVED: 'long-lived',
+} as const;
+export type ProfileId = (typeof Profile)[keyof typeof Profile];
+
+export interface ProfileSuites {
+  readonly kem: number;
+  readonly sig: number;
+  /** Signature suite for roots of trust under this profile. */
+  readonly rootSig: number;
+}
+
+export const PROFILE_SUITES: Readonly<Record<ProfileId, ProfileSuites>> = Object.freeze({
+  [Profile.INTERACTIVE]: Object.freeze({ kem: KemSuite.XWING, sig: SigSuite.MLDSA65_ED25519, rootSig: SigSuite.MLDSA65_ED25519 }),
+  [Profile.LONG_LIVED]: Object.freeze({ kem: KemSuite.MLKEM1024_P384, sig: SigSuite.MLDSA87_ED25519, rootSig: SigSuite.SLHDSA256S_ED25519 }),
+});
+
+export function profileSuites(profile: ProfileId): ProfileSuites {
+  const p = PROFILE_SUITES[profile];
+  if (!p) throw new UvPqError('SUITE', `unknown profile ${String(profile)}`);
+  return p;
+}
 
 export function requireKem(policy: Policy, id: number): void {
   if (!KEM_NAMES.has(id)) throw new UvPqError('SUITE', `unknown/unsupported KEM suite 0x${id.toString(16)}`);

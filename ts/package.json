@@ -1,6 +1,6 @@
 {
   "name": "uvpq",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "description": "United Valuta PQ (UV-PQ v1): hybrid post-quantum envelope encryption, signatures and key rotation. Built on NIST FIPS 203/204/205 (via OpenSSL 3.5), always hybrid with X25519/Ed25519. Preview; not yet independently audited.",
   "license": "Apache-2.0",
   "author": "United Valuta",

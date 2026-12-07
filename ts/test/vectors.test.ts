@@ -18,6 +18,10 @@ test('v1 vectors: keys rebuild from seeds; key ids and encodings are stable', ()
   const a = kem('alice_kem');
   assert.equal(a.key.toString('hex'), seed('alice-kem', 32).toString('hex'));
   assert.equal(uv.encodePublicKey(a.publicKey).toString('hex'), v.keys.alice_kem.public_object);
+  const c = kem('carol_kem'); // suite 0x0002 MLKEM1024-P384
+  assert.equal(c.suite, uv.KemSuite.MLKEM1024_P384);
+  assert.equal(c.key.toString('hex'), seed('carol-kem', 32).toString('hex'));
+  assert.equal(c.publicKey.key.length, 1665);
   for (const name of Object.keys(v.keys)) {
     const kind = name.endsWith('_kem') ? uv.Kind.KemSecretKey : uv.Kind.SigSecretKey;
     const sk = uv.decodeSecretKey(h(v.keys[name].secret_object), kind);

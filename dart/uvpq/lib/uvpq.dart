@@ -13,6 +13,12 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+/// KEM suites (SPEC.md §3): X-Wing is the default; MLKEM1024-P384 for long-lived data.
+abstract final class KemSuite {
+  static const xWing = 0x0001;
+  static const mlKem1024P384 = 0x0002;
+}
+
 /// Signature suites (SPEC.md §3).
 abstract final class SigSuite {
   static const mlDsa65Ed25519 = 0x0101;
@@ -93,6 +99,7 @@ class UvPq {
       : _free = l.lookupFunction<_FreeN, _FreeD>('uvpq_buf_free'),
         _version = l.lookupFunction<_VersionN, _VersionD>('uvpq_version'),
         _kemGen = l.lookupFunction<_GenN, _GenD>('uvpq_kem_generate'),
+        _kemGenSuite = l.lookupFunction<_SigGenN, _SigGenD>('uvpq_kem_generate_suite'),
         _sigGen = l.lookupFunction<_SigGenN, _SigGenD>('uvpq_sig_generate'),
         _pub = l.lookupFunction<_In1OutN, _In1OutD>('uvpq_public_key'),
         _kid = l.lookupFunction<_KidN, _KidD>('uvpq_key_id'),
@@ -118,6 +125,7 @@ class UvPq {
   final _FreeD _free;
   final _VersionD _version;
   final _GenD _kemGen;
+  final _SigGenD _kemGenSuite;
   final _SigGenD _sigGen;
   final _In1OutD _pub;
   final _KidD _kid;
@@ -133,7 +141,9 @@ class UvPq {
 
   String get version => _version().toDartString();
 
-  KeyPair generateKemKey() => _pair(_kemGen);
+  /// X-Wing by default (unchanged); pass [KemSuite.mlKem1024P384] for long-lived data.
+  KeyPair generateKemKey([int suite = KemSuite.xWing]) =>
+      suite == KemSuite.xWing ? _pair(_kemGen) : _pair((s, p) => _kemGenSuite(suite, s, p));
   KeyPair generateSigKey(int suite) => _pair((s, p) => _sigGen(suite, s, p));
 
   Uint8List publicKey(Uint8List secret) => _call((a, out) => _pub(a.p(secret), secret.length, out), secret: true);

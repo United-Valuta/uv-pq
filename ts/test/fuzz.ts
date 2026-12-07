@@ -48,7 +48,7 @@ function mutateOnce(b: Buffer): Buffer {
 export function fuzz(iterations: number): { runs: number; failures: string[] } {
   const failures: string[] = [];
   const kem = uv.generateKemKey();
-  const other = uv.generateKemKey();
+  const other = uv.generateKemKey(uv.KemSuite.MLKEM1024_P384); // both KEM suites in one envelope
   const sk = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
   const authority = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
   const pt = nc.randomBytes(70000);
@@ -56,6 +56,7 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
   const msg = Buffer.from('fuzz message');
   const sig = uv.sign(sk, 'fuzz/sig', msg);
   const pubObj = uv.encodePublicKey(kem.publicKey);
+  const pubObj2 = uv.encodePublicKey(other.publicKey);
   const rot = uv.issueRotation({ authority, oldKey: kem.publicKey, newKey: other.publicKey, issuedAtMs: 1n, oldKeyNotAfterMs: 2n, reason: 1 });
   const prot = uv.protectSecretKey(kem, { kek: Buffer.alloc(32, 1) }, 'fuzz');
 
@@ -70,7 +71,7 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
   for (let i = 0; i < iterations; i++) {
     const m = mutate(env);
     guard('open', () => {
-      const o = uv.open(m, { context: 'fuzz/env', keys: [kem], signers: [sk.publicKey], requireSignature: true });
+      const o = uv.open(m, { context: 'fuzz/env', keys: [i % 2 ? other : kem], signers: [sk.publicKey], requireSignature: true });
       if (!o.plaintext.equals(pt)) failures.push('open: returned altered plaintext');
     });
     const ms = mutate(sig);
@@ -80,7 +81,7 @@ export function fuzz(iterations: number): { runs: number; failures: string[] } {
     guard('verify-msg', () => {
       if (uv.verify(sk.publicKey, 'fuzz/sig', mutate(msg), sig)) failures.push('verify: mutated message accepted');
     });
-    guard('decodePublicKey', () => { uv.decodePublicKey(mutate(pubObj), uv.Kind.KemPublicKey); });
+    guard('decodePublicKey', () => { uv.decodePublicKey(mutate(i % 2 ? pubObj2 : pubObj), uv.Kind.KemPublicKey); });
     guard('verifyRotation', () => {
       const r = uv.verifyRotation(mutate(rot), authority.publicKey);
       if (!r.newKey.kid.equals(other.publicKey.kid) || !r.oldKey.kid.equals(kem.publicKey.kid)) failures.push('rotation: altered statement accepted');

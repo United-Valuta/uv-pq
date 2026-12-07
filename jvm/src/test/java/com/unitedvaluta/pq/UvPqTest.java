@@ -45,7 +45,7 @@ public final class UvPqTest {
 
     // 1. vectors made by the TS reference
     String v = Files.readString(Path.of(args[1]));
-    for (String k : List.of("alice_kem", "bob_kem", "signer_mldsa65_ed25519", "signer_mldsa87_ed25519")) {
+    for (String k : List.of("alice_kem", "bob_kem", "carol_kem", "signer_mldsa65_ed25519", "signer_mldsa87_ed25519")) {
       byte[] sec = hx.parseHex(field(v, k, "secret_object"));
       byte[] pub = hx.parseHex(field(v, k, "public_object"));
       check(Arrays.equals(UvPq.publicKey(sec), pub), k + " public rebuilds");
@@ -55,6 +55,13 @@ public final class UvPqTest {
     check(env.find(), "vector envelope present");
     UvPq.Opened o0 = UvPq.open(hx.parseHex(env.group(2)), "uv-test/envelope", List.of(hx.parseHex(field(v, "alice_kem", "secret_object"))), List.of(), false);
     check(Arrays.equals(o0.plaintext, hx.parseHex(env.group(1))), "TS-made envelope opens on the JVM");
+
+    // 1b. KEM suite 0x0002 (MLKEM1024-P384)
+    byte[][] longLived = UvPq.generateKemKey(UvPq.KEM_MLKEM1024_P384);
+    check(longLived[1].length == 8 + 4 + 1665, "0x0002 public object size");
+    byte[] ll = UvPq.seal(msg, "uv-jvm/backup", List.of(longLived[1]), null);
+    check(Arrays.equals(UvPq.open(ll, "uv-jvm/backup", List.of(longLived[0]), List.of(), false).plaintext, msg), "0x0002 open");
+    throwsCode(() -> UvPq.generateKemKey(0x0003), "SUITE", "unknown KEM suite");
 
     // 2. round trips with all suites
     byte[][] alice = UvPq.generateKemKey(), bob = UvPq.generateKemKey(), carol = UvPq.generateKemKey();

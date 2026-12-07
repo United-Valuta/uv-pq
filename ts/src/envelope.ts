@@ -14,7 +14,7 @@ import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from 
 import type { Policy } from './suites.ts';
 import { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, requireAead, requireKem } from './suites.ts';
 import { aesGcmOpen, aesGcmSeal, hkdf, randomBytes, sha3_256, wipe } from './primitives.ts';
-import { XWING, xwingDecapsulate, xwingEncapsulate } from './kem.ts';
+import { kemImpl } from './kem.ts';
 import type { PublicKey, SecretKey } from './objects.ts';
 import { parseSignature, readHeader, signInternal, verifyInternal, writeHeader } from './objects.ts';
 
@@ -57,7 +57,7 @@ function stanzaAad(coreHash: Buffer, kemSuite: number, kid: Buffer): Buffer {
 function wrapFor(core: Core, recipient: PublicKey, dek: Buffer): Stanza {
   if (recipient.kind !== Kind.KemPublicKey) throw new UvPqError('KEY', 'recipient is not a KEM public key');
   requireKem(DEFAULT_POLICY, recipient.suite);
-  const { sharedSecret, ciphertext } = xwingEncapsulate(recipient.key);
+  const { sharedSecret, ciphertext } = kemImpl(recipient.suite).encapsulate(recipient.key);
   const aad = stanzaAad(core.hash, recipient.suite, recipient.kid);
   const kek = hkdf(sharedSecret, core.hash, Buffer.concat([WRAP_INFO, aad.subarray(32)]), 32);
   // kek is single-use (fresh encapsulation), so a fixed nonce is safe.
@@ -68,7 +68,7 @@ function wrapFor(core: Core, recipient: PublicKey, dek: Buffer): Stanza {
 
 function unwrapWith(core: Core, s: Stanza, key: SecretKey): Buffer | null {
   if (s.kemSuite !== key.suite || !s.kid.equals(key.publicKey.kid)) return null;
-  const ss = xwingDecapsulate(s.kemCt, key.key);
+  const ss = kemImpl(s.kemSuite).decapsulate(s.kemCt, key.key);
   const aad = stanzaAad(core.hash, s.kemSuite, s.kid);
   const kek = hkdf(ss, core.hash, Buffer.concat([WRAP_INFO, aad.subarray(32)]), 32);
   try {
@@ -167,9 +167,10 @@ function parse(env: Uint8Array, policy: Policy): Parsed {
     const kemSuite = r.u16();
     requireKem(policy, kemSuite);
     const kid = r.raw(16);
-    const kemCt = r.bytes(XWING.ciphertextBytes);
+    const ctBytes = kemImpl(kemSuite).ciphertextBytes;
+    const kemCt = r.bytes(ctBytes);
     const wrapped = r.bytes(48);
-    if (kemCt.length !== XWING.ciphertextBytes || wrapped.length !== 48) throw new UvPqError('DECODE', 'stanza size');
+    if (kemCt.length !== ctBytes || wrapped.length !== 48) throw new UvPqError('DECODE', 'stanza size');
     stanzas.push({ kemSuite, kid, kemCt, wrapped });
   }
   return { core, stanzas, payloadOffset: r.offset, raw };

@@ -44,6 +44,8 @@ typedef struct uvpq_buf {
 #define UVPQ_ERR_NULL          -20
 #define UVPQ_ERR_PANIC         -99
 
+#define UVPQ_KEM_XWING              0x0001
+#define UVPQ_KEM_MLKEM1024_P384     0x0002
 #define UVPQ_SIG_MLDSA65_ED25519    0x0101
 #define UVPQ_SIG_MLDSA87_ED25519    0x0102
 #define UVPQ_SIG_SLHDSA128S_ED25519 0x0103
@@ -51,7 +53,9 @@ typedef struct uvpq_buf {
 const char *uvpq_version(void);
 void uvpq_buf_free(uvpq_buf *buf);
 
-int32_t uvpq_kem_generate(uvpq_buf *out_secret, uvpq_buf *out_public);
+int32_t uvpq_kem_generate(uvpq_buf *out_secret, uvpq_buf *out_public); /* X-Wing (0x0001) */
+/* KEM suite 0x0001 X-Wing or 0x0002 MLKEM1024-P384 (long-lived data); other ids: UVPQ_ERR_SUITE. */
+int32_t uvpq_kem_generate_suite(uint16_t suite, uvpq_buf *out_secret, uvpq_buf *out_public);
 int32_t uvpq_sig_generate(uint16_t suite, uvpq_buf *out_secret, uvpq_buf *out_public);
 int32_t uvpq_public_key(const uint8_t *secret, size_t secret_len, uvpq_buf *out);
 int32_t uvpq_key_id(const uint8_t *pub, size_t pub_len, uint8_t out16[16]);

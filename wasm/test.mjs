@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { UvPqWasm, SigSuite } from './uvpq-wasm.mjs';
+import { UvPqWasm, SigSuite, KemSuite } from './uvpq-wasm.mjs';
 import * as ts from '../ts/src/index.ts';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -17,7 +17,7 @@ const msg = new TextEncoder().encode('UV-PQ in the browser');
 
 test('honest version string, single import', () => {
   assert.match(uv.version, /not yet externally audited/);
-  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.2 /);
+  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.3 /);
 });
 
 test('UV-PQ v1 vectors (made by TS) open and verify in WASM', () => {
@@ -72,6 +72,20 @@ test('WASM <-> TS interop: envelopes, signatures, protected keys (all suites)', 
   const blob = uv.protectWithPassphrase(wKem.secret, 'correct horse battery staple', argon2);
   assert.ok(eq(ts.encodeSecretKey(ts.unprotectSecretKey(blob, { passphrase: 'correct horse battery staple' }, ts.Kind.KemSecretKey).key), wKem.secret));
   assert.throws(() => uv.unprotectWithPassphrase(blob, 'wrong'), { code: 'AUTH' });
+});
+
+test('KEM suite 0x0002 (MLKEM1024-P384): WASM <-> TS both ways', () => {
+  const w = uv.generateKemKey(KemSuite.MLKEM1024_P384);
+  const wPubTs = ts.decodePublicKey(w.public, ts.Kind.KemPublicKey);
+  assert.equal(wPubTs.suite, 0x0002);
+  assert.equal(wPubTs.key.length, 1665);
+  const t = ts.generateKemKey(ts.KemSuite.MLKEM1024_P384);
+  const env = uv.seal(msg, 'uv-web/backup', [w.public, ts.encodePublicKey(t.publicKey)]);
+  assert.ok(eq(ts.open(env, { context: 'uv-web/backup', keys: [t] }).plaintext, msg), 'TS opens WASM 0x0002 envelope');
+  const env2 = ts.seal(msg, { context: 'uv-web/backup', recipients: [wPubTs] });
+  assert.ok(eq(uv.open(env2, 'uv-web/backup', [w.secret]).plaintext, msg), 'WASM opens TS 0x0002 envelope');
+  assert.ok(eq(uv.publicKey(ts.encodeSecretKey(t)), ts.encodePublicKey(t.publicKey)), 'WASM rebuilds TS 0x0002 public key');
+  assert.throws(() => uv.generateKemKey(0x0003), { code: 'SUITE' });
 });
 
 test('failure paths keep the instance usable (no leaked state)', () => {

@@ -5,6 +5,7 @@ final class UvPqNative {
   private UvPqNative() {}
 
   static native byte[] kemGenerate();
+  static native byte[] kemGenerateSuite(int suite);
   static native byte[] sigGenerate(int suite);
   static native byte[] publicKey(byte[] secret);
   static native byte[] keyId(byte[] pub);

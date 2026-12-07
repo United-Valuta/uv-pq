@@ -13,6 +13,10 @@ import java.util.List;
  * Keys are UV-PQ objects (SPEC.md §4); store secret objects only via protect*.
  */
 public final class UvPq {
+  /** X-Wing (ML-KEM-768 + X25519): the default KEM suite. */
+  public static final int KEM_XWING = 0x0001;
+  /** MLKEM1024-P384 (ML-KEM-1024 + P-384): long-lived data. */
+  public static final int KEM_MLKEM1024_P384 = 0x0002;
   public static final int SIG_MLDSA65_ED25519 = 0x0101;
   public static final int SIG_MLDSA87_ED25519 = 0x0102;
   public static final int SIG_SLHDSA128S_ED25519 = 0x0103;
@@ -26,6 +30,12 @@ public final class UvPq {
   /** {secretObject, publicObject} */
   public static byte[][] generateKemKey() {
     byte[] s = UvPqNative.kemGenerate();
+    return new byte[][] {s, UvPqNative.publicKey(s)};
+  }
+
+  /** {secretObject, publicObject} for a KEM suite ({@link #KEM_XWING}, {@link #KEM_MLKEM1024_P384}). */
+  public static byte[][] generateKemKey(int suite) {
+    byte[] s = UvPqNative.kemGenerateSuite(suite);
     return new byte[][] {s, UvPqNative.publicKey(s)};
   }
 

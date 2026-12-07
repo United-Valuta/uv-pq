@@ -174,7 +174,21 @@ pub unsafe extern "C" fn uvpq_kem_generate(out_secret: *mut UvpqBuf, out_public:
     })
 }
 
-/// Generate a hybrid signature key pair (suite 0x0101, 0x0102 or 0x0103).
+/// Generate a KEM key pair of a given suite (0x0001 X-Wing, 0x0002 MLKEM1024-P384) as UV-PQ objects.
+///
+/// # Safety
+/// Output pointers must be valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_generate_suite(suite: u16, out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let sk = objects::generate_kem_key_suite(suite).c()?;
+        give(out_public, objects::encode_public_key(&sk.public_key))?;
+        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Generate a hybrid signature key pair (suite 0x0101, 0x0102, 0x0103 or 0x0104).
 ///
 /// # Safety
 /// Output pointers must be valid `UvpqBuf*`.

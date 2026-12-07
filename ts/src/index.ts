@@ -2,13 +2,17 @@
 // Built on NIST FIPS 203/204/205 via OpenSSL >= 3.5 (node:crypto). Not yet externally audited.
 
 export { UvPqError } from './encoding.ts';
-export { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, SigSuite, VERSION } from './suites.ts';
-export type { Policy } from './suites.ts';
+export { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, PROFILE_SUITES, Profile, SigSuite, VERSION, profileSuites } from './suites.ts';
+export type { Policy, ProfileId, ProfileSuites } from './suites.ts';
 export { assertBackend, backendInfo } from './primitives.ts';
 export { xwingDecapsulate, xwingEncapsulate, xwingGenerate, xwingKeyPairDerand, XWING } from './kem.ts';
+export {
+  MLKEM1024_P384, mlkem1024p384Decapsulate, mlkem1024p384Encapsulate, mlkem1024p384Generate, mlkem1024p384KeyPairDerand,
+} from './kem.ts';
 export type { PublicKey, SecretKey } from './objects.ts';
 export {
-  decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, generateKemKey, generateSigKey,
+  decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, generateKemKey, generateKemKeyForProfile, generateSigKey,
+  generateSigKeyForProfile,
   keyId, parseSignature, sign, verify,
 } from './objects.ts';
 export { open, recipients, rewrap, seal } from './envelope.ts';

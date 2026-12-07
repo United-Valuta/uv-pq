@@ -71,6 +71,14 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemGenerate<'l>(mut e
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemGenerateSuite<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, suite: jint) -> jbyteArray {
+    let mut public = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    let r = out_call(|s| unsafe { uvpq_kem_generate_suite(suite as u16, s, &mut public) });
+    unsafe { uvpq_buf_free(&mut public) };
+    finish(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_sigGenerate<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, suite: jint) -> jbyteArray {
     let mut public = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
     let r = out_call(|s| unsafe { uvpq_sig_generate(suite as u16, s, &mut public) });

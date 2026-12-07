@@ -4,8 +4,8 @@ use zeroize::Zeroizing;
 
 use crate::encoding::{Reader, Writer};
 use crate::primitives::sha3_256;
-use crate::suites::{Policy, KEM_XWING, KIND, MAGIC, VERSION};
-use crate::{kem, sig, Error};
+use crate::suites::{Policy, Profile, KEM_XWING, KIND, MAGIC, VERSION};
+use crate::{kem_suite, sig, Error};
 
 pub fn write_header(kind: u8, suite: u16) -> Writer {
     Writer::new().raw(MAGIC).u8(VERSION).u8(kind).u16(suite)
@@ -49,14 +49,33 @@ fn mk_public(kind: u8, suite: u16, key: Vec<u8>) -> PublicKey {
     PublicKey { kind, suite, kid: key_id(kind, suite, &key), key }
 }
 
+/// X-Wing (0x0001) KEM key. Kept as the default so existing callers do not change suite
+/// silently; use [`generate_kem_key_suite`] or [`generate_kem_key_for`] for long-lived data.
 pub fn generate_kem_key() -> SecretKey {
-    let (sk, pk) = kem::generate();
-    SecretKey {
+    generate_kem_key_suite(KEM_XWING).expect("X-Wing is always implemented")
+}
+
+/// KEM key for any implemented suite allowed by the default policy.
+pub fn generate_kem_key_suite(suite: u16) -> Result<SecretKey, Error> {
+    Policy::default().require_kem(suite)?;
+    let (sk, pk) = kem_suite::generate(suite)?;
+    Ok(SecretKey {
         kind: KIND::KEM_SECRET_KEY,
-        suite: KEM_XWING,
+        suite,
         key: Zeroizing::new(sk.to_vec()),
-        public_key: mk_public(KIND::KEM_PUBLIC_KEY, KEM_XWING, pk),
-    }
+        public_key: mk_public(KIND::KEM_PUBLIC_KEY, suite, pk),
+    })
+}
+
+/// KEM key for a profile: `LongLived` -> 0x0002 MLKEM1024-P384, `Interactive` -> 0x0001 X-Wing.
+pub fn generate_kem_key_for(profile: Profile) -> SecretKey {
+    generate_kem_key_suite(profile.kem_suite()).expect("profile suites are in the default policy")
+}
+
+/// Signature key for a profile (`root` selects the profile's root-of-trust suite).
+pub fn generate_sig_key_for(profile: Profile, root: bool) -> SecretKey {
+    let suite = if root { profile.root_sig_suite() } else { profile.sig_suite() };
+    generate_sig_key(suite).expect("profile suites are in the default policy")
 }
 
 pub fn generate_sig_key(suite: u16) -> Result<SecretKey, Error> {
@@ -69,10 +88,7 @@ pub fn generate_sig_key(suite: u16) -> Result<SecretKey, Error> {
 pub fn secret_from_raw(kind: u8, suite: u16, key: &[u8]) -> Result<SecretKey, Error> {
     let public = match kind {
         KIND::KEM_SECRET_KEY => {
-            if suite != KEM_XWING {
-                return Err(Error::Suite(suite));
-            }
-            mk_public(KIND::KEM_PUBLIC_KEY, suite, kem::public_key(key)?)
+            mk_public(KIND::KEM_PUBLIC_KEY, suite, kem_suite::public_key(suite, key)?)
         }
         KIND::SIG_SECRET_KEY => mk_public(KIND::SIG_PUBLIC_KEY, suite, sig::public_from_secret(suite, key)?),
         _ => return Err(Error::Key("not a secret key kind")),
@@ -82,9 +98,7 @@ pub fn secret_from_raw(kind: u8, suite: u16, key: &[u8]) -> Result<SecretKey, Er
 
 fn public_size(kind: u8, suite: u16) -> Result<usize, Error> {
     if kind == KIND::KEM_PUBLIC_KEY {
-        if suite == KEM_XWING {
-            return Ok(kem::PUBLIC_KEY_BYTES);
-        }
+        return kem_suite::public_key_bytes(suite);
     } else if let Some(p) = crate::suites::sig_params(suite) {
         return Ok(p.pq_public_key_bytes + 32);
     }

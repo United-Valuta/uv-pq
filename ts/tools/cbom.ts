@@ -49,7 +49,7 @@ const R = {
   pk: `Quantum-vulnerable public-key algorithm; whether it signs or establishes keys was not determined statically (if it protects stored or transmitted secrets, treat as CRITICAL). ${IR8547}.`,
   pq: 'Post-quantum algorithm standardised by NIST (FIPS 203 / 204 / 205). No known quantum attack; implementation quality is not assessed by this scan.',
   hybrid: 'Hybrid post-quantum construction (classical + ML-KEM / ML-DSA). NIST IR 8547 accommodates hybrids and describes them as typically temporary. Secure while either half holds, if the combiner is correct.',
-  uvpq: 'UV-PQ v1 hybrid suites (X-Wing = ML-KEM-768 + X25519; ML-DSA / SLH-DSA + Ed25519 composite signatures). Preview, not independently audited.',
+  uvpq: 'UV-PQ v1 hybrid suites (X-Wing = ML-KEM-768 + X25519; MLKEM1024-P384 = ML-KEM-1024 + P-384; ML-DSA / SLH-DSA + Ed25519 composite signatures). Preview, not independently audited.',
   sym256: '256-bit symmetric key or 384+-bit hash: adequate against known quantum attacks (Grover gives at most a square-root speed-up).',
   aes128: 'AES-128: NIST PQC category 1 and still approved in NIST IR 8547, but Grover reduces the margin; for data that must stay confidential for decades prefer AES-256 (CNSA 2.0 requires AES-256).',
   aesUnknown: 'AES with key size not determined statically; assumed 128-bit until shown otherwise. Prefer AES-256 for long-term data.',
@@ -140,6 +140,7 @@ export function classifyAlgorithm(raw: string, hint: Hint = 'any'): AlgDef | nul
       'key-agree', 'pq-hybrid', c.includes('kyber') ? 'LOW' : 'OK',
       c.includes('kyber') ? 'Pre-standard Kyber draft hybrid; migrate to X25519MLKEM768.' : R.hybrid, { nistQ: c.includes('1024') ? 5 : 3 });
   if (c.includes('xwing')) return def('X-Wing', 'kem', 'pq-hybrid', 'OK', R.hybrid, { param: 'ML-KEM-768+X25519', nistQ: 3 });
+  if (/mlkem1024p384/.test(c)) return def('MLKEM1024-P384', 'kem', 'pq-hybrid', 'OK', R.hybrid, { param: 'ML-KEM-1024+P-384', nistQ: 5 });
   if (c.startsWith('mlkem') || c.startsWith('kyber') || c.startsWith('idalgmlkem')) {
     const n = digits(/(512|768|1024)/);
     return def(n ? `ML-KEM-${n}` : 'ML-KEM', 'kem', 'post-quantum', 'OK', R.pq, { param: n, nistQ: n === '512' ? 1 : n === '768' ? 3 : n === '1024' ? 5 : undefined });

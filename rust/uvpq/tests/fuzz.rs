@@ -75,6 +75,8 @@ fn fuzz_all_decoders() {
     let key = |n: &str, k| objects::decode_secret_key(&hx(&v["keys"][n]["secret_object"]), k, &p).unwrap();
     let alice = key("alice_kem", KIND::KEM_SECRET_KEY);
     let bob = key("bob_kem", KIND::KEM_SECRET_KEY);
+    let carol = key("carol_kem", KIND::KEM_SECRET_KEY); // KEM suite 0x0002
+    let n_env = v["envelopes"].as_array().unwrap().len();
     let signer = key("signer_mldsa65_ed25519", KIND::SIG_SECRET_KEY);
     let signers = vec![signer.public_key.clone()];
     let kek = [7u8; 32];
@@ -90,15 +92,20 @@ fn fuzz_all_decoders() {
     for i in 0..iters {
         match i % 5 {
             0 | 1 => {
-                let e = &v["envelopes"][r.below(4)];
+                let e = &v["envelopes"][r.below(n_env)];
                 let orig = hx(&e["object"]);
                 let m = mutate(&mut r, &orig);
-                let k = if e["open_with"] == "alice_kem" { &alice } else { &bob };
+                let k = match e["open_with"].as_str().unwrap() {
+                    "alice_kem" => &alice,
+                    "carol_kem" => &carol,
+                    _ => &bob,
+                };
                 let keys = [k];
                 let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
                 if let Ok(got) = open(&m, &o) {
                     // only possible change: the stanza of the recipient who is not opening
-                    assert_eq!(e["name"], "two-recipients-two-chunks", "iter {i}: mutated single-recipient envelope accepted");
+                    let multi = e["name"] == "two-recipients-two-chunks" || e["name"] == "mixed-suites-signed";
+                    assert!(multi, "iter {i}: mutated single-recipient envelope accepted");
                     assert_eq!(*got.plaintext, hx(&e["plaintext"]), "iter {i}: mutated envelope opened to different plaintext");
                     assert_eq!(got.signer.is_some(), e.get("signer").is_some(), "iter {i}: signer status changed");
                     env_same += 1;
@@ -121,7 +128,8 @@ fn fuzz_all_decoders() {
             3 => {
                 let m = mutate(&mut r, &protected);
                 assert!(unprotect_secret_key(&m, &Protector::Kek(&kek), KIND::SIG_SECRET_KEY, &p).is_err(), "iter {i}: mutated protected key accepted");
-                let pk = mutate(&mut r, &hx(&v["keys"]["alice_kem"]["public_object"]));
+                let kn = if r.below(2) == 0 { "alice_kem" } else { "carol_kem" };
+                let pk = mutate(&mut r, &hx(&v["keys"][kn]["public_object"]));
                 let _ = objects::decode_public_key(&pk, KIND::KEM_PUBLIC_KEY, &p);
                 let _ = objects::decode_secret_key(&pk, KIND::KEM_SECRET_KEY, &p);
                 other_n += 1;

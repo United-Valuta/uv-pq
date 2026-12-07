@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use uvpq::suites::Policy;
-use uvpq::{kem, objects, open, recipients, rewrap, sig, OpenOptions, KIND};
+use uvpq::{kem, mlkem1024_p384, objects, open, recipients, rewrap, sig, OpenOptions, KIND};
 
 fn load(name: &str) -> Value {
     let p = format!("{}/../../vectors/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -23,6 +23,83 @@ fn xwing_draft11_vector() {
     assert_eq!(ct, hx(&v["ct"]));
     assert_eq!(ss.to_vec(), hx(&v["ss"]));
     assert_eq!(kem::decapsulate(&ct, &sk).unwrap().to_vec(), hx(&v["ss"]));
+}
+
+/// draft-irtf-cfrg-concrete-hybrid-kems-04 Appendix B.3 (MLKEM1024-P384): all vectors, byte-exact,
+/// including deterministic encapsulation (randomness = ML-KEM m || P-384 RandomScalar seed).
+#[test]
+fn mlkem1024_p384_draft04_vectors() {
+    let v = load("mlkem1024-p384-draft04-vectors.json");
+    let vs = v["vectors"].as_array().unwrap();
+    assert_eq!(vs.len(), 10);
+    for (i, c) in vs.iter().enumerate() {
+        let seed = hx(&c["seed"]);
+        assert_eq!(hx(&c["decapsulation_key"]), seed, "dk is the seed #{i}");
+        let pk = mlkem1024_p384::public_key(&seed).unwrap();
+        assert_eq!(pk.len(), 1665);
+        assert_eq!(pk, hx(&c["encapsulation_key"]), "ek #{i}");
+        let rnd: [u8; 80] = hx(&c["randomness"]).try_into().unwrap();
+        let (ss, ct) = mlkem1024_p384::encapsulate_derand(&pk, &rnd).unwrap();
+        assert_eq!(ct, hx(&c["ciphertext"]), "ct #{i}");
+        assert_eq!(ss.to_vec(), hx(&c["shared_secret"]), "ss #{i}");
+        assert_eq!(mlkem1024_p384::decapsulate(&ct, &seed).unwrap().to_vec(), hx(&c["shared_secret"]), "decaps #{i}");
+    }
+}
+
+#[test]
+fn mlkem1024_p384_roundtrip_and_rejections() {
+    let (sk, pk) = mlkem1024_p384::generate();
+    let (ss, ct) = mlkem1024_p384::encapsulate(&pk).unwrap();
+    assert_eq!(ct.len(), 1665);
+    assert_eq!(*mlkem1024_p384::decapsulate(&ct, &sk[..]).unwrap(), *ss);
+    let mut bad = ct.clone();
+    bad[10] ^= 1; // ML-KEM part: implicit rejection
+    assert_ne!(*mlkem1024_p384::decapsulate(&bad, &sk[..]).unwrap(), *ss);
+    let mut off_curve = ct.clone();
+    off_curve[1664] ^= 1; // P-384 point off the curve: explicit rejection
+    assert_eq!(mlkem1024_p384::decapsulate(&off_curve, &sk[..]).err().unwrap().code(), "KEM");
+    let mut hybrid_form = ct.clone();
+    hybrid_form[1568] = 0x06;
+    assert_eq!(mlkem1024_p384::decapsulate(&hybrid_form, &sk[..]).err().unwrap().code(), "KEM");
+    assert_eq!(mlkem1024_p384::decapsulate(&ct[1..], &sk[..]).err().unwrap().code(), "KEM");
+    let mut bad_pk = pk.clone();
+    bad_pk[1664] ^= 1;
+    assert_eq!(mlkem1024_p384::encapsulate(&bad_pk).err().unwrap().code(), "KEY");
+    // P-384 RandomScalar rejection (seed half >= n) is an error, never a silent reduction.
+    let mut rnd = [0u8; 80];
+    rnd[32..].fill(0xff);
+    assert_eq!(mlkem1024_p384::encapsulate_derand(&pk, &rnd).err().unwrap().code(), "KEY");
+}
+
+#[test]
+fn profiles_and_suite_0002_objects() {
+    use uvpq::{Profile, KEM_MLKEM1024_P384};
+    assert_eq!((Profile::LongLived.kem_suite(), Profile::LongLived.sig_suite(), Profile::LongLived.root_sig_suite()), (0x0002, 0x0102, 0x0104));
+    assert_eq!((Profile::Interactive.kem_suite(), Profile::Interactive.sig_suite()), (0x0001, 0x0101));
+    assert_eq!(objects::generate_kem_key().suite, uvpq::KEM_XWING, "default suite unchanged");
+    let lk = uvpq::generate_kem_key_for(Profile::LongLived);
+    assert_eq!(lk.suite, KEM_MLKEM1024_P384);
+    assert_eq!(uvpq::generate_kem_key_for(Profile::Interactive).suite, uvpq::KEM_XWING);
+    assert_eq!(uvpq::generate_sig_key_for(Profile::LongLived, false).suite, uvpq::SIG_MLDSA87_ED25519);
+    let p = Policy::default();
+    let pub_obj = objects::encode_public_key(&lk.public_key);
+    assert_eq!(objects::decode_public_key(&pub_obj, KIND::KEM_PUBLIC_KEY, &p).unwrap().kid, lk.public_key.kid);
+    let back = objects::decode_secret_key(&objects::encode_secret_key(&lk), KIND::KEM_SECRET_KEY, &p).unwrap();
+    assert_eq!(back.public_key.key, lk.public_key.key);
+    let only_xwing = Policy { kem: vec![uvpq::KEM_XWING], ..Policy::default() };
+    assert_eq!(objects::decode_public_key(&pub_obj, KIND::KEM_PUBLIC_KEY, &only_xwing).err().unwrap().code(), "POLICY");
+    assert_eq!(objects::generate_kem_key_suite(0x0003).err().unwrap().code(), "SUITE");
+    let xk = objects::generate_kem_key();
+    let env = uvpq::seal(b"backup", &uvpq::SealOptions { context: "uv-backup/archive", recipients: &[lk.public_key.clone(), xk.public_key.clone()], signer: None }).unwrap();
+    assert_eq!(recipients(&env, &p).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), vec![0x0002, 0x0001]);
+    for k in [&lk, &xk] {
+        let keys = [k];
+        let o = OpenOptions { context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+        assert_eq!(&open(&env, &o).unwrap().plaintext[..], b"backup");
+    }
+    let keys = [&xk];
+    let o = OpenOptions { context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: only_xwing };
+    assert_eq!(open(&env, &o).err().unwrap().code(), "POLICY");
 }
 
 macro_rules! mlkem_case {
@@ -122,10 +199,18 @@ fn uvpq_v1_envelopes() {
     let k = Keys { v: load("uvpq-v1-vectors.json") };
     let alice = k.secret("alice_kem", KIND::KEM_SECRET_KEY);
     let bob = k.secret("bob_kem", KIND::KEM_SECRET_KEY);
+    let carol = k.secret("carol_kem", KIND::KEM_SECRET_KEY);
+    assert_eq!(carol.suite, uvpq::KEM_MLKEM1024_P384);
     let signers = vec![k.public("signer_mldsa65_ed25519", KIND::SIG_PUBLIC_KEY)];
     let envs = k.v["envelopes"].as_array().unwrap().clone();
+    assert!(envs.len() >= 6);
     for e in &envs {
-        let key = if e["open_with"] == "alice_kem" { &alice } else { &bob };
+        let key = match e["open_with"].as_str().unwrap() {
+            "alice_kem" => &alice,
+            "bob_kem" => &bob,
+            "carol_kem" => &carol,
+            other => panic!("unknown key {other}"),
+        };
         let obj = hx(&e["object"]);
         let ctx = e["context"].as_str().unwrap();
         let keys = [key];

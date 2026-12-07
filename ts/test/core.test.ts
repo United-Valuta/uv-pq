@@ -107,8 +107,13 @@ test('envelope: downgrade/agility guards fail closed', () => {
   assert.equal(code(() => uv.open(env, { context: 'c', keys: [a], policy: strict })), 'POLICY');
   const k = Buffer.from(env);
   const stanzaKem = 8 + 2 + 1 + 1 + 32 + 2;
-  k.writeUInt16BE(uv.KemSuite.MLKEM1024_X25519_RESERVED, stanzaKem);
+  k.writeUInt16BE(0x0003, stanzaKem); // unassigned KEM suite id
   assert.equal(code(() => uv.open(k, { context: 'c', keys: [a] })), 'SUITE');
+  const m = Buffer.from(env);
+  m.writeUInt16BE(uv.KemSuite.MLKEM1024_P384, stanzaKem); // known suite, X-Wing-sized ciphertext
+  assert.equal(code(() => uv.open(m, { context: 'c', keys: [a] })), 'DECODE');
+  const onlyXwing = { kem: [uv.KemSuite.XWING], sig: [...uv.DEFAULT_POLICY.sig], aead: [...uv.DEFAULT_POLICY.aead] };
+  assert.equal(code(() => uv.open(m, { context: 'c', keys: [a], policy: onlyXwing })), 'POLICY');
 });
 
 test('envelope: signed seal (sign-then-encrypt)', () => {

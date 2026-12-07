@@ -5,9 +5,10 @@
 
 import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
-import { DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, requireKem, requireSig } from './suites.ts';
+import type { ProfileId } from './suites.ts';
+import { DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, profileSuites, requireKem, requireSig } from './suites.ts';
 import { sha3_256 } from './primitives.ts';
-import { XWING, xwingGenerate, xwingKeyPairDerand } from './kem.ts';
+import { kemImpl } from './kem.ts';
 import { ED25519_SIG_BYTES, sigGenerate, sigKeyPairFromSecret, sigSign, sigVerify } from './sig.ts';
 
 export interface Header {
@@ -52,7 +53,7 @@ export interface SecretKey {
 
 function pubSize(kind: number, suite: number): number {
   if (kind === Kind.KemPublicKey) {
-    if (suite === KemSuite.XWING) return XWING.publicKeyBytes;
+    return kemImpl(suite).publicKeyBytes;
   } else {
     const p = SIG_PARAMS.get(suite);
     if (p) return p.pqPublicKeyBytes + 32;
@@ -64,10 +65,28 @@ function mkPublic(kind: PublicKey['kind'], suite: number, key: Buffer): PublicKe
   return { kind, suite, key, kid: keyId(kind, suite, key) };
 }
 
+/**
+ * Generate a KEM key. The default stays X-Wing (0x0001) so existing callers do not change
+ * suite silently; pass KemSuite.MLKEM1024_P384, or use generateKemKeyForProfile(), for long-lived data.
+ */
 export function generateKemKey(suite: number = KemSuite.XWING): SecretKey {
   requireKem(DEFAULT_POLICY, suite);
-  const kp = xwingGenerate();
+  const kp = kemImpl(suite).generate();
   return { kind: Kind.KemSecretKey, suite, key: kp.secretKey, publicKey: mkPublic(Kind.KemPublicKey, suite, kp.publicKey) };
+}
+
+/** KEM key for a profile: LONG_LIVED -> 0x0002 MLKEM1024-P384, INTERACTIVE -> 0x0001 X-Wing. */
+export function generateKemKeyForProfile(profile: ProfileId): SecretKey {
+  return generateKemKey(profileSuites(profile).kem);
+}
+
+/**
+ * Signature key for a profile: LONG_LIVED -> 0x0102 ML-DSA-87 + Ed25519 (with `root: true`:
+ * 0x0104 SLH-DSA-SHA2-256s + Ed25519), INTERACTIVE -> 0x0101 ML-DSA-65 + Ed25519.
+ */
+export function generateSigKeyForProfile(profile: ProfileId, opts: { root?: boolean } = {}): SecretKey {
+  const p = profileSuites(profile);
+  return generateSigKey(opts.root ? p.rootSig : p.sig);
 }
 
 export function generateSigKey(suite: number): SecretKey {
@@ -103,7 +122,7 @@ export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy
   r.end();
   if (kind === Kind.KemSecretKey) {
     requireKem(policy, h.suite);
-    const kp = xwingKeyPairDerand(key);
+    const kp = kemImpl(h.suite).keyPairDerand(key);
     return { kind, suite: h.suite, key, publicKey: mkPublic(Kind.KemPublicKey, h.suite, kp.publicKey) };
   }
   requireSig(policy, h.suite);

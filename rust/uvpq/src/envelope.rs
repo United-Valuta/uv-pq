@@ -6,7 +6,7 @@ use crate::encoding::{Reader, Writer};
 use crate::objects::{parse_signature, read_header, sign_internal, verify_internal, write_header, PublicKey, SecretKey};
 use crate::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random, sha3_256};
 use crate::suites::{Policy, AEAD_AES256GCM, KIND};
-use crate::{kem, Error};
+use crate::{kem_suite, Error};
 
 pub const CHUNK_LOG2: u8 = 16;
 const CHUNK: usize = 1 << CHUNK_LOG2;
@@ -58,7 +58,7 @@ fn wrap_for(core: &Core, r: &PublicKey, dek: &[u8; 32], policy: &Policy) -> Resu
         return Err(Error::Key("recipient is not a KEM public key"));
     }
     policy.require_kem(r.suite)?;
-    let (ss, ct) = kem::encapsulate(&r.key)?;
+    let (ss, ct) = kem_suite::encapsulate(r.suite, &r.key)?;
     let aad = stanza_aad(&core.hash, r.suite, &r.kid);
     let k = kek(&ss[..], core, &aad);
     let wrapped = aes_gcm_seal(&k, &[0u8; 12], &aad, dek);
@@ -69,7 +69,7 @@ fn unwrap_with(core: &Core, s: &Stanza, key: &SecretKey) -> Result<Option<Zeroiz
     if s.kem_suite != key.suite || s.kid != key.public_key.kid {
         return Ok(None);
     }
-    let ss = kem::decapsulate(&s.kem_ct, &key.key)?;
+    let ss = kem_suite::decapsulate(s.kem_suite, &s.kem_ct, &key.key)?;
     let aad = stanza_aad(&core.hash, s.kem_suite, &s.kid);
     let k = kek(&ss[..], core, &aad);
     match aes_gcm_open(&k, &[0u8; 12], &aad, &s.wrapped) {
@@ -177,9 +177,10 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
         let kem_suite = r.u16()?;
         policy.require_kem(kem_suite)?;
         let kid: [u8; 16] = r.raw(16)?.try_into().unwrap();
-        let kem_ct = r.bytes_max(kem::CIPHERTEXT_BYTES)?.to_vec();
+        let ct_bytes = crate::kem_suite::ciphertext_bytes(kem_suite)?;
+        let kem_ct = r.bytes_max(ct_bytes)?.to_vec();
         let wrapped = r.bytes_max(48)?.to_vec();
-        if kem_ct.len() != kem::CIPHERTEXT_BYTES || wrapped.len() != 48 {
+        if kem_ct.len() != ct_bytes || wrapped.len() != 48 {
             return Err(Error::Decode("stanza size"));
         }
         stanzas.push(Stanza { kem_suite, kid, kem_ct, wrapped });

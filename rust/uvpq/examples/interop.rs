@@ -6,7 +6,7 @@
 use serde_json::{json, Value};
 use uvpq::keys::{protect_secret_key, unprotect_secret_key, Argon2Params, Protector, RotationArgs};
 use uvpq::suites::Policy;
-use uvpq::{objects, open, rewrap, seal, OpenOptions, SealOptions, KIND};
+use uvpq::{mlkem1024_p384, objects, open, rewrap, seal, OpenOptions, SealOptions, KIND};
 
 const SUITES: [u16; 3] = [uvpq::SIG_MLDSA65_ED25519, uvpq::SIG_MLDSA87_ED25519, uvpq::SIG_SLHDSA128S_ED25519];
 const ARGON: Argon2Params = Argon2Params { memory_kib: 19 * 1024, passes: 2, parallelism: 1 };
@@ -39,6 +39,11 @@ fn produce(path: &str) -> Result<(), uvpq::Error> {
     envs.push(("uv-interop/plain", msg.clone(), re, Value::Null));
     let new_kem = objects::generate_kem_key();
     let new_sig = objects::generate_sig_key(uvpq::SIG_MLDSA87_ED25519)?;
+    // KEM suite 0x0002 (MLKEM1024-P384): raw KEM and a signed two-suite envelope.
+    let carol = objects::generate_kem_key_suite(uvpq::KEM_MLKEM1024_P384)?;
+    let (raw_ss, raw_ct) = mlkem1024_p384::encapsulate(&carol.public_key.key)?;
+    let ll_rec = [bob.public_key.clone(), carol.public_key.clone()];
+    let ll_obj = seal(&big, &SealOptions { context: "uv-interop/long-lived", recipients: &ll_rec, signer: Some(&signers[1]) })?;
     let rot = |old: &objects::PublicKey, new: &objects::PublicKey, ns: Option<&objects::SecretKey>, reason| {
         uvpq::issue_rotation(&RotationArgs {
             authority: &signers[0], old_key: old, new_key: new, new_secret: ns,
@@ -48,6 +53,9 @@ fn produce(path: &str) -> Result<(), uvpq::Error> {
     let out = json!({
         "producer": "rust",
         "alice": hex::encode(&*objects::encode_secret_key(&alice)),
+        "carol": hex::encode(&*objects::encode_secret_key(&carol)),
+        "carol_raw": {"ct": hex::encode(&raw_ct), "ss": hex::encode(&raw_ss[..])},
+        "long_lived": {"context": "uv-interop/long-lived", "plaintext": hex::encode(&big), "object": hex::encode(&ll_obj), "signer": signers[1].suite},
         "signer_publics": signers.iter().map(|s| hex::encode(objects::encode_public_key(&s.public_key))).collect::<Vec<_>>(),
         "envelopes": envs.iter().map(|(c, p, o, s)| json!({"context": c, "plaintext": hex::encode(p), "object": hex::encode(o), "signer": s})).collect::<Vec<_>>(),
         "signatures": signers.iter().map(|s| Ok(json!({"suite": s.suite, "context": "uv-interop/sig", "message": hex::encode(&msg),
@@ -64,7 +72,7 @@ fn produce(path: &str) -> Result<(), uvpq::Error> {
         ],
     });
     std::fs::write(path, serde_json::to_string_pretty(&out).unwrap()).unwrap();
-    println!("rust produced {} envelopes, 3 signatures, 2 protected keys, 2 rotations -> {path}", envs.len());
+    println!("rust produced {} envelopes + 1 KEM-0x0002 envelope/raw pair, 3 signatures, 2 protected keys, 2 rotations -> {path}", envs.len());
     Ok(())
 }
 
@@ -110,6 +118,17 @@ fn consume(path: &str) -> Result<(), uvpq::Error> {
         check(hex::encode(rot.new_key.kid) == r["new_kid"].as_str().unwrap(), "rotation new key");
         n += 1;
     }
+    check(!j["carol"].is_null(), "producer made KEM suite 0x0002 objects");
+    let carol = objects::decode_secret_key(&hx(&j["carol"]), KIND::KEM_SECRET_KEY, &p)?;
+    check(carol.suite == uvpq::KEM_MLKEM1024_P384, "carol is KEM suite 0x0002");
+    let ss = mlkem1024_p384::decapsulate(&hx(&j["carol_raw"]["ct"]), &carol.key)?;
+    check(ss.to_vec() == hx(&j["carol_raw"]["ss"]), "MLKEM1024-P384 raw decapsulation");
+    let ll = &j["long_lived"];
+    let ck = [&carol];
+    let o = OpenOptions { context: ll["context"].as_str().unwrap(), keys: &ck, signers: &signers, require_signature: true, allow_unsigned: false, policy: p.clone() };
+    let r = open(&hx(&ll["object"]), &o)?;
+    check(*r.plaintext == hx(&ll["plaintext"]) && json!(r.signer.map(|s| s.suite)) == ll["signer"], "KEM-0x0002 envelope");
+    n += 2;
     println!("rust consumed {n} objects from {}: all ok", j["producer"].as_str().unwrap());
     Ok(())
 }

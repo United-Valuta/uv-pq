@@ -17,7 +17,10 @@ pub mod KIND {
     pub const PROTECTED_SECRET_KEY: u8 = 0x40;
 }
 
+/// X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 + X25519.
 pub const KEM_XWING: u16 = 0x0001;
+/// MLKEM1024-P384 (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3): ML-KEM-1024 + P-384, CG framework.
+pub const KEM_MLKEM1024_P384: u16 = 0x0002;
 pub const SIG_MLDSA65_ED25519: u16 = 0x0101;
 pub const SIG_MLDSA87_ED25519: u16 = 0x0102;
 pub const SIG_SLHDSA128S_ED25519: u16 = 0x0103;
@@ -76,7 +79,7 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            kem: vec![KEM_XWING],
+            kem: vec![KEM_XWING, KEM_MLKEM1024_P384],
             sig: vec![SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519],
             aead: vec![AEAD_AES256GCM],
         }
@@ -85,7 +88,7 @@ impl Default for Policy {
 
 impl Policy {
     pub fn require_kem(&self, id: u16) -> Result<(), Error> {
-        if id != KEM_XWING {
+        if id != KEM_XWING && id != KEM_MLKEM1024_P384 {
             return Err(Error::Suite(id));
         }
         if !self.kem.contains(&id) {
@@ -108,5 +111,41 @@ impl Policy {
             return Err(Error::Policy(id));
         }
         Ok(())
+    }
+}
+
+/// A profile names a whole choice of suites for a purpose (SPEC.md §3.1). Opt-in: existing
+/// defaults (`generate_kem_key()` = X-Wing, caller-chosen signature suites) are unchanged.
+///
+/// * `LongLived`: data at rest, backups, mail store, cloud objects, rotation statements,
+///   identity/authority keys: KEM 0x0002 (ML-KEM-1024 + P-384), SIG 0x0102 (ML-DSA-87 + Ed25519),
+///   roots of trust 0x0104 (SLH-DSA-SHA2-256s + Ed25519).
+/// * `Interactive`: sessions, chat messages, tokens, short-lived data: KEM 0x0001 (X-Wing),
+///   SIG 0x0101 (ML-DSA-65 + Ed25519).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Interactive,
+    LongLived,
+}
+
+impl Profile {
+    pub const fn kem_suite(self) -> u16 {
+        match self {
+            Profile::Interactive => KEM_XWING,
+            Profile::LongLived => KEM_MLKEM1024_P384,
+        }
+    }
+    pub const fn sig_suite(self) -> u16 {
+        match self {
+            Profile::Interactive => SIG_MLDSA65_ED25519,
+            Profile::LongLived => SIG_MLDSA87_ED25519,
+        }
+    }
+    /// Signature suite for roots of trust under this profile (roots belong in `LongLived`).
+    pub const fn root_sig_suite(self) -> u16 {
+        match self {
+            Profile::Interactive => SIG_MLDSA65_ED25519,
+            Profile::LongLived => SIG_SLHDSA256S_ED25519,
+        }
     }
 }
