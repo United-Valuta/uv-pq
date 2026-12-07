@@ -152,13 +152,14 @@ class UvPq {
       }, secret: true);
 
   Opened open(Uint8List envelope, String context, List<Uint8List> keys,
-      {List<Uint8List> signers = const [], bool requireSignature = false}) {
+      {List<Uint8List> signers = const [], bool? requireSignature}) {
+    // null = default (giving signers requires a signature), true = always, false = allow unsigned.
     Uint8List? kid;
     final pt = _call((a, out) {
       final ctx = _utf8(context), ks = frame(keys), ss = frame(signers);
       final kidOut = a.arena<Uint8>(16);
       final r = _open(a.p(envelope), envelope.length, a.p(ctx), ctx.length, a.p(ks), ks.length, a.p(ss), ss.length,
-          requireSignature ? 1 : 0, out, kidOut);
+          requireSignature == true ? 1 : requireSignature == false ? 2 : 0, out, kidOut);
       if (r == 0) {
         final k = Uint8List.fromList(kidOut.asTypedList(16));
         kid = k.every((b) => b == 0) ? null : k;
