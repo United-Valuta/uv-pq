@@ -1,0 +1,101 @@
+# UV-PQ continuous proof: every push and pull request re-runs the vectors, tests, fuzzer and the
+# cross-implementation interop (TS <-> Rust <-> WASM <-> Dart <-> JVM). Throwaway keys only; no secrets.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1' # weekly, catches toolchain/dependency drift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ts:
+    name: TypeScript reference (Node 24 / OpenSSL 3.5)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: ts } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: node -p "process.versions.openssl"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Fuzz (short)
+        run: npm run fuzz
+
+  rust:
+    name: Rust core, vectors, fuzz, interop
+    runs-on: ubuntu-latest
+    needs: ts
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Tests (IETF X-Wing vector, liboqs cross-check, UV-PQ v1 vectors, fuzz)
+        working-directory: rust
+        run: cargo test --release --workspace --locked
+      - name: Fuzz (3 seeds x 20k)
+        working-directory: rust
+        run: |
+          for s in 1 2 3; do
+            UVPQ_FUZZ_ITERS=20000 UVPQ_FUZZ_SEED=$s cargo test --release --locked --test fuzz -- --nocapture
+          done
+      - name: Interop Rust <-> TS, both directions
+        working-directory: rust
+        run: |
+          (cd ../ts && npm ci)
+          cargo run --release --locked --example interop -- produce "$RUNNER_TEMP/rs.json"
+          node ../ts/tools/interop.ts consume "$RUNNER_TEMP/rs.json"
+          node ../ts/tools/interop.ts produce "$RUNNER_TEMP/ts.json"
+          cargo run --release --locked --example interop -- consume "$RUNNER_TEMP/ts.json"
+          rm -f "$RUNNER_TEMP/rs.json" "$RUNNER_TEMP/ts.json"
+      - name: Timing smoke test (informational, shared runner is noisy)
+        working-directory: rust
+        continue-on-error: true
+        run: cargo run --release --locked --example ct_check -- 2000
+
+  bindings:
+    name: C ABI bindings (WASM, Dart, JVM)
+    runs-on: ubuntu-latest
+    needs: ts
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: dart-lang/setup-dart@v1
+        with: { sdk: stable }
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - name: Build C ABI (native, with JNI) and WASM
+        working-directory: rust
+        run: |
+          cargo build --release --locked -p uvpq-ffi --features jni
+          cargo build --release --locked -p uvpq-ffi --target wasm32-unknown-unknown
+      - name: WASM <-> TS
+        run: (cd ts && npm ci) && node --test wasm/test.mjs
+      - name: Dart (dart:ffi)
+        working-directory: dart/uvpq
+        run: dart pub get && UVPQ_LIB="$GITHUB_WORKSPACE/rust/target/release/libuvpq_ffi.so" dart test
+      - name: JVM (JNI, plain JDK 21)
+        working-directory: jvm
+        run: |
+          JAVA="$JAVA_HOME_21_X64/bin"
+          "$JAVA/javac" -d out src/main/java/com/unitedvaluta/pq/*.java src/test/java/com/unitedvaluta/pq/*.java
+          "$JAVA/java" -cp out com.unitedvaluta.pq.UvPqTest "$GITHUB_WORKSPACE/rust/target/release/libuvpq_ffi.so" ../vectors/uvpq-v1-vectors.json
