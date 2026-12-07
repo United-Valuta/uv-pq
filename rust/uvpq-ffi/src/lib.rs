@@ -188,6 +188,111 @@ pub unsafe extern "C" fn uvpq_kem_generate_suite(suite: u16, out_secret: *mut Uv
     })
 }
 
+// ---- Raw KEM (protocol building block) -------------------------------------------------------
+// For protocols that need the KEM itself (e.g. a messaging handshake), not UV-PQ envelopes.
+// Exception to "keys cross as objects": keys here are RAW. The secret key is the suite's 32-byte
+// seed, the public key the suite's raw encapsulation key (X-Wing 1216 B, MLKEM1024-P384 1665 B).
+// Only suites in the default policy. The 32-byte shared secret goes to `out_ss32`; wipe it after use.
+
+fn kem_policy(suite: u16) -> Result<(), i32> {
+    Policy::default().require_kem(suite).c()
+}
+
+fn write_ss(out_ss32: *mut u8, ss: &[u8; 32]) -> Result<(), i32> {
+    if out_ss32.is_null() {
+        return Err(UVPQ_ERR_NULL);
+    }
+    // SAFETY: caller guarantees 32 writable bytes at out_ss32.
+    unsafe { ptr::copy_nonoverlapping(ss.as_ptr(), out_ss32, 32) };
+    Ok(())
+}
+
+/// SAFETY: same contract as `input`.
+unsafe fn seed32<'a>(seed: *const u8, seed_len: usize) -> Result<&'a [u8], i32> {
+    // SAFETY: forwarded caller contract (readable for the duration of the call).
+    let s = unsafe { input(seed, seed_len) }?;
+    if s.len() != 32 {
+        return Err(err_code(&Error::Key("KEM seed must be 32 bytes")));
+    }
+    Ok(s)
+}
+
+/// Raw KEM key pair: `out_seed` gets the 32-byte secret seed, `out_public` the raw public key.
+///
+/// # Safety
+/// Output pointers must be valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_generate_raw(suite: u16, out_seed: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        kem_policy(suite)?;
+        let (seed, pk) = uvpq::kem_suite::generate(suite).c()?;
+        give(out_public, pk)?;
+        give(out_seed, seed.to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Deterministic raw public key from a 32-byte seed (KeyGen derand): for test vectors and for
+/// re-deriving the public key of a stored seed.
+///
+/// # Safety
+/// Input must be readable; `out_public` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_generate_derand(suite: u16, seed: *const u8, seed_len: usize, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        kem_policy(suite)?;
+        let s = unsafe { seed32(seed, seed_len) }?;
+        give(out_public, uvpq::kem_suite::public_key(suite, s).c()?)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Encapsulate to a raw public key: ciphertext in `out_ct`, 32-byte shared secret in `out_ss32`.
+///
+/// # Safety
+/// Input must be readable; `out_ct` a valid `UvpqBuf*`; `out_ss32` 32 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_encapsulate(suite: u16, pk: *const u8, pk_len: usize, out_ct: *mut UvpqBuf, out_ss32: *mut u8) -> i32 {
+    guard(|| {
+        kem_policy(suite)?;
+        if out_ss32.is_null() || out_ct.is_null() {
+            return Err(UVPQ_ERR_NULL);
+        }
+        let pk = unsafe { input(pk, pk_len) }?;
+        if pk.len() != uvpq::kem_suite::public_key_bytes(suite).c()? {
+            return Err(err_code(&Error::Kem("public key length")));
+        }
+        let (ss, ct) = uvpq::kem_suite::encapsulate(suite, pk).c()?;
+        give(out_ct, ct)?;
+        write_ss(out_ss32, &ss)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// Decapsulate with a raw 32-byte seed. Implicit rejection: a wrong ciphertext of the right length
+/// yields a pseudorandom secret (not an error), as FIPS 203 / X-Wing specify; authenticate the
+/// derived keys in the protocol.
+///
+/// # Safety
+/// Inputs must be readable; `out_ss32` must point to 32 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_kem_decapsulate(suite: u16, seed: *const u8, seed_len: usize, ct: *const u8, ct_len: usize, out_ss32: *mut u8) -> i32 {
+    guard(|| {
+        kem_policy(suite)?;
+        if out_ss32.is_null() {
+            return Err(UVPQ_ERR_NULL);
+        }
+        let s = unsafe { seed32(seed, seed_len) }?;
+        let c = unsafe { input(ct, ct_len) }?;
+        if c.len() != uvpq::kem_suite::ciphertext_bytes(suite).c()? {
+            return Err(err_code(&Error::Kem("ciphertext length")));
+        }
+        let ss = uvpq::kem_suite::decapsulate(suite, c, s).c()?;
+        write_ss(out_ss32, &ss)?;
+        Ok(UVPQ_OK)
+    })
+}
+
 /// Generate a hybrid signature key pair (suite 0x0101, 0x0102, 0x0103 or 0x0104).
 ///
 /// # Safety

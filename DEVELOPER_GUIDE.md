@@ -123,3 +123,19 @@ node tools/ct-check.ts         # indicative timing check
 Every implementation must pass the vector files in `uv-pq/vectors/` (X-Wing, MLKEM1024-P384, liboqs cross-check, UV-PQ v1).
 Android arm64, armv7 and x86_64 libraries are built with NDK 27; the arm64 and armv7 builds ran on a
 Galaxy A54. iOS needs Xcode (macOS). The code has no platform-specific parts besides the OS random source.
+
+## Raw KEM (for protocols, preview.6)
+
+Use the envelope API for data. Use the raw KEM only when you build a protocol that needs the KEM itself, such as a
+messaging handshake:
+
+```dart
+final bob = uv.kemGenerateRaw(KemSuite.xWing);            // bob.secret = 32-byte seed, store it protected
+final e = uv.kemEncapsulate(KemSuite.xWing, bob.public);   // e.ciphertext to Bob, e.sharedSecret into your KDF
+final ss = uv.kemDecapsulate(KemSuite.xWing, bob.secret, e.ciphertext);
+```
+
+- Keys are raw bytes, not UV-PQ objects. Bind the suite id and both public keys into your key schedule.
+- Decapsulation never fails on a wrong ciphertext of the right length (implicit rejection): it returns a
+  pseudorandom secret. Authenticate what you derive from it (for example with a MAC or AEAD) before trusting it.
+- Wipe seeds and shared secrets after use.

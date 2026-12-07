@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-preview.6 — 2026-12-07
+- **Raw KEM in the C ABI and all bindings** (protocol building block, e.g. a messaging handshake), suites `0x0001`
+  X-Wing and `0x0002` MLKEM1024-P384 only. C: `uvpq_kem_generate_raw`, `uvpq_kem_generate_derand`,
+  `uvpq_kem_encapsulate`, `uvpq_kem_decapsulate`; Dart `kemGenerateRaw / kemPublicFromSeed / kemEncapsulate /
+  kemDecapsulate`; same names in WASM and JVM (`UvPq.kem*`). Keys here are RAW (secret = 32-byte seed, public = raw
+  encapsulation key), not UV-PQ objects; lengths are checked, decapsulation keeps implicit rejection.
+- **New vectors** `vectors/hpke-pq-05-kem-vectors.json`: draft-ietf-hpke-pq-05 Appendix A at the KEM layer. HPKE KEM
+  `0x0051` = UV-PQ `0x0002` and HPKE KEM `0x647a` = UV-PQ `0x0001` (public key and shared secret byte-exact in TS,
+  Rust, WASM, Dart). This shows KEM equality only; UV-PQ envelopes are not HPKE.
+- No change to objects, envelopes or signatures; all existing vectors unchanged.
+
 ## 0.1.0-preview.5 — 2026-12-07
 - **TS: SLH-DSA secret keys are checked on import** (suites `0x0103`, `0x0104`; closes the TS side of attack-lab
   F-10). `decodeSecretKey` / `unprotectSecretKey` recompute PK.root from SK.seed and PK.seed exactly as FIPS 205

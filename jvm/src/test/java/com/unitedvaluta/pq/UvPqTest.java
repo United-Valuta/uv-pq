@@ -94,6 +94,29 @@ public final class UvPqTest {
     throwsCode(() -> UvPq.unprotectWithPassphrase(blob, "wrong"), "AUTH", "wrong passphrase");
     throwsCode(() -> UvPq.publicKey(new byte[3]), "TRUNCATED", "garbage key");
 
+    // 4. raw KEM (preview.6): X-Wing draft-11 vector, roundtrip both suites, implicit rejection, refusals
+    String xw = Files.readString(Path.of(args[1]).resolveSibling("xwing-draft11-vector1.json"));
+    java.util.function.Function<String, byte[]> xf = name -> {
+      Matcher m = Pattern.compile("\"" + name + "\"\\s*:\\s*\"([0-9a-f]*)\"").matcher(xw);
+      if (!m.find()) throw new IllegalStateException(name);
+      return hx.parseHex(m.group(1));
+    };
+    byte[] xseed = xf.apply("sk");
+    check(Arrays.equals(UvPq.kemPublicFromSeed(UvPq.KEM_XWING, xseed), xf.apply("pk")), "X-Wing draft-11 pk via raw ABI");
+    check(Arrays.equals(UvPq.kemDecapsulate(UvPq.KEM_XWING, xseed, xf.apply("ct")), xf.apply("ss")), "X-Wing draft-11 ss via raw ABI");
+    for (int suite : new int[] {UvPq.KEM_XWING, UvPq.KEM_MLKEM1024_P384}) {
+      byte[][] kp = UvPq.kemGenerateRaw(suite);
+      check(kp[0].length == 32 && kp[1].length == (suite == 1 ? 1216 : 1665), "raw sizes " + suite);
+      check(Arrays.equals(UvPq.kemPublicFromSeed(suite, kp[0]), kp[1]), "derand matches generate " + suite);
+      byte[][] e = UvPq.kemEncapsulate(suite, kp[1]);
+      check(Arrays.equals(UvPq.kemDecapsulate(suite, kp[0], e[1]), e[0]), "raw roundtrip " + suite);
+      e[1][0] ^= 1;
+      check(!Arrays.equals(UvPq.kemDecapsulate(suite, kp[0], e[1]), e[0]), "implicit rejection " + suite);
+    }
+    throwsCode(() -> UvPq.kemGenerateRaw(0x0101), "SUITE", "signature suite is not a KEM");
+    throwsCode(() -> UvPq.kemPublicFromSeed(UvPq.KEM_XWING, new byte[31]), "KEY", "seed must be 32 bytes");
+    throwsCode(() -> UvPq.kemEncapsulate(UvPq.KEM_XWING, new byte[1215]), "KEM", "public key length");
+
     System.out.println("UvPqTest: " + checks + " checks passed");
   }
 }

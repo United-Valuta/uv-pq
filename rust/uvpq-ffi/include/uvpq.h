@@ -57,6 +57,16 @@ int32_t uvpq_kem_generate(uvpq_buf *out_secret, uvpq_buf *out_public); /* X-Wing
 /* KEM suite 0x0001 X-Wing or 0x0002 MLKEM1024-P384 (long-lived data); other ids: UVPQ_ERR_SUITE. */
 int32_t uvpq_kem_generate_suite(uint16_t suite, uvpq_buf *out_secret, uvpq_buf *out_public);
 int32_t uvpq_sig_generate(uint16_t suite, uvpq_buf *out_secret, uvpq_buf *out_public);
+
+/* Raw KEM (protocol building block, e.g. a messaging handshake), suites 0x0001 / 0x0002 only.
+ * Keys here are RAW, not UV-PQ objects: secret = 32-byte seed, public = raw encapsulation key
+ * (X-Wing 1216 B, MLKEM1024-P384 1665 B). Ciphertext: 1120 B / 1665 B. out_ss32: 32 writable
+ * bytes; wipe after use. Decapsulation uses implicit rejection: a wrong ciphertext of the right
+ * length gives a pseudorandom secret, not an error, so authenticate derived keys. */
+int32_t uvpq_kem_generate_raw(uint16_t suite, uvpq_buf *out_seed, uvpq_buf *out_public);
+int32_t uvpq_kem_generate_derand(uint16_t suite, const uint8_t *seed, size_t seed_len, uvpq_buf *out_public);
+int32_t uvpq_kem_encapsulate(uint16_t suite, const uint8_t *pk, size_t pk_len, uvpq_buf *out_ct, uint8_t out_ss32[32]);
+int32_t uvpq_kem_decapsulate(uint16_t suite, const uint8_t *seed, size_t seed_len, const uint8_t *ct, size_t ct_len, uint8_t out_ss32[32]);
 int32_t uvpq_public_key(const uint8_t *secret, size_t secret_len, uvpq_buf *out);
 int32_t uvpq_key_id(const uint8_t *pub, size_t pub_len, uint8_t out16[16]);
 

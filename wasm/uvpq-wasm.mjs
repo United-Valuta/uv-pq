@@ -135,6 +135,41 @@ export class UvPqWasm {
     return this.#pair((s, p) => this.x.uvpq_sig_generate(suite, s, p));
   }
 
+  // Raw KEM (protocol building block): RAW keys, not UV-PQ objects. secret = 32-byte seed.
+  /** { seed, public } raw key pair of KEM `suite` (0x0001 X-Wing, 0x0002 MLKEM1024-P384). */
+  kemGenerateRaw(suite = KemSuite.XWING) {
+    const { secret, public: pub } = this.#pair((s, p) => this.x.uvpq_kem_generate_raw(suite, s, p));
+    return { seed: secret, public: pub };
+  }
+
+  /** Deterministic raw public key from a 32-byte seed (test vectors, re-derivation). */
+  kemPublicFromSeed(suite, seed) {
+    return this.#run((put, raw) => {
+      const out = raw(8);
+      this.#check(this.x.uvpq_kem_generate_derand(suite, ...put(seed), out), out);
+      return this.#take(out);
+    }, true);
+  }
+
+  /** { ciphertext, sharedSecret } for a raw public key. Wipe sharedSecret after use. */
+  kemEncapsulate(suite, pub) {
+    return this.#run((put, raw) => {
+      const ct = raw(8), ss = raw(32);
+      this.#check(this.x.uvpq_kem_encapsulate(suite, ...put(pub), ct, ss), ct);
+      const sharedSecret = new Uint8Array(new Uint8Array(this.x.memory.buffer, ss, 32));
+      return { ciphertext: this.#take(ct), sharedSecret };
+    }, true);
+  }
+
+  /** 32-byte shared secret (implicit rejection: a wrong ciphertext gives a random secret). */
+  kemDecapsulate(suite, seed, ciphertext) {
+    return this.#run((put, raw) => {
+      const ss = raw(32);
+      this.#check(this.x.uvpq_kem_decapsulate(suite, ...put(seed), ...put(ciphertext), ss));
+      return new Uint8Array(new Uint8Array(this.x.memory.buffer, ss, 32));
+    }, true);
+  }
+
   publicKey(secret) {
     return this.#run((put, raw) => {
       const out = raw(8);

@@ -75,6 +75,34 @@ void main() {
     expect(() => uv.generateKemKey(0x0003), throwsA(isA<UvPqException>().having((e) => e.code, 'code', 'SUITE')));
   });
 
+  test('raw KEM: X-Wing draft-11, HPKE-PQ-05 vectors, roundtrip, implicit rejection, refusals', () {
+    final xw = jsonDecode(File('../../vectors/xwing-draft11-vector1.json').readAsStringSync()) as Map<String, dynamic>;
+    final seed = hx(xw['sk'] as String);
+    expect(eq(uv.kemPublicFromSeed(KemSuite.xWing, seed), hx(xw['pk'] as String)), isTrue);
+    expect(eq(uv.kemDecapsulate(KemSuite.xWing, seed, hx(xw['ct'] as String)), hx(xw['ss'] as String)), isTrue);
+    final hp = jsonDecode(File('../../vectors/hpke-pq-05-kem-vectors.json').readAsStringSync()) as Map<String, dynamic>;
+    for (final v in (hp['vectors'] as List).cast<Map<String, dynamic>>()) {
+      final suite = v['uvpq_kem_suite'] as int, sd = hx(v['seed'] as String);
+      expect(eq(uv.kemPublicFromSeed(suite, sd), hx(v['public_key'] as String)), isTrue, reason: 'pk HPKE ${v['hpke_kem_id']}');
+      expect(eq(uv.kemDecapsulate(suite, sd, hx(v['ciphertext'] as String)), hx(v['shared_secret'] as String)), isTrue, reason: 'ss HPKE ${v['hpke_kem_id']}');
+    }
+    for (final suite in [KemSuite.xWing, KemSuite.mlKem1024P384]) {
+      final kp = uv.kemGenerateRaw(suite);
+      expect(kp.secret.length, 32);
+      expect(kp.public.length, suite == KemSuite.xWing ? 1216 : 1665);
+      expect(eq(uv.kemPublicFromSeed(suite, kp.secret), kp.public), isTrue);
+      final e = uv.kemEncapsulate(suite, kp.public);
+      expect(eq(uv.kemDecapsulate(suite, kp.secret, e.ciphertext), e.sharedSecret), isTrue);
+      final bad = Uint8List.fromList(e.ciphertext)..[0] ^= 1;
+      expect(eq(uv.kemDecapsulate(suite, kp.secret, bad), e.sharedSecret), isFalse);
+    }
+    Matcher code(String c) => throwsA(isA<UvPqException>().having((x) => x.code, 'code', c));
+    expect(() => uv.kemGenerateRaw(SigSuite.mlDsa65Ed25519), code('SUITE'));
+    expect(() => uv.kemPublicFromSeed(KemSuite.xWing, Uint8List(31)), code('KEY'));
+    expect(() => uv.kemEncapsulate(KemSuite.xWing, Uint8List(1215)), code('KEM'));
+    expect(() => uv.kemDecapsulate(KemSuite.xWing, Uint8List(32), Uint8List(1119)), code('KEM'));
+  });
+
   test('sign / verify: both components required, context bound', () {
     final s = uv.generateSigKey(SigSuite.mlDsa65Ed25519);
     final sig = uv.sign(s.secret, 'uv-dart/sig', b('message'));

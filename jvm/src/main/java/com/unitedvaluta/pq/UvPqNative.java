@@ -7,6 +7,12 @@ final class UvPqNative {
   static native byte[] kemGenerate();
   static native byte[] kemGenerateSuite(int suite);
   static native byte[] sigGenerate(int suite);
+  /** seed(32) || raw public key */
+  static native byte[] kemGenerateRaw(int suite);
+  static native byte[] kemPublicFromSeed(int suite, byte[] seed);
+  /** sharedSecret(32) || ciphertext */
+  static native byte[] kemEncapsulate(int suite, byte[] rawPublic);
+  static native byte[] kemDecapsulate(int suite, byte[] seed, byte[] ciphertext);
   static native byte[] publicKey(byte[] secret);
   static native byte[] keyId(byte[] pub);
   static native byte[] seal(byte[] plaintext, String context, byte[] recipientsFramed, byte[] signerOrNull);

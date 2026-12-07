@@ -39,6 +39,32 @@ public final class UvPq {
     return new byte[][] {s, UvPqNative.publicKey(s)};
   }
 
+  // ---- Raw KEM (protocol building block, e.g. a messaging handshake) ----
+  // RAW keys, not UV-PQ objects: secret = 32-byte seed, public = raw encapsulation key
+  // (X-Wing 1216 B, MLKEM1024-P384 1665 B). Wipe seeds and shared secrets after use.
+
+  /** {seed(32), rawPublic} */
+  public static byte[][] kemGenerateRaw(int suite) {
+    byte[] both = UvPqNative.kemGenerateRaw(suite);
+    byte[][] r = {java.util.Arrays.copyOfRange(both, 0, 32), java.util.Arrays.copyOfRange(both, 32, both.length)};
+    java.util.Arrays.fill(both, (byte) 0);
+    return r;
+  }
+
+  /** Deterministic raw public key from a 32-byte seed. */
+  public static byte[] kemPublicFromSeed(int suite, byte[] seed) { return UvPqNative.kemPublicFromSeed(suite, seed); }
+
+  /** {sharedSecret(32), ciphertext} */
+  public static byte[][] kemEncapsulate(int suite, byte[] rawPublic) {
+    byte[] both = UvPqNative.kemEncapsulate(suite, rawPublic);
+    byte[][] r = {java.util.Arrays.copyOfRange(both, 0, 32), java.util.Arrays.copyOfRange(both, 32, both.length)};
+    java.util.Arrays.fill(both, (byte) 0);
+    return r;
+  }
+
+  /** 32-byte shared secret. Implicit rejection: a wrong ciphertext yields a pseudorandom secret, not an error. */
+  public static byte[] kemDecapsulate(int suite, byte[] seed, byte[] ciphertext) { return UvPqNative.kemDecapsulate(suite, seed, ciphertext); }
+
   public static byte[][] generateSigKey(int suite) {
     byte[] s = UvPqNative.sigGenerate(suite);
     return new byte[][] {s, UvPqNative.publicKey(s)};

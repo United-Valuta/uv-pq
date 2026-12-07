@@ -17,7 +17,7 @@ const msg = new TextEncoder().encode('UV-PQ in the browser');
 
 test('honest version string, single import', () => {
   assert.match(uv.version, /not yet externally audited/);
-  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.5 /);
+  assert.match(uv.version, /uvpq-ffi 0.1.0-preview.6 /);
 });
 
 test('UV-PQ v1 vectors (made by TS) open and verify in WASM', () => {
@@ -86,6 +86,30 @@ test('KEM suite 0x0002 (MLKEM1024-P384): WASM <-> TS both ways', () => {
   assert.ok(eq(uv.open(env2, 'uv-web/backup', [w.secret]).plaintext, msg), 'WASM opens TS 0x0002 envelope');
   assert.ok(eq(uv.publicKey(ts.encodeSecretKey(t)), ts.encodePublicKey(t.publicKey)), 'WASM rebuilds TS 0x0002 public key');
   assert.throws(() => uv.generateKemKey(0x0003), { code: 'SUITE' });
+});
+
+test('raw KEM: X-Wing draft-11 + HPKE-PQ-05 vectors, roundtrip vs TS, implicit rejection, refusals', () => {
+  const xw = JSON.parse(readFileSync(here('../vectors/xwing-draft11-vector1.json'), 'utf8'));
+  assert.ok(eq(uv.kemPublicFromSeed(KemSuite.XWING, hx(xw.sk)), hx(xw.pk)));
+  assert.ok(eq(uv.kemDecapsulate(KemSuite.XWING, hx(xw.sk), hx(xw.ct)), hx(xw.ss)));
+  const hp = JSON.parse(readFileSync(here('../vectors/hpke-pq-05-kem-vectors.json'), 'utf8'));
+  for (const v of hp.vectors) {
+    assert.ok(eq(uv.kemPublicFromSeed(v.uvpq_kem_suite, hx(v.seed)), hx(v.public_key)), `pk HPKE ${v.hpke_kem_id}`);
+    assert.ok(eq(uv.kemDecapsulate(v.uvpq_kem_suite, hx(v.seed), hx(v.ciphertext)), hx(v.shared_secret)), `ss HPKE ${v.hpke_kem_id}`);
+  }
+  const tsDecaps = { 1: ts.xwingDecapsulate, 2: ts.mlkem1024p384Decapsulate };
+  for (const suite of [KemSuite.XWING, KemSuite.MLKEM1024_P384]) {
+    const k = uv.kemGenerateRaw(suite);
+    assert.equal(k.seed.length, 32);
+    const { ciphertext, sharedSecret } = uv.kemEncapsulate(suite, k.public);
+    assert.ok(eq(uv.kemDecapsulate(suite, k.seed, ciphertext), sharedSecret));
+    if (tsDecaps[suite]) assert.ok(eq(tsDecaps[suite](Buffer.from(ciphertext), Buffer.from(k.seed)), sharedSecret), `TS decapsulates WASM ct ${suite}`);
+    const bad = Uint8Array.from(ciphertext); bad[0] ^= 1;
+    assert.ok(!eq(uv.kemDecapsulate(suite, k.seed, bad), sharedSecret));
+  }
+  assert.throws(() => uv.kemGenerateRaw(0x0101), { code: 'SUITE' });
+  assert.throws(() => uv.kemPublicFromSeed(KemSuite.XWING, new Uint8Array(31)), { code: 'KEY' });
+  assert.throws(() => uv.kemEncapsulate(KemSuite.XWING, new Uint8Array(1215)), { code: 'KEM' });
 });
 
 test('failure paths keep the instance usable (no leaked state)', () => {

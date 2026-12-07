@@ -48,6 +48,13 @@ class KeyPair {
   final Uint8List public;
 }
 
+class Encapsulated {
+  Encapsulated(this.ciphertext, this.sharedSecret);
+  final Uint8List ciphertext;
+  /// 32 bytes. Wipe after deriving keys.
+  final Uint8List sharedSecret;
+}
+
 class Opened {
   Opened(this.plaintext, this.signerKid);
   final Uint8List plaintext;
@@ -90,6 +97,12 @@ typedef _UnKekN = Int32 Function(_P, Size, _P, Pointer<_Buf>);
 typedef _UnKekD = int Function(_P, int, _P, Pointer<_Buf>);
 typedef _UnPassN = Int32 Function(_P, Size, _P, Size, Pointer<_Buf>);
 typedef _UnPassD = int Function(_P, int, _P, int, Pointer<_Buf>);
+typedef _RawDerandN = Int32 Function(Uint16, _P, Size, Pointer<_Buf>);
+typedef _RawDerandD = int Function(int, _P, int, Pointer<_Buf>);
+typedef _EncapsN = Int32 Function(Uint16, _P, Size, Pointer<_Buf>, _P);
+typedef _EncapsD = int Function(int, _P, int, Pointer<_Buf>, _P);
+typedef _DecapsN = Int32 Function(Uint16, _P, Size, _P, Size, _P);
+typedef _DecapsD = int Function(int, _P, int, _P, int, _P);
 typedef _VersionN = Pointer<Utf8> Function();
 typedef _VersionD = Pointer<Utf8> Function();
 
@@ -101,6 +114,10 @@ class UvPq {
         _kemGen = l.lookupFunction<_GenN, _GenD>('uvpq_kem_generate'),
         _kemGenSuite = l.lookupFunction<_SigGenN, _SigGenD>('uvpq_kem_generate_suite'),
         _sigGen = l.lookupFunction<_SigGenN, _SigGenD>('uvpq_sig_generate'),
+        _kemRawGen = l.lookupFunction<_SigGenN, _SigGenD>('uvpq_kem_generate_raw'),
+        _kemDerand = l.lookupFunction<_RawDerandN, _RawDerandD>('uvpq_kem_generate_derand'),
+        _kemEncaps = l.lookupFunction<_EncapsN, _EncapsD>('uvpq_kem_encapsulate'),
+        _kemDecaps = l.lookupFunction<_DecapsN, _DecapsD>('uvpq_kem_decapsulate'),
         _pub = l.lookupFunction<_In1OutN, _In1OutD>('uvpq_public_key'),
         _kid = l.lookupFunction<_KidN, _KidD>('uvpq_key_id'),
         _seal = l.lookupFunction<_SealN, _SealD>('uvpq_seal'),
@@ -127,6 +144,10 @@ class UvPq {
   final _GenD _kemGen;
   final _SigGenD _kemGenSuite;
   final _SigGenD _sigGen;
+  final _SigGenD _kemRawGen;
+  final _RawDerandD _kemDerand;
+  final _EncapsD _kemEncaps;
+  final _DecapsD _kemDecaps;
   final _In1OutD _pub;
   final _KidD _kid;
   final _SealD _seal;
@@ -145,6 +166,47 @@ class UvPq {
   KeyPair generateKemKey([int suite = KemSuite.xWing]) =>
       suite == KemSuite.xWing ? _pair(_kemGen) : _pair((s, p) => _kemGenSuite(suite, s, p));
   KeyPair generateSigKey(int suite) => _pair((s, p) => _sigGen(suite, s, p));
+
+  // ---- Raw KEM (protocol building block, e.g. a messaging handshake) ----
+  // RAW keys, not UV-PQ objects: `secret` = 32-byte seed, `public` = raw encapsulation key
+  // (X-Wing 1216 B, MLKEM1024-P384 1665 B). Wipe seeds and shared secrets after use.
+
+  /// Raw key pair ([KeyPair.secret] is the 32-byte seed).
+  KeyPair kemGenerateRaw([int suite = KemSuite.xWing]) => _pair((s, p) => _kemRawGen(suite, s, p));
+
+  /// Deterministic raw public key from a 32-byte seed (test vectors, re-derivation).
+  Uint8List kemPublicFromSeed(int suite, Uint8List seed) =>
+      _call((a, out) => _kemDerand(suite, a.p(seed), seed.length, out), secret: true);
+
+  /// Encapsulate to a raw public key.
+  Encapsulated kemEncapsulate(int suite, Uint8List public) {
+    late Uint8List ss;
+    final ct = _call((a, out) {
+      final s = a.arena<Uint8>(32);
+      try {
+        final r = _kemEncaps(suite, a.p(public), public.length, out, s);
+        if (r == 0) ss = Uint8List.fromList(s.asTypedList(32));
+        return r;
+      } finally {
+        s.asTypedList(32).fillRange(0, 32, 0);
+      }
+    }, secret: true);
+    return Encapsulated(ct, ss);
+  }
+
+  /// 32-byte shared secret. Implicit rejection: a wrong ciphertext yields a pseudorandom
+  /// secret, not an error, so authenticate keys derived from it.
+  Uint8List kemDecapsulate(int suite, Uint8List seed, Uint8List ciphertext) => using((arena) {
+        final a = _Arena(arena, true);
+        final s = arena<Uint8>(32);
+        try {
+          _check(_kemDecaps(suite, a.p(seed), seed.length, a.p(ciphertext), ciphertext.length, s));
+          return Uint8List.fromList(s.asTypedList(32));
+        } finally {
+          s.asTypedList(32).fillRange(0, 32, 0);
+          a.wipe();
+        }
+      });
 
   Uint8List publicKey(Uint8List secret) => _call((a, out) => _pub(a.p(secret), secret.length, out), secret: true);
 

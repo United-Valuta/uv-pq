@@ -261,3 +261,81 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_unprotectPassphrase<'
     })();
     finish(&mut env, r)
 }
+
+// ---- Raw KEM (RAW keys: 32-byte seed + raw public key; see include/uvpq.h) ----
+
+/// Returns seed(32) || raw public key.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemGenerateRaw<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, suite: jint) -> jbyteArray {
+    let mut sb = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    let mut pb = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    let st = unsafe { uvpq_kem_generate_raw(suite as u16, &mut sb, &mut pb) };
+    let r = if st == UVPQ_OK && !sb.ptr.is_null() && !pb.ptr.is_null() {
+        // SAFETY: both buffers were filled by this crate's `give`.
+        let (seed, pk) = unsafe { (std::slice::from_raw_parts(sb.ptr, sb.len), std::slice::from_raw_parts(pb.ptr, pb.len)) };
+        let mut out = Vec::with_capacity(seed.len() + pk.len());
+        out.extend_from_slice(seed);
+        out.extend_from_slice(pk);
+        Ok(out)
+    } else if st != UVPQ_OK {
+        Err(st)
+    } else {
+        Err(UVPQ_ERR_NULL)
+    };
+    // SAFETY: owned by this crate (or empty); uvpq_buf_free zeroizes.
+    unsafe {
+        uvpq_buf_free(&mut sb);
+        uvpq_buf_free(&mut pb);
+    }
+    finish(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemPublicFromSeed<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, suite: jint, seed: JByteArray<'l>) -> jbyteArray {
+    let r = (|| {
+        let mut s = bytes(&mut env, &seed)?;
+        let r = out_call(|o| unsafe { uvpq_kem_generate_derand(suite as u16, p(&s), s.len(), o) });
+        wipe!(s);
+        r
+    })();
+    finish(&mut env, r)
+}
+
+/// Returns sharedSecret(32) || ciphertext.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemEncapsulate<'l>(mut env: JNIEnv<'l>, _c: JClass<'l>, suite: jint, public: JByteArray<'l>) -> jbyteArray {
+    let r = (|| {
+        let k = bytes(&mut env, &public)?;
+        let mut ss = [0u8; 32];
+        let ct = out_call(|o| unsafe { uvpq_kem_encapsulate(suite as u16, p(&k), k.len(), o, ss.as_mut_ptr()) });
+        let r = ct.map(|ct| {
+            let mut out = Vec::with_capacity(32 + ct.len());
+            out.extend_from_slice(&ss);
+            out.extend_from_slice(&ct);
+            out
+        });
+        wipe!(ss);
+        r
+    })();
+    finish(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemDecapsulate<'l>(
+    mut env: JNIEnv<'l>,
+    _c: JClass<'l>,
+    suite: jint,
+    seed: JByteArray<'l>,
+    ciphertext: JByteArray<'l>,
+) -> jbyteArray {
+    let r = (|| {
+        let mut s = bytes(&mut env, &seed)?;
+        let c = bytes(&mut env, &ciphertext)?;
+        let mut ss = [0u8; 32];
+        let st = unsafe { uvpq_kem_decapsulate(suite as u16, p(&s), s.len(), p(&c), c.len(), ss.as_mut_ptr()) };
+        let r = if st != UVPQ_OK { Err(st) } else { Ok(ss.to_vec()) };
+        wipe!(s, ss);
+        r
+    })();
+    finish(&mut env, r)
+}

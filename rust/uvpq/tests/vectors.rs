@@ -25,6 +25,21 @@ fn xwing_draft11_vector() {
     assert_eq!(kem::decapsulate(&ct, &sk).unwrap().to_vec(), hx(&v["ss"]));
 }
 
+/// draft-ietf-hpke-pq-05 Appendix A, KEM layer only: HPKE KEM 0x0051 = UV-PQ 0x0002 (MLKEM1024-P384),
+/// HPKE KEM 0x647a = UV-PQ 0x0001 (X-Wing). skRm is the 32-byte seed.
+#[test]
+fn hpke_pq_05_kem_vectors() {
+    let v = load("hpke-pq-05-kem-vectors.json");
+    let vs = v["vectors"].as_array().unwrap();
+    assert_eq!(vs.len(), 3);
+    for (i, c) in vs.iter().enumerate() {
+        let suite = c["uvpq_kem_suite"].as_u64().unwrap() as u16;
+        let seed = hx(&c["seed"]);
+        assert_eq!(uvpq::kem_suite::public_key(suite, &seed).unwrap(), hx(&c["public_key"]), "pk #{i}");
+        assert_eq!(uvpq::kem_suite::decapsulate(suite, &hx(&c["ciphertext"]), &seed).unwrap().to_vec(), hx(&c["shared_secret"]), "ss #{i}");
+    }
+}
+
 /// draft-irtf-cfrg-concrete-hybrid-kems-04 Appendix B.3 (MLKEM1024-P384): all vectors, byte-exact,
 /// including deterministic encapsulation (randomness = ML-KEM m || P-384 RandomScalar seed).
 #[test]
