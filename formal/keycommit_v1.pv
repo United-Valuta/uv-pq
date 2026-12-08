@@ -1,0 +1,5 @@
+(* Key commitment, scenario: envelope v1 (§6, AES-GCM alone). Expected: false (the F-01 attack is found). *)
+process
+  new kA: skey; new kB: skey;
+  out(c, (pk(kA), pk(kB)));
+  ( !RecvV1A(kA) | !RecvV1B(kB) )

@@ -1,0 +1,5 @@
+(* Key commitment, scenario: envelope v2 (§6.1, commitment field). Expected: true. *)
+process
+  new kA: skey; new kB: skey;
+  out(c, (pk(kA), pk(kB)));
+  ( !RecvV2A(kA) | !RecvV2B(kB) )

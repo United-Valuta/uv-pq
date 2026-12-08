@@ -3,13 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 fail=0
-expect() { # scenario expected(true|false)
-  out=$(proverif -lib envelope_v2 "$1.pv" | grep '^RESULT')
-  echo "== $1"; echo "$out"
-  n=$(echo "$out" | grep -c "is $2\.") || true
-  if [ "$n" -ne 2 ]; then echo "UNEXPECTED: wanted both queries '$2' in $1"; fail=1; fi
+run() { # lib scenario expected(true|false) count
+  out=$(proverif -lib "$1" "$2.pv" | grep '^RESULT')
+  echo "== $2"; echo "$out"
+  total=$(echo "$out" | grep -c "^RESULT") || true
+  n=$(echo "$out" | grep -c "is $3\.") || true
+  if [ "$n" -ne "$4" ] || [ "$total" -ne "$4" ]; then echo "UNEXPECTED: wanted $4 queries '$3' in $2"; fail=1; fi
 }
+expect() { run envelope_v2 "$1" "$2" 2; }
 expect classical_broken true
 expect pq_broken true
 expect all_broken false
+run keycommit keycommit_v1 false 1
+run keycommit keycommit_v2 true 1
 exit $fail

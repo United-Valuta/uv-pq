@@ -1,0 +1,66 @@
+(* UV-PQ multi-recipient key commitment (SPEC.md §6 vs §6.1): symbolic model for ProVerif.
+   Research round 2026-12-08. Scope and limits: see README.md in this folder.
+
+   The attacker IS the sender (a legitimate but malicious sender, attack class F-01): it picks the DEKs,
+   writes one stanza per recipient and writes the payload. AES-256-GCM is modelled as NOT key-committing:
+   besides honest ciphertexts senc(m, k), the attacker can build mkc(k1, m1, k2, m2), one ciphertext that
+   authenticates under k1 (giving m1) and under k2 (giving m2) - the Dodis-Grubbs-Ristenpart-Woodage /
+   Len-Grubbs-Ristenpart attack class. Decryption is deterministic ("otherwise" = first matching rule).
+   Property checked: two recipients that both accept the SAME envelope used the same DEK. With one DEK
+   there is one payload key, and deterministic AEAD then gives one plaintext (SPEC.md §6.1 "Property"). *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+(* Recipient stanza: public-key encryption of the DEK (the hybrid KEM wrap of envelope_v2.pvl, collapsed:
+   here the recipients' keys are honest and the question is only which DEK each one ends up with). *)
+fun pk(skey): pkey.
+fun aenc(pkey, bitstring): bitstring.
+reduc forall k: skey, d: bitstring; adec(k, aenc(pk(k), d)) = d.
+
+fun h(bitstring): bitstring.             (* SHA3-256 *)
+fun kdfC(bitstring, bitstring): bitstring. (* HKDF(DEK, preHash, "UVPQ-v2-COMMIT\0") *)
+fun kdfP(bitstring, bitstring): bitstring. (* HKDF(DEK, coreHash, "...PAYLOAD\0") *)
+
+fun senc(bitstring, bitstring): bitstring.
+fun mkc(bitstring, bitstring, bitstring, bitstring): bitstring.
+fun sdec(bitstring, bitstring): bitstring
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m
+otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring; sdec(mkc(k1, m1, k2, m2), k1) = m1
+otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring; sdec(mkc(k1, m1, k2, m2), k2) = m2.
+
+(* AcceptA(envelope, dek, plaintext): recipient A opened the envelope with this DEK. *)
+event AcceptA(bitstring, bitstring, bitstring).
+event AcceptB(bitstring, bitstring, bitstring).
+
+query e: bitstring, d1: bitstring, d2: bitstring, m1: bitstring, m2: bitstring;
+  event(AcceptA(e, d1, m1)) && event(AcceptB(e, d2, m2)) ==> d1 = d2.
+
+(* v1 (§6): core = (context, salt); no commitment. *)
+let RecvV1A(k: skey) =
+  in(c, (core: bitstring, stA: bitstring, stB: bitstring, pl: bitstring));
+  let dek = adec(k, stA) in
+  let m = sdec(pl, kdfP(dek, h(core))) in
+  event AcceptA((core, stA, stB, pl), dek, m).
+let RecvV1B(k: skey) =
+  in(c, (core: bitstring, stA: bitstring, stB: bitstring, pl: bitstring));
+  let dek = adec(k, stB) in
+  let m = sdec(pl, kdfP(dek, h(core))) in
+  event AcceptB((core, stA, stB, pl), dek, m).
+
+(* v2 (§6.1): core = (pre, commitment), pre = (context, salt); preHash = h(pre). The commitment is
+   checked before the payload is decrypted, and coreHash covers it. *)
+let RecvV2A(k: skey) =
+  in(c, (pre: bitstring, cmt: bitstring, stA: bitstring, stB: bitstring, pl: bitstring));
+  let dek = adec(k, stA) in
+  if kdfC(dek, h(pre)) = cmt then
+  let m = sdec(pl, kdfP(dek, h((pre, cmt)))) in
+  event AcceptA(((pre, cmt), stA, stB, pl), dek, m).
+let RecvV2B(k: skey) =
+  in(c, (pre: bitstring, cmt: bitstring, stA: bitstring, stB: bitstring, pl: bitstring));
+  let dek = adec(k, stB) in
+  if kdfC(dek, h(pre)) = cmt then
+  let m = sdec(pl, kdfP(dek, h((pre, cmt)))) in
+  event AcceptB(((pre, cmt), stA, stB, pl), dek, m).

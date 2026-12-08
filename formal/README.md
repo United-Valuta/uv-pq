@@ -9,13 +9,29 @@ and a hybrid signature. It checks the one property that makes "hybrid" worth hav
 | `pq_broken` | ML-KEM and ML-DSA/SLH-DSA secret keys | must be **true** | must be **true** |
 | `all_broken` (sanity check) | all of the above | must be **false** | must be **false** |
 
-The third row shows that the model is not vacuously true. `check.sh` fails CI unless all six
-results are as listed. Run: `bash formal/check.sh` (needs `proverif`; CI installs it with apt).
+The third row shows that the model is not vacuously true.
+
+**Key commitment (`keycommit.pvl`, added 2026-12-08).** Here the attacker *is* the sender (a
+legitimate but malicious sender, attack class F-01). AES-256-GCM is modelled as not key-committing:
+the attacker can build one ciphertext that authenticates under two keys to two chosen plaintexts.
+Query: if recipients A and B both accept the same envelope, they used the same DEK.
+
+| Scenario | Envelope | Result must be |
+|---|---|---|
+| `keycommit_v1` | v1 (§6), no commitment | **false**: ProVerif finds the two-DEK attack |
+| `keycommit_v2` | v2 (§6.1), `commitment = HKDF(DEK, preHash)` checked before decryption | **true** |
+
+Same DEK means one payload key; with deterministic AEAD decryption that is one plaintext, which is
+the property SPEC.md §6.1 claims. The v1 row is the sanity check that the AEAD model really is
+non-committing. `check.sh` fails CI unless every
+result is as listed. Run: `bash formal/check.sh` (needs `proverif`; CI installs it with opam).
 
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.
-- Not modelled yet: multi-recipient key commitment (v2 `commitment` field; covered by the
-  cross-implementation vectors in `vectors/uvpq-keycommit-vectors.json`), STREAM chunking and
+- Key commitment is modelled symbolically: an HKDF collision is impossible in this model; in reality
+  it costs about 2^128 work (SPEC.md §6.1). Byte-level behaviour is covered by
+  `vectors/uvpq-keycommit-vectors.json`.
+- Not modelled yet: STREAM chunking and
   truncation, rotation statements, rewrap, replay across contexts. These are the next models.
 - This is UV's own model, not an external audit or certification.
