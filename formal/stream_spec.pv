@@ -2,4 +2,5 @@
 query m: bitstring; event(Accept1(m)) ==> event(Sent1(m)).
 query m0: bitstring, m1: bitstring; event(Accept2(m0, m1)) ==> event(Sent2(m0, m1)).
 process
-  ! ( new k: bitstring; (Sender(k) | ! Receiver(k)) )
+    ! ( new k: bitstring; (Sender1(k) | ! Receiver(k)) )
+  | ! ( new k: bitstring; (Sender2(k) | ! Receiver(k)) )

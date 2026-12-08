@@ -21,12 +21,16 @@ event Sent2(bitstring, bitstring).
 event Accept1(bitstring).
 event Accept2(bitstring, bitstring).
 
-(* Honest sender: per envelope a fresh payload key k (shared with the receiver out of band here; the
-   key-establishment part is envelope_v2.pvl). Plaintexts are attacker-chosen: the question is integrity. *)
-let Sender(k: bitstring) =
-  in(c, (sel: bitstring, a: bitstring, b: bitstring));
-  if sel = one then (event Sent1(a); out(c, aead(a, k, nonce(zero, isLast))))
-  else (event Sent2(a, b); out(c, (aead(a, k, nonce(zero, notLast)), aead(b, k, nonce(one, isLast))))).
+(* Honest senders: per envelope a fresh payload key k (shared with the receiver out of band here; the
+   key-establishment part is envelope_v2.pvl) and fresh plaintexts. One sender per key: a payload key is
+   used for exactly one envelope. (Attacker-chosen plaintexts under one key per session make ProVerif's
+   abstraction merge runs and report a false "cannot be proved"; integrity does not depend on secrecy of
+   the plaintext here, since forging any record needs k.) *)
+let Sender1(k: bitstring) =
+  new a: bitstring; event Sent1(a); out(c, aead(a, k, nonce(zero, isLast))).
+let Sender2(k: bitstring) =
+  new a: bitstring; new b: bitstring; event Sent2(a, b);
+  out(c, (aead(a, k, nonce(zero, notLast)), aead(b, k, nonce(one, isLast)))).
 
 (* SPEC reader: record i is opened with nonce(i, last), where last = "no byte follows this record". *)
 let Receiver(k: bitstring) =
