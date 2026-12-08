@@ -10,5 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq proverif && proverif --help 2>&1 | head -1 || true
-      - run: bash formal/check.sh
+      - uses: ocaml/setup-ocaml@v3
+        with: { ocaml-compiler: 5 }
+      - run: opam install -y proverif
+      - run: opam exec -- proverif -help 2>&1 | head -2 || true
+      - run: opam exec -- bash formal/check.sh
