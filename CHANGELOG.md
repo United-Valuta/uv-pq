@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-preview.8 — 2026-12-08
+- **Release and update signing** (migration-plan item 2.1): tool `ts/tools/release-sign.ts`
+  (`keygen` / `certify` / `sign` / `verify`), built only on the existing `sign` / `verify`, rotation statements
+  and `protectSecretKey`. No change to objects, envelopes or signatures; all vectors unchanged.
+  - Chain: offline root `0x0104` (SLH-DSA-SHA2-256s + Ed25519) → rotation statement with proof of possession →
+    release key `0x0102` (ML-DSA-87 + Ed25519) → detached `.uvpqsig` over the manifest, context
+    `uv-release/manifest`. Verifiers pin the root only.
+  - Manifest: canonical JSON, fixed key order (`product, version, channel, files[{path, size, sha256, sha3_512}],
+    createdAt, sequence`), strict parse (bytes must equal the canonical re-encoding), safe relative paths,
+    case-insensitive uniqueness.
+  - `verify` refuses: wrong root, unsigned/wrongly signed statement, bad manifest signature, any file
+    size/SHA-256/SHA3-512 difference, lower sequence (rollback), same sequence with other content (replay), the
+    already-accepted manifest (not newer), product/channel mix-up, stale or future-dated releases
+    (`--max-age-days`), and an older release-key statement after a newer one was seen. Exit codes 0–11 are
+    documented (DEVELOPER_GUIDE, tool header). The state file advances only after every check passed and fails
+    closed when corrupt.
+  - `keygen` writes secret keys only Argon2id-protected and refuses paths inside a git work tree.
+  - Sizes: signature 4,739 bytes; root → release-key statement 37,416 bytes.
+  - Tests: `test/release-sign.test.ts` (10 tests, generated keys only) and a named CI step. CI holds no signing key.
+
 ## 0.1.0-preview.7 — 2026-12-08
 - **Streaming seal/open for multi-GB data** (SPEC §6.2; migration-plan item 1.1, mail backups). No wire-format
   change: the §6 STREAM payload already authenticates every record and marks the final one, so a streamed envelope

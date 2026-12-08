@@ -124,6 +124,70 @@ Every implementation must pass the vector files in `uv-pq/vectors/` (X-Wing, MLK
 Android arm64, armv7 and x86_64 libraries are built with NDK 27; the arm64 and armv7 builds ran on a
 Galaxy A54. iOS needs Xcode (macOS). The code has no platform-specific parts besides the OS random source.
 
+## Release and update signing (preview.8)
+
+Every UV release (apps, desktop builds, the browser, the CLI, UV-PQ itself) can carry a UV-PQ signed
+manifest. It is an extra, independent layer: platform signing (Android APK/AAB for Google Play, Windows
+Authenticode, Apple notarisation) stays as the platform requires.
+
+```
+offline root   0x0104 SLH-DSA-SHA2-256s + Ed25519      pinned in every verifier (the only pinned key)
+  └ rotation statement (SPEC §8)                        root certifies the release key; the release key proves possession
+release key    0x0102 ML-DSA-87 + Ed25519               signs manifests, context "uv-release/manifest"
+  └ release.json + release.json.uvpqsig                 detached signature
+```
+
+`release.json` is canonical JSON with this fixed key order and no whitespace:
+`product, version, channel, files[{path, size, sha256, sha3_512}], createdAt, sequence`. Files are sorted by
+path (relative, `/`-separated, ASCII, no `.`/`..`, unique even case-insensitively). `sequence` is a positive
+integer that must grow per product and channel. Verifiers refuse any manifest whose bytes are not exactly
+the canonical form.
+
+```
+cd uv-pq/ts
+# offline, on the signing machine (secret keys only as Argon2id-protected .uvpqkey files, refused inside a git work tree)
+node tools/release-sign.ts keygen  --role root    --out /media/offline/root    --passphrase-file /media/offline/root.pass
+node tools/release-sign.ts keygen  --role release --out /media/offline/release --passphrase-file /media/offline/release.pass
+node tools/release-sign.ts certify --root-key /media/offline/root.uvpqkey --root-passphrase-file /media/offline/root.pass \
+  --release-key /media/offline/release.uvpqkey --passphrase-file /media/offline/release.pass --out release-key.uvpqrot
+node tools/release-sign.ts sign --key /media/offline/release.uvpqkey --passphrase-file /media/offline/release.pass \
+  --root root.pk --cert release-key.uvpqrot --product uv-browser --version 1.4.0 --channel stable --sequence 14 \
+  --dir dist/ --out release.json
+# on the client / updater
+node tools/release-sign.ts verify --root root.pk --cert release-key.uvpqrot --manifest release.json --dir dist/ \
+  --state ~/.uv/release-state.json --product uv-browser --channel stable [--max-age-days 90]
+```
+
+`verify` checks, in this order: the root → release-key statement, the manifest signature over the raw bytes,
+canonical form, product/channel, freshness, the state file (anti-rollback), then every file's size, SHA-256 and
+SHA3-512. Only when everything passed does the state advance. Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | OK; state advanced |
+| 1 | usage, unreadable input, corrupt or unwritable state file (fails closed, never treated as empty) |
+| 2 | manifest not canonical or invalid, or an object cannot be decoded |
+| 3 | chain refused: wrong root, unsigned or wrongly signed statement, wrong suites |
+| 4 | manifest signature invalid (tampered manifest/signature, uncertified key, wrong context) |
+| 5 | a listed file is missing, not a regular file, or differs in size or hash |
+| 6 | rollback: sequence lower than the last one seen for this product/channel |
+| 7 | replay: same sequence, different manifest |
+| 8 | not newer: this exact manifest was already accepted (no update, possible freeze) |
+| 9 | product or channel is not what the caller expects |
+| 10 | stale: older than `--max-age-days`, or dated more than one day in the future |
+| 11 | release-key statement older than the newest one already seen (replay of a replaced key) |
+
+Notes:
+- Replace a release key by certifying a new one with `--previous old-release.pk` (and `--reason compromise` if it
+  leaked). Clients that have seen the newer statement refuse the old one (exit 11); clients that have not cannot
+  know, so ship the new statement with the next release quickly.
+- A missing state file is "nothing seen yet". Ship the installed release's sequence as the initial state.
+- Install exactly the bytes you verified (verify in a private directory, then move), so files cannot change in between.
+- The root key never comes online: keep it on offline media; custody and threshold (e.g. 2-of-N) are a Founder
+  decision. CI never holds a signing key; its tests generate throwaway keys.
+- Sizes: signature 4,739 bytes; root → release-key statement 37,416 bytes (dominated by the 29,856-byte SLH-DSA-256s
+  root signature); manifest about 110 bytes plus about 240 bytes and the path length per file.
+
 ## Streaming files and backups (preview.7)
 
 For data that does not fit in memory (backups, archives, large objects) use the streaming API. It

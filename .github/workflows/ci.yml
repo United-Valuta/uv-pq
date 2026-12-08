@@ -34,6 +34,9 @@ jobs:
       - run: node -p "process.versions.openssl"
       - run: npm ci
       - run: npm test
+      - name: Release signing (root -> release key -> manifest; tamper, rollback, replay, mix-up refusal)
+        # Throwaway keys generated inside the test only. No signing key is stored in CI: real releases are signed offline.
+        run: node --test test/release-sign.test.ts
       - run: npm run build
       - name: Fuzz (short)
         run: npm run fuzz
