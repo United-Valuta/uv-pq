@@ -17,6 +17,8 @@ ignore = []
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# path dependencies inside this workspace (uvpq-ffi -> uvpq, publish = false) are not wildcards to crates.io
+allow-wildcard-paths = true
 deny = [
     # Known-vulnerable or unmaintained PQ code paths (research/PQ_FRONTRUNNER_2026-12.md §4).
     { crate = "pqc_kyber", reason = "KyberSlash, RUSTSEC-2023-0079, unmaintained" },
