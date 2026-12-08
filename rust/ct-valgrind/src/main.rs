@@ -1,0 +1,177 @@
+//! Constant-time taint check (R-07b) for the secret-key operations UV-PQ runs on its pinned primitives.
+//!
+//! Method (Langley's ctgrind, as used by mlkem-native, BoringSSL, libsodium): secret bytes are marked
+//! "undefined" with a Valgrind memcheck client request. memcheck then reports any conditional branch or
+//! memory address that depends on them. Results are declassified (marked defined) before they are compared.
+//! Run under `valgrind --error-exitcode=1`; `leak` runs a deliberately leaky function that MUST be reported
+//! (negative control, proves the harness detects leaks).
+//!
+//! What is covered: ML-KEM-768 and ML-KEM-1024 decapsulation (expanded key tainted, the public seed rho
+//! declassified), X25519, P-384 ECDH, Ed25519 signing, AES-256-GCM encryption, HKDF-SHA-512.
+//! What is NOT covered here and why:
+//! - ML-DSA signing: the FIPS 204 rejection loop branches on secret-dependent values by design (how many
+//!   attempts were needed). Checking it needs declassification hooks inside the ml-dsa crate.
+//! - SLH-DSA signing: tree indices come from a digest over R = PRF(sk.prf, ...), which is public in the
+//!   signature but derived from secret data, so memory addresses depend on it by design.
+//! - Key generation from seeds: it derives public values (rho, A, public keys) from the secret seed.
+//! - The decisions UV-PQ itself takes on results (X25519 low-order refusal, AEAD tag accept/reject) are
+//!   public outcomes and are not part of this check.
+
+use std::hint::black_box;
+use std::mem::size_of_val;
+
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::Aes256Gcm;
+use ed25519_dalek::{Signer as _, SigningKey};
+use hkdf::Hkdf;
+use ml_kem::{Decapsulate, DecapsulationKey1024, DecapsulationKey768, KeyExport, Seed, B32};
+use sha2::Sha512;
+use x25519_dalek::{PublicKey as XPub, StaticSecret};
+
+unsafe extern "C" {
+    fn uvct_secret(p: *const u8, n: usize);
+    fn uvct_public(p: *const u8, n: usize);
+}
+
+fn secret<T: ?Sized>(x: &T) {
+    unsafe { uvct_secret(x as *const T as *const u8, size_of_val(x)) }
+}
+fn public<T: ?Sized>(x: &T) {
+    unsafe { uvct_public(x as *const T as *const u8, size_of_val(x)) }
+}
+
+/// Taint a whole key object, then declassify every copy of a known public byte string inside it.
+fn secret_except<T>(obj: &T, public_parts: &[&[u8]]) {
+    let p = obj as *const T as *const u8;
+    let n = size_of_val(obj);
+    public(obj); // padding bytes are "undefined" to memcheck; the search below must not branch on them
+    let bytes = unsafe { std::slice::from_raw_parts(p, n) };
+    let mut spans = Vec::new();
+    for needle in public_parts {
+        for i in 0..n.saturating_sub(needle.len()) + 1 {
+            if &bytes[i..i + needle.len()] == *needle {
+                spans.push((i, needle.len()));
+            }
+        }
+    }
+    secret(obj);
+    for (i, l) in spans {
+        unsafe { uvct_public(p.add(i), l) }
+    }
+}
+
+fn det_bytes<const N: usize>(tag: u8) -> [u8; N] {
+    let mut out = [0u8; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = (i as u8).wrapping_mul(31).wrapping_add(tag);
+    }
+    out
+}
+
+fn check(name: &str, ok: bool) {
+    eprintln!("{name}: {}", if ok { "ok" } else { "MISMATCH" });
+    assert!(ok, "{name}: functional mismatch");
+}
+
+macro_rules! mlkem_case {
+    ($name:expr, $dk:ty, $tag:expr) => {{
+        let mut seed = Seed::default();
+        seed.copy_from_slice(&det_bytes::<64>($tag));
+        let dk = <$dk>::from_seed(seed);
+        let ek_bytes = dk.encapsulation_key().to_bytes();
+        let rho = ek_bytes[ek_bytes.len() - 32..].to_vec();
+        let mut m = B32::default();
+        m.copy_from_slice(&det_bytes::<32>($tag + 1));
+        let (ct, ss_enc) = dk.encapsulation_key().encapsulate_deterministic(&m);
+        secret_except(&dk, &[&rho]);
+        let ss = dk.decapsulate_slice(&ct[..]).expect("ciphertext length");
+        public(&ss);
+        check($name, ss[..] == ss_enc[..]);
+        // implicit rejection path: a modified ciphertext must also run without secret-dependent branches
+        let mut bad = ct.to_vec();
+        bad[0] ^= 1;
+        let ss_bad = dk.decapsulate_slice(&bad).expect("ciphertext length");
+        public(&ss_bad);
+        check(concat!($name, " (implicit rejection)"), ss_bad[..] != ss_enc[..]);
+    }};
+}
+
+fn run_all() {
+    mlkem_case!("ML-KEM-768 decapsulate", DecapsulationKey768, 1);
+    mlkem_case!("ML-KEM-1024 decapsulate", DecapsulationKey1024, 3);
+
+    // X25519
+    let a = StaticSecret::from(det_bytes::<32>(5));
+    let b = StaticSecret::from(det_bytes::<32>(6));
+    let pb = XPub::from(&b);
+    let expect = b.diffie_hellman(&XPub::from(&a)).to_bytes();
+    secret(&a);
+    let got = a.diffie_hellman(&pb).to_bytes();
+    public(&got);
+    check("X25519", got == expect);
+
+    // P-384 ECDH (the classical half of MLKEM1024-P384)
+    let ka = p384::SecretKey::from_slice(&det_bytes::<48>(7)).expect("scalar in range");
+    let kb = p384::SecretKey::from_slice(&det_bytes::<48>(8)).expect("scalar in range");
+    let pb = kb.public_key();
+    let expect = kb.diffie_hellman(&ka.public_key()).raw_secret_bytes().to_vec();
+    secret(&ka);
+    let ss = ka.diffie_hellman(&pb);
+    let got = ss.raw_secret_bytes().to_vec();
+    public(&got[..]);
+    check("P-384 ECDH", got == expect);
+
+    // Ed25519 signing (the classical half of every UV-PQ signature suite)
+    let sk = SigningKey::from_bytes(&det_bytes::<32>(9));
+    let vk_bytes = sk.verifying_key().to_bytes();
+    let reference = sk.sign(b"uv-pq ct check").to_bytes();
+    secret_except(&sk, &[&vk_bytes]);
+    let sig = sk.sign(b"uv-pq ct check").to_bytes();
+    public(&sig);
+    check("Ed25519 sign", sig == reference);
+
+    // AES-256-GCM encryption (payload and stanza wrap)
+    let key = det_bytes::<32>(10);
+    let nonce = [0u8; 12];
+    let pt = det_bytes::<100>(11);
+    let reference = Aes256Gcm::new((&key).into()).encrypt((&nonce).into(), Payload { msg: &pt, aad: b"" }).unwrap();
+    secret(&key);
+    secret(&pt);
+    let c = Aes256Gcm::new((&key).into());
+    let ctx = c.encrypt((&nonce).into(), Payload { msg: &pt, aad: b"" }).unwrap();
+    public(&ctx[..]);
+    check("AES-256-GCM encrypt", ctx == reference);
+
+    // HKDF-SHA-512 (KEK, payload key, commitment)
+    let ikm = det_bytes::<32>(12);
+    let mut reference = [0u8; 32];
+    Hkdf::<Sha512>::new(Some(b"salt"), &ikm).expand(b"UVPQ-v2-PAYLOAD\0", &mut reference).unwrap();
+    secret(&ikm);
+    let mut okm = [0u8; 32];
+    Hkdf::<Sha512>::new(Some(b"salt"), &ikm).expand(b"UVPQ-v2-PAYLOAD\0", &mut okm).unwrap();
+    public(&okm);
+    check("HKDF-SHA-512", okm == reference);
+}
+
+/// Negative control: branches on a secret byte. memcheck MUST report this.
+fn leak() {
+    let s = det_bytes::<32>(13);
+    secret(&s);
+    // a secret-dependent table index (cache-timing leak) and a secret-dependent branch
+    let table = black_box([7u8; 256]);
+    let v = black_box(table[s[0] as usize]);
+    let mut n = 0u32;
+    for b in s {
+        if b & 1 == 1 {
+            n = black_box(n + 1);
+        }
+    }
+    eprintln!("leak control ran ({})", black_box(v as u32 + n) > 0);
+}
+
+fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("leak") => leak(),
+        _ => run_all(),
+    }
+}

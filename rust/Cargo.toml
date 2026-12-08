@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["uvpq", "uvpq-ffi"]
-exclude = ["difftest-awslc"]
+exclude = ["difftest-awslc", "ct-valgrind"]
 
 [profile.release]
 # keep secrets' code paths predictable; no LTO surprises across the FFI boundary

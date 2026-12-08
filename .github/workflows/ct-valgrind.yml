@@ -1,0 +1,24 @@
+name: ct-valgrind
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  memcheck:
+    name: Constant-time taint check (Valgrind memcheck) - ML-KEM-768/1024 decaps, X25519, P-384, Ed25519, AES-GCM, HKDF
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: rust/ct-valgrind } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq valgrind
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release
+      - name: Secret-key operations show no secret-dependent branches or addresses
+        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind
+      - name: Negative control - a deliberate leak must be reported
+        run: |
+          if valgrind --error-exitcode=1 ./target/release/uvpq-ct-valgrind leak; then
+            echo "harness did NOT detect the deliberate leak"; exit 1
+          fi
+          echo "deliberate leak detected, as required"
