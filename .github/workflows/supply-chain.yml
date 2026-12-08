@@ -29,8 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: google/osv-scanner-action/osv-scanner-action@v2
-        with:
-          scan-args: |-
-            --lockfile=rust/Cargo.lock
-            --lockfile=ts/package-lock.json
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
+      - run: ~/go/bin/osv-scanner scan --lockfile=rust/Cargo.lock --lockfile=ts/package-lock.json
