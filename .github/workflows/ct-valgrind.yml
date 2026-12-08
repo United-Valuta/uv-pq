@@ -33,7 +33,7 @@ jobs:
           echo "hardware AES/CLMUL instructions in binary: $n"
           if [ "${{ matrix.backend }}" = soft ] && [ "$n" -ne 0 ]; then echo "soft backend NOT selected"; exit 1; fi
       - name: Secret-key operations show no secret-dependent branches or addresses
-        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind 2>&1 | tee memcheck.txt; exit ${PIPESTATUS[0]}
+        run: valgrind --error-exitcode=1 --track-origins=yes --expensive-definedness-checks=yes ./target/release/uvpq-ct-valgrind 2>&1 | tee memcheck.txt; exit ${PIPESTATUS[0]}
         shell: bash
       - name: Diagnose (on failure) - disassemble each reported function, show its jumps and cmovs with source lines
         if: failure()
@@ -44,7 +44,7 @@ jobs:
           done
       - name: Negative control - a deliberate leak must be reported
         run: |
-          if valgrind --error-exitcode=1 ./target/release/uvpq-ct-valgrind leak; then
+          if valgrind --error-exitcode=1 --expensive-definedness-checks=yes ./target/release/uvpq-ct-valgrind leak; then
             echo "harness did NOT detect the deliberate leak"; exit 1
           fi
           echo "deliberate leak detected, as required"
