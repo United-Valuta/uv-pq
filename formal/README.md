@@ -26,12 +26,24 @@ the property SPEC.md §6.1 claims. The v1 row is the sanity check that the AEAD 
 non-committing. `check.sh` fails CI unless every
 result is as listed. Run: `bash formal/check.sh` (needs `proverif`; CI installs it with opam).
 
+**STREAM payload (`stream.pvl`, added 2026-12-08).** Chunk `i` is AEAD under the per-envelope payload
+key with nonce `i || last`. Bounded to envelopes of one or two chunks, enough to express truncation,
+reordering, splicing between envelopes and appending after the final chunk.
+
+| Scenario | Reader | Result must be |
+|---|---|---|
+| `stream_spec` | as SPEC.md §6 (record `i` opened with `nonce(i, last)`) | **true**, both queries: whatever is accepted as a complete plaintext was sent as exactly that |
+| `stream_nolast` (sanity check) | ignores the `last` flag | **false**: truncation to the first chunk is found |
+
+The streaming reader (§6.2) releases authenticated chunks before the end is known; the model covers
+what it accepts as *complete*, which is what §6.2 promises (a truncated stream ends in an error).
+
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.
 - Key commitment is modelled symbolically: an HKDF collision is impossible in this model; in reality
   it costs about 2^128 work (SPEC.md §6.1). Byte-level behaviour is covered by
   `vectors/uvpq-keycommit-vectors.json`.
-- Not modelled yet: STREAM chunking and
-  truncation, rotation statements, rewrap, replay across contexts. These are the next models.
+- STREAM is modelled for at most two chunks (no induction over length).
+- Not modelled yet: rotation statements, rewrap, replay across contexts. These are the next models.
 - This is UV's own model, not an external audit or certification.

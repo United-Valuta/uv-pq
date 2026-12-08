@@ -1,0 +1,46 @@
+(* UV-PQ STREAM payload (SPEC.md §6, §6.2): symbolic model for ProVerif. Research round 2026-12-08.
+   Chunk i of a payload is AEAD(payloadKey, nonce = u88 i || u8 last, aad = empty). One payload key per
+   envelope (fresh per seal: it is derived from a fresh DEK). The model is bounded to envelopes of one or
+   two chunks, which is enough to express truncation (drop the tail), reordering (swap), splicing
+   (mix chunks of two envelopes) and extension (append after the final chunk).
+   Property: whatever the receiver accepts as a COMPLETE plaintext was sent as exactly that plaintext. *)
+
+free c: channel.
+
+const zero: bitstring.
+const one: bitstring.
+const notLast: bitstring.
+const isLast: bitstring.
+
+fun nonce(bitstring, bitstring): bitstring.   (* u88 i || u8 last *)
+fun aead(bitstring, bitstring, bitstring): bitstring. (* message, key, nonce *)
+reduc forall m: bitstring, k: bitstring, n: bitstring; aopen(aead(m, k, n), k, n) = m.
+
+event Sent1(bitstring).
+event Sent2(bitstring, bitstring).
+event Accept1(bitstring).
+event Accept2(bitstring, bitstring).
+
+(* Honest sender: per envelope a fresh payload key k (shared with the receiver out of band here; the
+   key-establishment part is envelope_v2.pvl). Plaintexts are attacker-chosen: the question is integrity. *)
+let Sender(k: bitstring) =
+  in(c, (sel: bitstring, a: bitstring, b: bitstring));
+  if sel = one then (event Sent1(a); out(c, aead(a, k, nonce(zero, isLast))))
+  else (event Sent2(a, b); out(c, (aead(a, k, nonce(zero, notLast)), aead(b, k, nonce(one, isLast))))).
+
+(* SPEC reader: record i is opened with nonce(i, last), where last = "no byte follows this record". *)
+let Receiver(k: bitstring) =
+  in(c, x: bitstring);
+  (let m = aopen(x, k, nonce(zero, isLast)) in event Accept1(m))
+  | (in(c, (r0: bitstring, r1: bitstring));
+     let m0 = aopen(r0, k, nonce(zero, notLast)) in
+     let m1 = aopen(r1, k, nonce(one, isLast)) in event Accept2(m0, m1)).
+
+(* Broken reader for the sanity check: ignores the last flag (tries both values) - truncation must be found. *)
+let ReceiverNoLastFlag(k: bitstring) =
+  in(c, x: bitstring);
+  (let m = aopen(x, k, nonce(zero, isLast)) in event Accept1(m))
+  | (let m = aopen(x, k, nonce(zero, notLast)) in event Accept1(m))
+  | (in(c, (r0: bitstring, r1: bitstring));
+     let m0 = aopen(r0, k, nonce(zero, notLast)) in
+     let m1 = aopen(r1, k, nonce(one, isLast)) in event Accept2(m0, m1)).

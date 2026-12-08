@@ -1,0 +1,4 @@
+(* STREAM, scenario: reader that ignores the last flag. Expected: false (truncation to the first chunk is found). *)
+query m: bitstring; event(Accept1(m)) ==> event(Sent1(m)).
+process
+  ! ( new k: bitstring; (Sender(k) | ! ReceiverNoLastFlag(k)) )

@@ -16,4 +16,6 @@ expect pq_broken true
 expect all_broken false
 run keycommit keycommit_v1 false 1
 run keycommit keycommit_v2 true 1
+run stream stream_spec true 2
+run stream stream_nolast false 1
 exit $fail
