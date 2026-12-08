@@ -1,0 +1,36 @@
+name: supply-chain
+on:
+  push:
+  pull_request:
+  schedule: [{ cron: '17 5 * * 1' }]
+permissions: { contents: read }
+jobs:
+  rust-advisories:
+    name: Rust advisories and bans (cargo-deny, RustSec)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: rust } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install cargo-deny --locked
+      - run: cargo deny --locked check advisories bans
+  npm-advisories:
+    name: npm advisories (production dependencies)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: ts } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=low
+  osv:
+    name: OSV scan (Cargo.lock, package-lock.json)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google/osv-scanner-action/osv-scanner-action@v2
+        with:
+          scan-args: |-
+            --lockfile=rust/Cargo.lock
+            --lockfile=ts/package-lock.json

@@ -22,12 +22,12 @@ pub fn message_representative(suite: u16, ctx: &[u8], msg: &[u8]) -> Result<Vec<
     Ok(Writer::new().raw(PREFIX).u16(suite).short(ctx)?.raw(&sha512(&[msg])).done())
 }
 
-fn mldsa_pub<P: MlDsaParams>(xi: &[u8]) -> Vec<u8> {
+pub(crate) fn mldsa_pub<P: MlDsaParams>(xi: &[u8]) -> Vec<u8> {
     let seed = ml_dsa::B32::try_from(xi).expect("32-byte xi");
     ExpandedSigningKey::<P>::from_seed(&seed).verifying_key().encode().to_vec()
 }
 
-fn mldsa_sign<P: MlDsaParams>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn mldsa_sign<P: MlDsaParams>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
     let seed = ml_dsa::B32::try_from(xi).expect("32-byte xi");
     let sk = ExpandedSigningKey::<P>::from_seed(&seed);
     let mut rng = getrandom::SysRng;
@@ -35,7 +35,7 @@ fn mldsa_sign<P: MlDsaParams>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8
     Ok(s.encode().to_vec())
 }
 
-fn mldsa_verify<P: MlDsaParams>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+pub(crate) fn mldsa_verify<P: MlDsaParams>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     let Ok(epk) = EncodedVerifyingKey::<P>::try_from(pk) else { return false };
     let Ok(esig) = EncodedSignature::<P>::try_from(sig) else { return false };
     let Some(s) = DsaSig::<P>::decode(&esig) else { return false };
@@ -66,7 +66,16 @@ fn slh_generate<P: ParameterSet>(n: usize) -> Zeroizing<Vec<u8>> {
 fn slh_sign<P: ParameterSet>(sec: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
     let sk = SlhSk::<P>::try_from(sec).map_err(|_| Error::Key("SLH-DSA secret key"))?;
     let r = random::<32>();
-    let s = sk.try_sign_with_context(mp, ctx, Some(&r[..sec.len() / 4])).map_err(|_| Error::Backend("SLH-DSA sign"))?;
+    let opt = Some(&r[..sec.len() / 4]);
+    let s = sk.try_sign_with_context(mp, ctx, opt).map_err(|_| Error::Backend("SLH-DSA sign"))?;
+    // Fault countermeasure (SPEC §5.2.1, R-05): a fault in an inner WOTS+/XMSS layer gives a
+    // signature that still VERIFIES but enables tree grafting (universal forgery from one
+    // faulty signature), so verify-after-sign cannot catch it. Recompute with the same
+    // randomness and release only if both runs agree byte for byte.
+    let again = sk.try_sign_with_context(mp, ctx, opt).map_err(|_| Error::Backend("SLH-DSA sign"))?;
+    if Vec::from(&s) != Vec::from(&again) {
+        return Err(Error::Backend("SLH-DSA redundant signing mismatch (fault?); not released"));
+    }
     Ok(Vec::from(&s))
 }
 

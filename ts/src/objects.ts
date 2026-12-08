@@ -152,6 +152,13 @@ export function signInternal(signer: SecretKey, context: string, message: Uint8A
   if (signer.kind !== Kind.SigSecretKey) throw new UvPqError('KEY', 'not a signature key');
   const ctx = contextBytes(context);
   const sig = sigSign({ suite: signer.suite, secretKey: signer.key }, ctx, message);
+  // Fault countermeasure (SPEC §5.2.1): a signature is released only after it verifies
+  // against the key's stored public key. A glitched ML-DSA/SLH-DSA/Ed25519 computation or a
+  // corrupted secret key then yields an error instead of a faulty signature that could leak
+  // key material (differential fault attacks on deterministic Ed25519, ML-DSA loop-abort).
+  if (!sigVerify(signer.suite, signer.publicKey.key, ctx, message, sig)) {
+    throw new UvPqError('BACKEND', 'signature failed its verify-after-sign self-check; not released');
+  }
   return writeHeader(new Writer(), Kind.Signature, signer.suite)
     .raw(signer.publicKey.kid)
     .short(ctx)

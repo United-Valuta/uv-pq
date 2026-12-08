@@ -2,7 +2,7 @@
 // Built on NIST FIPS 203/204/205 via OpenSSL >= 3.5 (node:crypto). Not yet externally audited.
 
 export { UvPqError } from './encoding.ts';
-export { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, PROFILE_SUITES, Profile, SigSuite, VERSION, profileSuites } from './suites.ts';
+export { AeadSuite, CAT5_POLICY, DEFAULT_POLICY, Kind, KemSuite, PROFILE_SUITES, Profile, SigSuite, VERSION, profileSuites } from './suites.ts';
 export type { Policy, ProfileId, ProfileSuites } from './suites.ts';
 export { assertBackend, backendInfo } from './primitives.ts';
 export { xwingDecapsulate, xwingEncapsulate, xwingGenerate, xwingKeyPairDerand, XWING } from './kem.ts';
@@ -22,3 +22,8 @@ export {
   DEFAULT_ARGON2, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation,
 } from './keys.ts';
 export type { KeyState, Protector, Rotation } from './keys.ts';
+export {
+  COMPOSITE_PREFIX, MLDSA65_ED25519_SHA512, compositeGenerate, compositeKeyPairFromSecret, compositeMessageRepresentative, compositeSign,
+  compositeVerify,
+} from './composite.ts';
+export type { CompositeAlgorithm, CompositeKeyPair } from './composite.ts';

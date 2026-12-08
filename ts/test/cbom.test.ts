@@ -48,6 +48,8 @@ before(async () => {
   w('go/main.go', 'package main\nimport (\n  "crypto/sha1"\n  "crypto/ecdh"\n)\n');
   w('py/x.py', 'import hashlib\nh = hashlib.sha384(b"x")\n');
   w('dart/lib.dart', "import 'package:pointycastle/export.dart';\nfinal d = SHA1Digest();\n");
+  w('rust/Cargo.lock', '[[package]]\nname = "x25519-dalek"\nversion = "2.0.1"\n');
+  w('dart/passport.dart', "import 'package:pointycastle/export.dart';\nfinal s = PSSSigner(RSAEngine(), SHA256Digest(), SHA256Digest());\n");
   w('rust/Cargo.toml', '[package]\nname = "demo"\n[dependencies]\nring = "0.17"\nx25519-dalek = "2"\nml-kem = "0.2"\n');
   w('conf/nginx.conf', 'ssl_protocols TLSv1 TLSv1.2;\nssl_ecdh_curve X25519MLKEM768:X25519;\nssl_ciphers ECDHE-RSA-AES128-GCM-SHA256:DES-CBC3-SHA;\n');
   w('certs/server.pem', `-----BEGIN RSA PRIVATE KEY-----\n${SECRET_BODY}\n-----END RSA PRIVATE KEY-----\n-----BEGIN CERTIFICATE-----\n${SECRET_BODY}\n-----END CERTIFICATE-----\n`);
@@ -217,4 +219,16 @@ test('summary mode renders counts and the NIST IR 8547 basis', () => {
   assert.match(s, /NIST IR 8547/);
   assert.match(s, /src\/app\.ts:3/);
   assert.match(s, /not a compliance verdict/);
+});
+
+test('lockfile entries are presence, not use: capped at HIGH and named as lockfile dependency', () => {
+  const c = byName('X25519 (lockfile dependency)');
+  assert.ok(c, 'x25519-dalek in Cargo.lock');
+  assert.equal(urgency(c), 'HIGH');
+  assert.equal(urgency(byName('X25519')), 'CRITICAL', 'Cargo.toml direct dependency stays CRITICAL');
+});
+
+test('RSAEngine inside a signer is not reported as RSA encryption', () => {
+  const enc = comps.filter((x) => x.name.includes('(encryption / key transport)') && JSON.stringify(x).includes('passport.dart'));
+  assert.equal(enc.length, 0);
 });

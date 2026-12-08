@@ -594,3 +594,81 @@ pub unsafe extern "C" fn uvpq_release_verify(
         Ok(v.exit.code())
     })
 }
+
+// ---- RFC 10073 composite export and category-5 verification (2026-12-08, R-06/R-07) ----
+
+/// Generate an RFC 10073 id-MLDSA65-Ed25519-SHA512 key pair. Raw bytes, not UV-PQ objects:
+/// `out_secret` = ML-DSA seed || Ed25519 seed (64 B), `out_public` = mldsaPK || edPK (1984 B).
+///
+/// # Safety
+/// Output pointers must be valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_composite_generate(out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
+    guard(|| {
+        let (sk, pk) = uvpq::composite::generate();
+        give(out_public, pk)?;
+        give(out_secret, sk.to_vec())?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// RFC 10073 composite signature (3373 B) over `message` with application context `ctx`
+/// (0..=255 bytes, may be empty). Hedged ML-DSA, verify-after-sign.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_composite_sign(
+    secret: *const u8, secret_len: usize,
+    ctx: *const u8, ctx_len: usize,
+    message: *const u8, message_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let s = uvpq::composite::sign(unsafe { input(secret, secret_len) }?, unsafe { input(message, message_len) }?, unsafe { input(ctx, ctx_len) }?).c()?;
+        give(out, s)?;
+        Ok(UVPQ_OK)
+    })
+}
+
+/// 1 = valid RFC 10073 composite signature, 0 = invalid (any length, key or signature problem).
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_composite_verify(
+    public: *const u8, public_len: usize,
+    ctx: *const u8, ctx_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    guard(|| {
+        let ok = uvpq::composite::verify(
+            unsafe { input(public, public_len) }?,
+            unsafe { input(message, message_len) }?,
+            unsafe { input(signature, signature_len) }?,
+            unsafe { input(ctx, ctx_len) }?,
+        );
+        Ok(ok as i32)
+    })
+}
+
+/// As `uvpq_verify`, under the category-5 policy (SPEC §3): signatures made with suites other than
+/// 0x0102 / 0x0104 are refused with UVPQ_ERR_POLICY.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_verify_cat5(
+    public: *const u8, public_len: usize,
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    guard(|| {
+        let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::cat5()).c()?;
+        Ok(ok as i32)
+    })
+}

@@ -1,0 +1,33 @@
+# cargo-deny policy (research round 2026-12-08, R-04). CI runs:
+#   cargo deny --locked check advisories bans
+# Every RustSec advisory (vulnerability, unmaintained, unsound, yanked) on a crate in
+# Cargo.lock fails the build. Exceptions need an entry in research/CRYPTO_EXCEPTIONS.md
+# and an `ignore` line here naming that entry; there are none today.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    # Known-vulnerable or unmaintained PQ code paths (research/PQ_FRONTRUNNER_2026-12.md §4).
+    { crate = "pqc_kyber", reason = "KyberSlash, RUSTSEC-2023-0079, unmaintained" },
+    { crate = "pqcrypto-kyber", reason = "PQClean is archived (read-only since 2026-07)" },
+    { crate = "pqcrypto-mlkem", reason = "PQClean is archived (read-only since 2026-07)" },
+    { crate = "pqcrypto-mldsa", reason = "PQClean is archived (read-only since 2026-07)" },
+    { crate = "pqcrypto-dilithium", reason = "PQClean is archived (read-only since 2026-07)" },
+    { crate = "pqcrypto-sphincsplus", reason = "PQClean is archived (read-only since 2026-07)" },
+    { crate = "pqcrypto-traits", reason = "PQClean is archived (read-only since 2026-07)" },
+    # Older versions with published defects.
+    { crate = "ed25519-dalek@<2", reason = "double-public-key signing oracle, RUSTSEC-2022-0093" },
+    { crate = "ml-dsa@<0.1.0", reason = "CVE-2026-22705 (variable-time decompose), CVE-2026-24850 (duplicate hint indices)" },
+    { crate = "ml-kem@<0.3.0", reason = "UV-PQ requires the validated encapsulation-key constructor (FIPS 203 §7.2)" },
+]

@@ -129,3 +129,19 @@ test('F-10: SLH-DSA secret key import recomputes PK.root and refuses a mismatch 
     assert.equal(code(() => uv.unprotectSecretKey(blob, kek, uv.Kind.SigSecretKey)), 'KEY');
   }
 });
+
+// Research round 2026-12-08 (R-01): verify-after-sign fault countermeasure (SPEC §5.2.1).
+// A secret key whose stored public key no longer matches (corruption, fault in memory) must
+// produce an error, never a released signature.
+test('R-01 verify-after-sign: a signer whose secret no longer matches its public key is refused', () => {
+  for (const suite of [uv.SigSuite.MLDSA65_ED25519, uv.SigSuite.MLDSA87_ED25519]) {
+    const sk = uv.generateSigKey(suite);
+    assert.ok(uv.verify(sk.publicKey, 'r01', Buffer.from('m'), uv.sign(sk, 'r01', Buffer.from('m'))));
+    const bad = { ...sk, key: Buffer.from(sk.key) };
+    bad.key[0] ^= 1; // flip one bit of the ML-DSA seed: signs validly, but for another key
+    assert.equal(code(() => uv.sign(bad, 'r01', Buffer.from('m'))), 'BACKEND');
+    const badEd = { ...sk, key: Buffer.from(sk.key) };
+    badEd.key[badEd.key.length - 1] ^= 1; // flip the Ed25519 seed
+    assert.equal(code(() => uv.sign(badEd, 'r01', Buffer.from('m'))), 'BACKEND');
+  }
+});

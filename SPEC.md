@@ -55,6 +55,10 @@ from an audited, maintained implementation (§10).
 Default Policy: KEM {`0x0001`,`0x0002`}, SIG {`0x0101`,`0x0102`,`0x0103`,`0x0104`}, AEAD {`0x0201`}.
 Applications SHOULD narrow it (e.g. release verification: SIG {`0x0103`} only).
 
+Category-5 Policy (`CAT5_POLICY` / `Policy::cat5()`, since 2026-12-08, R-07): KEM {`0x0002`}, SIG {`0x0102`,`0x0104`},
+AEAD {`0x0201`}. For deployments that must use the highest NIST category (ANSSI 2026 opinion, ASD ISM after 2030) and for
+UV long-lived data. Weaker suites are refused with `POLICY`.
+
 History of `0x0002`: until 0.1.0-preview.2 the id was *reserved* as "ML-KEM-1024 + X25519" and
 refused by every implementation. That reservation had no standard behind it (no concrete instance,
 label or test vectors exists anywhere), so it was corrected before any object could carry the id:
@@ -180,6 +184,39 @@ invalid stored UTF-8 is an error, never replaced. The contexts `uvpq-rotation` a
 `uvpq-seal/*` are reserved: the public sign/verify API refuses them, so an application
 that signs caller-chosen (context, message) pairs cannot mint rotation statements or
 envelope signatures.
+
+### 5.2.1 Verify-after-sign (fault countermeasure)
+
+A signer MUST verify the complete hybrid signature against the signing key's stored public
+key before releasing it, and MUST return an error (code `BACKEND`) instead of the signature
+when that check fails. This turns a fault during signing (glitch, Rowhammer, corrupted
+secret key in memory) into a refusal instead of a faulty signature: faulty outputs are what
+differential fault attacks on deterministic Ed25519 and loop-abort / nonce faults on ML-DSA
+exploit. Added 2026-12-08 (research round R-01); costs one verification per signature.
+
+SLH-DSA needs more: a fault in an inner WOTS+/XMSS layer yields a signature that still
+verifies but lets an attacker graft subtrees (universal forgery from one faulty signature,
+Castelnovi–Martinelli–Prest 2018). Implementations that control the FIPS 205 `opt_rand`
+input SHOULD therefore sign twice with the same `opt_rand` and release the signature only if
+both runs are byte-identical (R-05; Rust core since 2026-12-08, doubling SLH-DSA signing
+time). The TypeScript reference signs through OpenSSL via `node:crypto`, which does not
+expose `opt_rand`; it relies on verify-after-sign and on SLH-DSA being used only for rare,
+offline root and release signatures (§11 ceremony).
+
+### 5.3 IETF composite export (RFC 10073)
+
+For parties that speak the IETF composite format (X.509, CMS, PKI), the TypeScript reference
+offers `compositeSign` / `compositeVerify` for `id-MLDSA65-Ed25519-SHA512`
+(OID 1.3.6.1.5.5.7.6.48), exactly as RFC 10073 §2.2–§4:
+`M' = "CompositeAlgorithmSignatures2025" || Label || u8 len(ctx) || ctx || SHA-512(M)`, ML-DSA-65
+signs M' with context = Label, Ed25519 signs M', signature = mldsaSig || edSig (3373 B), public key
+= mldsaPK || edPK (1984 B), private key = ML-DSA seed || Ed25519 seed (64 B). Verify-after-sign
+(§5.2.1) applies. This is an export format next to the UV-PQ wire format, not a replacement:
+UV-PQ objects keep §5.2. The key byte layouts equal suite `0x0101`, and the two formats never
+accept each other's signatures (different prefix and ML-DSA context), but a key SHOULD be generated
+for one format only. RFC 10073 defines no ML-DSA-87 + Ed25519 composite; UV-PQ `0x0102` therefore
+has no RFC 10073 equivalent. Status: self-tested; check against the RFC's published test vectors
+is pending (R-06).
 
 ## 6. Envelope (messages, files, mail, cloud objects, backups)
 

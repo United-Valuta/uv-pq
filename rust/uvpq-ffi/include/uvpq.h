@@ -143,6 +143,26 @@ int32_t uvpq_release_verify(const uint8_t *root_set, size_t root_set_len,
                             double max_age_days, int64_t now_ms,
                             uvpq_buf *out_message);
 
+/* RFC 10073 composite export, id-MLDSA65-Ed25519-SHA512 (SPEC.md §5.3). Raw keys, not UV-PQ objects:
+ * secret = ML-DSA seed || Ed25519 seed (64 B), public = mldsaPK || edPK (1984 B), signature 3373 B.
+ * ctx = RFC 10073 application context, 0..255 bytes (may be empty). verify: 1 valid / 0 invalid. */
+int32_t uvpq_composite_generate(uvpq_buf *out_secret, uvpq_buf *out_public);
+int32_t uvpq_composite_sign(const uint8_t *secret, size_t secret_len,
+                            const uint8_t *ctx, size_t ctx_len,
+                            const uint8_t *message, size_t message_len,
+                            uvpq_buf *out);
+int32_t uvpq_composite_verify(const uint8_t *pub, size_t pub_len,
+                              const uint8_t *ctx, size_t ctx_len,
+                              const uint8_t *message, size_t message_len,
+                              const uint8_t *signature, size_t signature_len);
+
+/* As uvpq_verify, under the category-5 policy (SPEC.md §3): only suites 0x0102 / 0x0104;
+ * other suites return UVPQ_ERR_POLICY. */
+int32_t uvpq_verify_cat5(const uint8_t *pub, size_t pub_len,
+                         const uint8_t *context, size_t context_len,
+                         const uint8_t *message, size_t message_len,
+                         const uint8_t *signature, size_t signature_len);
+
 #ifdef __cplusplus
 }
 #endif

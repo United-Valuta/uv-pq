@@ -150,3 +150,19 @@ fn envelope_v2_default_v1_legacy_and_commitment_binding() {
         }
     }
 }
+
+// Research round 2026-12-08 (R-01): verify-after-sign fault countermeasure (SPEC §5.2.1).
+#[test]
+fn r01_verify_after_sign_refuses_mismatched_secret() {
+    for suite in [SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519] {
+        let sk = generate_sig_key(suite).unwrap();
+        let s = sign(&sk, "r01", b"m").unwrap();
+        assert!(verify(&sk.public_key, "r01", b"m", &s, &Policy::default()).unwrap());
+        for at in [0usize, sk.key.len() - 1] {
+            let mut k = sk.key.to_vec();
+            k[at] ^= 1; // ML-DSA seed / Ed25519 seed: signs validly, but for another key
+            let bad = SecretKey { kind: sk.kind, suite: sk.suite, key: zeroize::Zeroizing::new(k), public_key: sk.public_key.clone() };
+            assert_eq!(code(sign(&bad, "r01", b"m")), "BACKEND");
+        }
+    }
+}

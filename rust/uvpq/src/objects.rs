@@ -166,6 +166,11 @@ pub(crate) fn sign_internal(signer: &SecretKey, context: &str, message: &[u8]) -
         return Err(Error::Key("not a signature key"));
     }
     let s = sig::sign(signer.suite, &signer.key, context.as_bytes(), message)?;
+    // Fault countermeasure (SPEC §5.2.1): release only a signature that verifies against the
+    // stored public key, so a glitched computation or corrupted secret key is an error.
+    if !sig::verify(signer.suite, &signer.public_key.key, context.as_bytes(), message, &s) {
+        return Err(Error::Backend("signature failed its verify-after-sign self-check; not released"));
+    }
     Ok(write_header(KIND::SIGNATURE, signer.suite).raw(&signer.public_key.kid).short(context.as_bytes())?.bytes(&s)?.done())
 }
 

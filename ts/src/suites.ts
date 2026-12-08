@@ -110,6 +110,19 @@ export const DEFAULT_POLICY: Policy = Object.freeze({
 });
 
 /**
+ * Category-5 policy (R-07, research/PQ_FRONTRUNNER_2026-12.md): accepts only NIST security
+ * category 5 PQ components: ML-KEM-1024 + P-384 (0x0002), ML-DSA-87 + Ed25519 (0x0102) and
+ * SLH-DSA-SHA2-256s + Ed25519 (0x0104). For regulated deployments that require the highest
+ * parameter sets (ANSSI 2026, ASD ISM after 2030) and for UV long-lived data. Objects made with
+ * X-Wing / ML-DSA-65 / SLH-DSA-128s are refused with code POLICY, never silently accepted.
+ */
+export const CAT5_POLICY: Policy = Object.freeze({
+  kem: Object.freeze([KemSuite.MLKEM1024_P384]),
+  sig: Object.freeze([SigSuite.MLDSA87_ED25519, SigSuite.SLHDSA256S_ED25519]),
+  aead: Object.freeze([AeadSuite.AES256GCM]),
+});
+
+/**
  * Profiles name a whole choice of suites for a purpose, so callers pick "what is this key for"
  * instead of algorithms. Existing function defaults are unchanged (X-Wing / caller-chosen
  * signature suite); profiles are opt-in. See SPEC.md §3.1 and DEVELOPER_GUIDE.md.

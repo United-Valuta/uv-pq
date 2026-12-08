@@ -269,7 +269,7 @@ const UVPQ: AlgDef = def('UV-PQ hybrid (X-Wing / ML-DSA+Ed25519)', 'combiner', '
 
 // ---------------------------------------------------------------- hits and rules
 
-type Ctx = 'hybrid' | 'fallback';
+type Ctx = 'hybrid' | 'fallback' | 'lockfile';
 interface AlgHit { kind: 'alg'; def: AlgDef; ctx?: Ctx; symbol?: string }
 interface LibHit { kind: 'lib'; eco: string; name: string; note?: string; symbol?: string }
 interface ProtoHit { kind: 'proto'; name: string; ptype: 'tls' | 'ssh'; versions?: string[]; suites?: string[]; urgency: Urgency; why: string; perFile?: boolean; symbol?: string }
@@ -417,7 +417,7 @@ function goImportHits(path: string): Hit[] {
 }
 
 const PC: Record<string, [string, Hint]> = {
-  RSAKeyGenerator: ['rsa', 'any'], RSAEngine: ['rsa', 'pke'], OAEPEncoding: ['rsa-oaep', 'pke'], PKCS1Encoding: ['rsa', 'pke'], RSASigner: ['rsa', 'sig'],
+  RSAKeyGenerator: ['rsa', 'any'], RSAEngine: ['rsa', 'any'], OAEPEncoding: ['rsa-oaep', 'pke'], PKCS1Encoding: ['rsa', 'pke'], RSASigner: ['rsa', 'sig'],
   ECDSASigner: ['ecdsa', 'sig'], ECKeyGenerator: ['ec', 'any'], ECDHBasicAgreement: ['ecdh', 'kex'], AESEngine: ['aes', 'cipher'], AESFastEngine: ['aes', 'cipher'],
   GCMBlockCipher: ['aes-gcm', 'cipher'], ECBBlockCipher: ['aes-ecb', 'cipher'], DESedeEngine: ['desede', 'any'], DESEngine: ['des', 'any'],
   RC4Engine: ['rc4', 'any'], SHA1Digest: ['sha1', 'hash'], SHA224Digest: ['sha224', 'hash'], SHA256Digest: ['sha256', 'hash'], SHA384Digest: ['sha384', 'hash'],
@@ -647,7 +647,9 @@ class Collector {
         ? ['LOW', `Classical component next to a post-quantum algorithm in the same file (likely a hybrid). In a correct hybrid the PQ half carries quantum security; verify the combiner. Alone it would be: ${h.def.urgency}.`]
         : h.def.q === 'quantum-vulnerable' && h.ctx === 'fallback'
           ? ['MEDIUM', 'Classical group offered as fallback next to a hybrid PQ group: only clients without PQ support use it, and their sessions stay exposed to harvest-now-decrypt-later.']
-          : [h.def.urgency, h.def.why];
+          : h.ctx === 'lockfile'
+            ? [h.def.urgency === 'CRITICAL' ? 'HIGH' : h.def.urgency, `Listed in a lockfile (direct or transitive dependency): presence, not proof of use. How it is used is decided by the code findings. As direct use it would be: ${h.def.urgency}.`]
+            : [h.def.urgency, h.def.why];
     } else if (h.kind === 'lib') { key = `lib:${h.eco}:${h.name}`; urgency = 'UNKNOWN'; why = h.note ?? ''; }
     else if (h.kind === 'proto') { key = `proto:${h.name}:${h.perFile ? file : ''}`; urgency = h.urgency; why = h.why; }
     else { key = `mat:${h.name}:${file}`; urgency = h.urgency; why = h.why; }
@@ -702,9 +704,11 @@ function scanText(text: string, lang: Lang, rel: string, col: Collector) {
   // import alone does not make other classical code in the same file part of a hybrid.
   const isPq = (d: AlgDef) => d.q === 'post-quantum' || d.q === 'pq-hybrid';
   const manifest = ['cargo', 'npmdeps', 'pubspec', 'pydeps', 'jvmdeps', 'gomod', 'config'].includes(lang);
+  const lockfile = /(^|\/)(Cargo\.lock|pubspec\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum)$/.test(rel);
   const pqKem = !manifest && fileHits.some(({ h }) => h.kind === 'alg' && isPq(h.def) && ['kem', 'key-agree'].includes(h.def.primitive));
   const pqSig = !manifest && fileHits.some(({ h }) => h.kind === 'alg' && isPq(h.def) && h.def.primitive === 'signature');
   for (const { h, occ } of fileHits) {
+    if (h.kind === 'alg' && !h.ctx && lockfile) { col.add({ ...h, ctx: 'lockfile' }, occ, rel); continue; }
     if (h.kind === 'alg' && !h.ctx && h.def.q === 'quantum-vulnerable') {
       const p = h.def.primitive;
       const hybrid = ((p === 'key-agree' || p === 'pke' || p === 'kem') && pqKem) || (p === 'signature' && pqSig) || (p === 'unknown' && (pqKem || pqSig));
@@ -787,7 +791,7 @@ function buildComponents(col: Collector): { components: Component[]; refs: Map<s
   // Algorithms first so materials can reference them.
   for (const a of aggs.filter((x) => x.hit.kind === 'alg')) {
     const h = a.hit as AlgHit;
-    const name = h.ctx === 'hybrid' ? `${h.def.name} (hybrid component)` : h.ctx === 'fallback' ? `${h.def.name} (classical fallback)` : h.def.name;
+    const name = h.ctx === 'hybrid' ? `${h.def.name} (hybrid component)` : h.ctx === 'fallback' ? `${h.def.name} (classical fallback)` : h.ctx === 'lockfile' ? `${h.def.name} (lockfile dependency)` : h.def.name;
     const ref = refOf(`crypto/algorithm/${slug(name)}`);
     refs.set(a.key, ref);
     if (!h.ctx) algRefByName.set(h.def.name, ref);
@@ -798,7 +802,7 @@ function buildComponents(col: Collector): { components: Component[]; refs: Map<s
     const evidence = { occurrences: a.occ.map((o) => clean({ ...o })) };
     let c: Component;
     if (h.kind === 'alg') {
-      const name = h.ctx === 'hybrid' ? `${h.def.name} (hybrid component)` : h.ctx === 'fallback' ? `${h.def.name} (classical fallback)` : h.def.name;
+      const name = h.ctx === 'hybrid' ? `${h.def.name} (hybrid component)` : h.ctx === 'fallback' ? `${h.def.name} (classical fallback)` : h.ctx === 'lockfile' ? `${h.def.name} (lockfile dependency)` : h.def.name;
       c = algorithmComponent(refs.get(a.key)!, h.def, name);
       props.splice(1, 0, P('quantumStatus', h.ctx === 'hybrid' ? 'classical-half-of-hybrid' : h.def.q));
     } else if (h.kind === 'lib') {

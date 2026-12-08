@@ -6,6 +6,7 @@
 //! Wire format: `uv-pq/SPEC.md`; must pass the vectors in `uv-pq/vectors/`.
 #![forbid(unsafe_code)]
 
+pub mod composite;
 pub mod encoding;
 pub mod envelope;
 pub mod kem;

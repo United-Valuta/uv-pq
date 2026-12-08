@@ -87,6 +87,11 @@ impl Default for Policy {
 }
 
 impl Policy {
+    /// Category-5 policy (R-07): only ML-KEM-1024 + P-384, ML-DSA-87 + Ed25519 and
+    /// SLH-DSA-SHA2-256s + Ed25519; same as `CAT5_POLICY` in the TypeScript reference.
+    pub fn cat5() -> Self {
+        Self { kem: vec![KEM_MLKEM1024_P384], sig: vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519], aead: vec![AEAD_AES256GCM] }
+    }
     pub fn require_kem(&self, id: u16) -> Result<(), Error> {
         if id != KEM_XWING && id != KEM_MLKEM1024_P384 {
             return Err(Error::Suite(id));
