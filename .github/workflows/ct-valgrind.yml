@@ -6,14 +6,32 @@ on:
 permissions: { contents: read }
 jobs:
   memcheck:
-    name: Constant-time taint check (Valgrind memcheck) - ML-KEM-768/1024 decaps, X25519, P-384, Ed25519, AES-GCM, HKDF
-    runs-on: ubuntu-latest
+    name: ct taint (${{ matrix.os }}, opt-level ${{ matrix.opt }}, ${{ matrix.backend }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        opt: ['3', '2', '1', 's']
+        backend: [default]
+        include:
+          # portable AES (fixsliced) + POLYVAL: what WASM and CPUs without AES/CLMUL instructions run
+          - { os: ubuntu-latest, opt: '3', backend: soft }
+          - { os: ubuntu-24.04-arm, opt: '3', backend: soft }
+    runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: rust/ct-valgrind } }
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
+      RUSTFLAGS: ${{ matrix.backend == 'soft' && '--cfg aes_backend="soft" --cfg polyval_backend="soft"' || '' }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -yq valgrind
+      - run: sudo apt-get update -q && sudo apt-get install -yq valgrind binutils
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --release
+      - name: Backend really selected (an unknown --cfg would be ignored silently)
+        run: |
+          n=$(objdump -d target/release/uvpq-ct-valgrind | grep -ciE '\s(aesenc|aese|pclmulqdq|pmull)\s' || true)
+          echo "hardware AES/CLMUL instructions in binary: $n"
+          if [ "${{ matrix.backend }}" = soft ] && [ "$n" -ne 0 ]; then echo "soft backend NOT selected"; exit 1; fi
       - name: Secret-key operations show no secret-dependent branches or addresses
         run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind
       - name: Negative control - a deliberate leak must be reported
