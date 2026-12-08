@@ -1,0 +1,10 @@
+(* Rotation, scenario: pq_broken. Expected: Q1 true, Q2 true. *)
+query o: pkey, n: pkey; event(AcceptRot(o, n)) ==> event(Issued(o, n)).
+query o: pkey; event(AcceptRotToHolder(o)) ==> event(Consent(o)).
+process
+  new aM: skey; new aE: skey; new kH: skey;
+  out(c, (spkM(aM), spkE(aE), spkH(kH)));
+  ( out(c, aM)
+  | Holder(kH)
+  | Authority(aM, aE, ctxDocument)
+  | ! Verifier(spkM(aM), spkE(aE), spkH(kH)) )

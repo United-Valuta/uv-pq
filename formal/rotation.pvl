@@ -1,0 +1,55 @@
+(* UV-PQ rotation statement (SPEC.md §7.2): symbolic model for ProVerif. Research round 2026-12-08/09.
+   tbs = (oldKey, newKey); body = tbs | authoritySig | proofOfPossession. The authority signature is the
+   hybrid UV-PQ signature (ML-DSA/SLH-DSA "M" + Ed25519 "E", both must verify) under context
+   "uvpq-rotation"; proofOfPossession is the NEW key's own signature over tbs.
+   The authority also signs other things for anyone (documents, under another context): a chosen-message
+   oracle. The authority issues a rotation only when the key holder asks for it (private channel).
+   Q1 authenticity: an accepted rotation was issued by the authority.
+   Q2 proof of possession: a rotation TO the honest holder's key is accepted only if that holder asked
+      for it, even when the authority's keys are compromised (no key substitution onto someone's key). *)
+
+free c: channel.
+free toAuthority: channel [private].
+
+type skey.
+type pkey.
+
+fun spkM(skey): pkey.
+fun spkE(skey): pkey.
+fun spkH(skey): pkey.
+fun signM(skey, bitstring): bitstring.
+fun signE(skey, bitstring): bitstring.
+fun signH(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; verM(spkM(k), m, signM(k, m)) = true.
+reduc forall k: skey, m: bitstring; verE(spkE(k), m, signE(k, m)) = true.
+reduc forall k: skey, m: bitstring; verH(spkH(k), m, signH(k, m)) = true.
+
+const ctxRotation: bitstring.   (* "uvpq-rotation" *)
+const ctxDocument: bitstring.   (* any other context the authority signs under *)
+free oldKey: pkey.
+
+event Issued(pkey, pkey).
+event Consent(pkey).
+event AcceptRot(pkey, pkey).
+event AcceptRotToHolder(pkey).
+
+(* Key holder: asks for its own rotation from oldKey to its new key and proves possession. *)
+let Holder(kH: skey) =
+  event Consent(oldKey);
+  out(toAuthority, (oldKey, spkH(kH)));
+  out(c, signH(kH, (oldKey, spkH(kH)))).
+
+(* Authority: issues requested rotations; signs anything else under docCtx (the oracle). Passing
+   ctxRotation as docCtx models a missing domain separation. *)
+let Authority(aM: skey, aE: skey, docCtx: bitstring) =
+    ( ! in(toAuthority, (o: pkey, n: pkey)); event Issued(o, n);
+        out(c, (signM(aM, (ctxRotation, (o, n))), signE(aE, (ctxRotation, (o, n))))) )
+  | ( ! in(c, m: bitstring); out(c, (signM(aM, (docCtx, m)), signE(aE, (docCtx, m))) ) ).
+
+let Verifier(vM: pkey, vE: pkey, vH: pkey) =
+  in(c, (o: pkey, n: pkey, sM: bitstring, sE: bitstring, pop: bitstring));
+  if verM(vM, (ctxRotation, (o, n)), sM) = true then
+  if verE(vE, (ctxRotation, (o, n)), sE) = true then
+  if verH(n, (o, n), pop) = true then
+  event AcceptRot(o, n);
+  if n = vH then event AcceptRotToHolder(o).

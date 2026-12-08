@@ -38,6 +38,19 @@ reordering, splicing between envelopes and appending after the final chunk.
 The streaming reader (§6.2) releases authenticated chunks before the end is known; the model covers
 what it accepts as *complete*, which is what §6.2 promises (a truncated stream ends in an error).
 
+**Rotation statement (`rotation.pvl`, added 2026-12-09).** SPEC.md §7.2: the authority's hybrid
+signature under context `uvpq-rotation` plus the new key's proof of possession. The authority also
+signs arbitrary messages under another context for anyone (chosen-message oracle). Q1: an accepted
+rotation was issued by the authority. Q2: a rotation *to* the honest holder's key is accepted only if
+that holder asked for it.
+
+| Scenario | Attacker gets | Q1 | Q2 |
+|---|---|---|---|
+| `rotation_classical_broken` | authority's Ed25519 key | **true** | **true** |
+| `rotation_pq_broken` | authority's ML-DSA/SLH-DSA key | **true** | **true** |
+| `rotation_authority_broken` (sanity) | both authority keys | **false** | **true**: proof of possession still stops key substitution |
+| `rotation_no_context` (sanity) | nothing, but the oracle signs under `uvpq-rotation` too | **false**: domain separation is what stops it | **true** |
+
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.
@@ -45,5 +58,7 @@ Limits, stated plainly:
   it costs about 2^128 work (SPEC.md §6.1). Byte-level behaviour is covered by
   `vectors/uvpq-keycommit-vectors.json`.
 - STREAM is modelled for at most two chunks (no induction over length).
-- Not modelled yet: rotation statements, rewrap, replay across contexts. These are the next models.
+- Rotation: freshness and ordering of statements (§7.2 has no sequence number; applications order them)
+  and key states (§7.3) are not modelled.
+- Not modelled yet: rewrap, replay across contexts.
 - This is UV's own model, not an external audit or certification.

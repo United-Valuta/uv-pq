@@ -1,0 +1,10 @@
+(* Rotation, scenario: no_context. Expected: Q1 false (sanity: without domain separation the document oracle forges rotations), Q2 true. *)
+query o: pkey, n: pkey; event(AcceptRot(o, n)) ==> event(Issued(o, n)).
+query o: pkey; event(AcceptRotToHolder(o)) ==> event(Consent(o)).
+process
+  new aM: skey; new aE: skey; new kH: skey;
+  out(c, (spkM(aM), spkE(aE), spkH(kH)));
+  ( 0
+  | Holder(kH)
+  | Authority(aM, aE, ctxRotation)
+  | ! Verifier(spkM(aM), spkE(aE), spkH(kH)) )

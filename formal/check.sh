@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# Runs the ProVerif model in every scenario and fails unless each result is the expected one.
+# Runs every ProVerif model and fails unless each query result, in order, is the expected one.
 set -euo pipefail
 cd "$(dirname "$0")"
 fail=0
-run() { # lib scenario expected(true|false) count
+run() { # lib scenario "expected results in query order"
   out=$(proverif -lib "$1" "$2.pv" | grep '^RESULT')
   echo "== $2"; echo "$out"
-  total=$(echo "$out" | grep -c "^RESULT") || true
-  n=$(echo "$out" | grep -c "is $3\.") || true
-  if [ "$n" -ne "$4" ] || [ "$total" -ne "$4" ]; then echo "UNEXPECTED: wanted $4 queries '$3' in $2"; fail=1; fi
+  got=$(echo "$out" | sed -E 's/.* is (true|false)\.$/\1/; t; s/.*/other/' | xargs)
+  if [ "$got" != "$3" ]; then echo "UNEXPECTED in $2: got '$got', wanted '$3'"; fail=1; fi
 }
-expect() { run envelope_v2 "$1" "$2" 2; }
-expect classical_broken true
-expect pq_broken true
-expect all_broken false
-run keycommit keycommit_v1 false 1
-run keycommit keycommit_v2 true 1
-run stream stream_spec true 2
-run stream stream_nolast false 1
+# Envelope v2: hybrid secrecy + authenticity (query 1 secrecy, query 2 authenticity).
+run envelope_v2 classical_broken "true true"
+run envelope_v2 pq_broken "true true"
+run envelope_v2 all_broken "false false"
+# Multi-recipient key commitment.
+run keycommit keycommit_v1 "false"
+run keycommit keycommit_v2 "true"
+# STREAM payload.
+run stream stream_spec "true true"
+run stream stream_nolast "false"
+# Rotation statement (Q1 authority authenticity, Q2 proof of possession).
+run rotation rotation_classical_broken "true true"
+run rotation rotation_pq_broken "true true"
+run rotation rotation_authority_broken "false true"
+run rotation rotation_no_context "false true"
 exit $fail
