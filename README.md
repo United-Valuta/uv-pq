@@ -11,8 +11,12 @@ Status: **preview `0.1.0-preview.9`** — the wire format (UV-PQ v1 objects, env
 still change. Licence: [Apache-2.0](LICENSE). Not "quantum-proof", not certified: it is built on the NIST
 standards above, tested internally and through a public challenge, and not yet independently audited.
 
+Install from GitHub (source):
+
 ```
-npm install uvpq          # Node >= 24.7 (OpenSSL 3.5)
+git clone https://github.com/United-Valuta/uv-pq.git
+cd uv-pq/ts && npm ci && npm run build      # TypeScript, Node >= 24.7 (OpenSSL 3.5)
+cd ../rust && cargo build --release        # Rust core + C ABI (uvpq, uvpq-ffi)
 ```
 
 | Document | Content |

@@ -402,15 +402,16 @@ before its tag is checked. The KEK must be 32 bytes.
 UV-PQ does not replace TLS. For connections the profile is:
 TLS 1.3 with `X25519MLKEM768` (IANA group 0x11EC) preferred, `X25519` fallback
 only where a client cannot do the hybrid; certificate chains on ECDSA P-384 or RSA
-until PQ/composite WebPKI certificates are deployable. Migration of UV's own services is planned separately.
+until PQ/composite WebPKI certificates are deployable. This section defines the profile only; the rollout status of individual UV services is not part of this specification.
 
 ## 10. Implementations and provenance
 | Implementation | Primitives from | Status |
 |---|---|---|
 | `ts/` (Node ≥ 24.7) | OpenSSL 3.5.x via `node:crypto` (measured: 3.5.7) | reference, tests green |
 | Cross-check | liboqs 0.16.0, commit `5a1a854b…` (as built for UVChat; DLL sha256 `acf9cc37…6af3`) | agrees both directions |
-| Rust core | RustCrypto `ml-kem`/`ml-dsa`/`slh-dsa` or `aws-lc-rs` (already used by UV Browser rustls) | PLANNED — toolchain not on this machine (`rust/README.md`) |
-| Dart, Kotlin | liboqs FFI/JNI (as UVChat) or Rust core bindings | PLANNED |
+| Rust core (`rust/uvpq`) | RustCrypto `ml-kem` 0.3.4, `ml-dsa` 0.1.2, `slh-dsa` 0.2.0, `x25519-dalek`/`ed25519-dalek` 3.0.0, `p384` 0.14.0, `aes-gcm` 0.11.1 (exact pins in `rust/uvpq/Cargo.toml`) | implemented; tests, vectors, fuzz and timing check green in CI on Linux x86-64/ARM, macOS and Windows; verdicts agree with TS |
+| Differential check | AWS-LC (`aws-lc-rs` 1.19: mlkem-native, mldsa-native) vs the Rust core (`rust/difftest-awslc`) | ML-KEM-768/1024 and ML-DSA-65/87 agree in CI; AWS-LC is a test oracle, not yet a backend |
+| C ABI, WASM, Dart, Kotlin/Java | Rust core via `uvpq-ffi` (C ABI, JNI feature, WebAssembly build) | implemented; binding tests green in CI |
 
 Every implementation MUST pass `vectors/xwing-draft11-vector1.json`,
 `vectors/mlkem1024-p384-draft04-vectors.json`, `vectors/liboqs-0.16.0-crosscheck.json` and

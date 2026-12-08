@@ -6,7 +6,8 @@ X25519, P-384 or Ed25519. Preview `0.1.0-preview.x`; not yet independently audit
 implemented here: everything runs on Node's OpenSSL 3.5. Zero runtime dependencies.
 
 ```
-npm install uvpq      # Node >= 24.7
+git clone https://github.com/United-Valuta/uv-pq.git
+cd uv-pq/ts && npm ci && npm run build      # Node >= 24.7
 ```
 
 ```js
