@@ -34,7 +34,7 @@ jobs:
       - run: node -p "process.versions.openssl"
       - run: npm ci
       - run: npm test
-      - name: Release signing (root -> release key -> manifest; tamper, rollback, replay, mix-up refusal)
+      - name: Release signing (2-of-3 root set -> release key -> manifest; quorum, root-set change, tamper, rollback, replay, mix-up refusal)
         # Throwaway keys generated inside the test only. No signing key is stored in CI: real releases are signed offline.
         run: node --test test/release-sign.test.ts
       - run: npm run build
@@ -79,6 +79,24 @@ jobs:
           name: timing-ubuntu-latest
           path: ${{ runner.temp }}/timing.txt
           if-no-files-found: ignore
+
+  release:
+    name: Release verification, TS <-> Rust verdicts (2-of-3 roots, quorum, root-set change, tamper, rollback)
+    runs-on: ubuntu-latest
+    needs: ts
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cd ts && npm ci
+      - name: Build the native verifier
+        working-directory: rust
+        run: cargo build --release --locked --example release_verify
+      - name: TS makes keys, root set, co-signed statement, root-set update and manifests; both verifiers judge every case
+        # Throwaway keys in a temporary directory only; CI holds no signing key.
+        run: node ts/tools/release-crosscheck.ts rust/target/release/examples/release_verify
 
   stream:
     name: Streaming seal/open (TS <-> Rust, tamper refusal, 1 GiB with bounded memory)

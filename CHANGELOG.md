@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.1.0-preview.9 — 2026-12-08
+- **Release signing: k-of-n root set** (no single person can certify a release key). Verifiers pin a root set
+  `{version, k, roots: [0x0104 keys]}` (2-of-3 recommended; `k = 1, n = 1` still works for LAB). A release key is
+  valid only when at least `k` DISTINCT pinned roots each signed the same release-key statement (canonical JSON
+  `uv-release-key/1`, context `uv-release/release-key`, with proof of possession by the release key under
+  `uv-release/release-key-pop`). Duplicates, roots outside the set and other contexts do not count. Changing the root
+  set needs `k` roots of the OLD set (context `uv-release/root-set`) and exactly version + 1.
+  - New exit code **12** = root quorum not met; exit 11 now also covers a root set older than one already seen
+    (the state file records `rootSetVersion`; preview.8 state files read as version 0).
+  - `release-sign.ts`: new `rootset` and `rootset-update` commands; `certify` makes the statement (release-key
+    holder) or, with `--in`, adds one root's signature (refuses a second signature by the same root); new `merge`;
+    `sign` and `verify` take `--roots` (and `--root-update`, repeatable) instead of `--root`.
+  - **Breaking** against preview.8: `.uvpqrot` single-root statements and `--root root.pk` are gone (no production
+    release keys existed). UV-PQ objects, envelopes, signatures and all vectors are unchanged.
+- **Native release verifier** for updaters without Node: Rust `uvpq::release` (`verify_release`, strict canonical
+  parsers, state file), example `release_verify` (same arguments and exit codes as `release-sign.ts verify`, writes a
+  byte-identical state file), and the C ABI `uvpq_release_verify` with `UVPQ_RELEASE_*` codes in `uvpq.h` (for the
+  Dart, JVM, Swift and C/C++ bindings; no binding wrappers yet). No new crates.
+- Fixes in the TS verifier, so both languages agree: an impossible `createdAt` such as month 13 is now exit 2 (was an
+  uncaught exception, exit 1); `--max-age-days` must be a plain decimal (anything else is exit 1, was silently no
+  limit); state files with a `channels` array or non-string digests are refused as corrupt.
+- Tests: TS `test/release-sign.test.ts` (12 tests: 2-of-3 OK, 1-of-3 / duplicate / unknown root / wrong context
+  refused, root-set change with 1 of old refused and 2 of old accepted, root-set rollback, canonical-form and
+  tamper cases, CLI co-sign and merge); Rust unit tests for the canonical parsers (duplicate keys, key order, extra
+  fields, non-canonical numbers, dates, paths, state file) plus `tests/release.rs`; C ABI `uvpq-ffi/tests/release.rs`;
+  CI job `release`: TS makes keys, root set, co-signed statement, root-set update and manifests, and the TS and Rust
+  verifiers must return the expected code and leave identical state files in 22 cases.
+
 ## 0.1.0-preview.8 — 2026-12-08
 - **Release and update signing** (migration-plan item 2.1): tool `ts/tools/release-sign.ts`
   (`keygen` / `certify` / `sign` / `verify`), built only on the existing `sign` / `verify`, rotation statements

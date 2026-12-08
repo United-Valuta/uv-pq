@@ -1,6 +1,7 @@
-// Release and update signing (tools/release-sign.ts, migration-plan item 2.1): root -> release-key
-// chain, manifest signature, file hashes, anti-rollback state, product/channel binding, exit codes.
-// Generated throwaway keys only; signing for real releases happens offline.
+// Release and update signing (tools/release-sign.ts, migration-plan item 2.1): k-of-n root set -> release-key
+// statement -> manifest signature, file hashes, anti-rollback state, product/channel binding, exit codes.
+// Generated throwaway keys only; signing for real releases happens offline. SLH-DSA-256s signing is slow, so
+// one-root-fewer and duplicate cases are made by editing the signature list of an existing bundle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -9,8 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as uv from '../src/index.ts';
 import {
-  Exit, buildManifest, canonicalManifest, certifyReleaseKey, generateRole, parseManifest, refuseInsideGitWorkTree,
-  signManifest, verifyRelease,
+  BundleType, Exit, KEY_CONTEXT, buildManifest, canonicalManifest, certifyReleaseKey, cosign, encodeBundle, encodeRootSet, generateRole,
+  mergeBundles, parseBundle, parseManifest, parseRootSet, refuseInsideGitWorkTree, requestReleaseKey, signManifest, signRootSetUpdate, verifyRelease,
 } from '../tools/release-sign.ts';
 import type { Manifest, VerifyArgs } from '../tools/release-sign.ts';
 
@@ -18,12 +19,15 @@ const TOOL = new URL('../tools/release-sign.ts', import.meta.url);
 const work = mkdtempSync(join(tmpdir(), 'uvpq-release-'));
 test.after(() => rmSync(work, { recursive: true, force: true }));
 
-// One offline root (0x0104), one release key (0x0102), one statement: SLH-DSA-256s signing is slow.
-const root = generateRole('root');
+// Three offline roots (0x0104), 2-of-3; one outsider root; one release key (0x0102).
+const [rootA, rootB, rootC, rootD] = [generateRole('root'), generateRole('root'), generateRole('root'), generateRole('root')];
 const release = generateRole('release');
-const t0 = 1_800_000_000_000n;
-const cert = certifyReleaseKey({ root, release, issuedAtMs: t0 });
-const rootPk = uv.encodePublicKey(root.publicKey);
+const t0 = 1_800_000_000_000;
+const set1 = encodeRootSet({ version: 1, k: 2, roots: [rootA.publicKey, rootB.publicKey, rootC.publicKey] });
+const cert = certifyReleaseKey({ roots: [rootA, rootB], release, issuedAtMs: t0 }); // signatures [A, B]
+const certParts = parseBundle(cert, BundleType.ReleaseKey);
+const [sigA, sigB] = certParts.signatures;
+const withSigs = (sigs: Buffer[]) => encodeBundle({ ...certParts, signatures: sigs });
 
 let n = 0;
 function artifacts(files: Record<string, string | Buffer>): string {
@@ -47,10 +51,10 @@ async function release1(opts: { dir?: string; sequence?: number; product?: strin
 }
 const NOW = Date.parse('2027-01-02T00:00:00.000Z');
 function args(r: { dir: string; manifest: Buffer; signature: Buffer }, statePath: string, over: Partial<VerifyArgs> = {}): VerifyArgs {
-  return { root: rootPk, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, ...over };
+  return { rootSet: set1, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, ...over };
 }
 
-test('round trip: canonical manifest, chain, signature, hashes, state advances', async (t) => {
+test('round trip 2-of-3: canonical manifest and root set, quorum, signature, hashes, state advances', async (t) => {
   const r = await release1();
   const state = freshState();
   const res = await verifyRelease(args(r, state));
@@ -59,12 +63,113 @@ test('round trip: canonical manifest, chain, signature, hashes, state advances',
   assert.deepEqual(r.m.files.map((f) => f.path), ['docs/README.txt', 'uv-browser-setup.exe']);
   assert.equal(r.m.files[1].size, 70_000);
   assert.match(r.manifest.toString('utf8'), /^\{"product":"uv-browser","version":"1.4.0","channel":"stable","files":\[\{"path":"docs\/README.txt","size":5,"sha256":"[0-9a-f]{64}","sha3_512":"[0-9a-f]{128}"\}/);
+  assert.match(set1.toString('utf8'), /^\{"format":"uv-release-rootset\/1","version":1,"k":2,"roots":\["[0-9a-f]+","[0-9a-f]+","[0-9a-f]+"\]\}$/);
+  assert.equal(parseRootSet(set1).roots.length, 3);
   assert.equal(uv.parseSignature(r.signature).suite, uv.SigSuite.MLDSA87_ED25519);
   assert.equal(uv.parseSignature(r.signature).context, 'uv-release/manifest');
+  assert.equal(uv.parseSignature(sigA).context, KEY_CONTEXT);
   const s = JSON.parse(readFileSync(state, 'utf8'));
+  assert.deepEqual(Object.keys(s), ['format', 'certIssuedAtMs', 'rootSetVersion', 'channels']);
   assert.equal(s.channels['uv-browser/stable'].sequence, 1);
-  assert.equal(s.certIssuedAtMs, t0.toString());
-  t.diagnostic(`sizes: manifest(2 files) ${r.manifest.length} B, signature ${r.signature.length} B, root->release statement ${cert.length} B, root pk ${rootPk.length} B`);
+  assert.equal(s.certIssuedAtMs, String(t0));
+  assert.equal(s.rootSetVersion, 1);
+  // all three roots also verify
+  const all3 = cosign(cert, rootC);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: all3 }))).exit, Exit.OK);
+  t.diagnostic(`sizes: manifest(2 files) ${r.manifest.length} B, signature ${r.signature.length} B, root set ${set1.length} B, release-key statement with 2 root signatures ${cert.length} B`);
+});
+
+test('root quorum: 1 of 3, duplicate root signature, unknown root and wrong context are refused (exit 12)', async () => {
+  const r = await release1();
+  const q = async (c: Buffer) => (await verifyRelease(args(r, freshState(), { cert: c }))).exit;
+  assert.equal(await q(withSigs([sigA])), Exit.QUORUM);
+  assert.equal(await q(withSigs([sigB])), Exit.QUORUM);
+  assert.equal(await q(withSigs([])), Exit.QUORUM);
+  assert.equal(await q(withSigs([sigA, sigA])), Exit.QUORUM, 'the same root twice counts once');
+  assert.equal(await q(withSigs([sigA, sigA, sigA])), Exit.QUORUM);
+  const sigD = uv.sign(rootD, KEY_CONTEXT, certParts.statement);
+  assert.equal(await q(withSigs([sigA, sigD])), Exit.QUORUM, 'a root outside the pinned set does not count');
+  const wrongCtx = uv.sign(rootB, 'uv-release/root-set', certParts.statement);
+  assert.equal(await q(withSigs([sigA, wrongCtx])), Exit.QUORUM, 'a signature under another context does not count');
+  const flipped = Buffer.from(sigB);
+  flipped[flipped.length - 70] ^= 1;
+  assert.equal(await q(withSigs([sigA, flipped])), Exit.QUORUM);
+  assert.equal(await q(withSigs([sigA, Buffer.from('junk')])), Exit.QUORUM);
+  // order and extra junk do not matter once k distinct roots signed
+  assert.equal(await q(withSigs([Buffer.from('junk'), sigB, sigD, sigA])), Exit.OK);
+  // tooling refuses to produce duplicates; merge unions distinct roots
+  assert.throws(() => cosign(withSigs([sigA]), rootA), /already signed/);
+  const merged = mergeBundles([withSigs([sigA]), withSigs([sigB]), withSigs([sigA])]);
+  assert.equal(parseBundle(merged, BundleType.ReleaseKey).signatures.length, 2);
+  assert.equal(await q(merged), Exit.OK);
+});
+
+test('root-set change: 1 of the old set refused, 2 of the old set accepted, version must be +1', async () => {
+  const r = await release1();
+  const set2 = encodeRootSet({ version: 2, k: 2, roots: [rootB.publicKey, rootC.publicKey, rootD.publicKey] });
+  const upd = signRootSetUpdate(set2, [rootA, rootB]);
+  const updParts = parseBundle(upd, BundleType.RootSet);
+  const upd1 = encodeBundle({ ...updParts, signatures: [updParts.signatures[0]] });
+  // a statement signed by B and D: enough under set 2, only one root under set 1
+  const sigD = uv.sign(rootD, KEY_CONTEXT, certParts.statement);
+  const certBD = withSigs([sigB, sigD]);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD }))).exit, Exit.QUORUM);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD, rootUpdates: [upd1] }))).exit, Exit.QUORUM);
+  const dupUpd = encodeBundle({ ...updParts, signatures: [updParts.signatures[0], updParts.signatures[0]] });
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD, rootUpdates: [dupUpd] }))).exit, Exit.QUORUM);
+  // B (old) + D (only in the new set) = 1 of the old set
+  const byNew = parseBundle(signRootSetUpdate(set2, [rootD]), BundleType.RootSet);
+  const mixed = encodeBundle({ ...updParts, signatures: [updParts.signatures[1], byNew.signatures[0]] });
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD, rootUpdates: [mixed] }))).exit, Exit.QUORUM);
+  const state = freshState();
+  let res = await verifyRelease(args(r, state, { cert: certBD, rootUpdates: [upd] }));
+  assert.equal(res.exit, Exit.OK, res.message);
+  assert.equal(JSON.parse(readFileSync(state, 'utf8')).rootSetVersion, 2);
+  // A was removed in set 2: the A+B statement now has only one root
+  assert.equal((await verifyRelease(args(r, freshState(), { rootUpdates: [upd] }))).exit, Exit.QUORUM);
+  // once set 2 was seen, verifying against set 1 alone is a root-set rollback
+  const r2 = await release1({ sequence: 2 });
+  res = await verifyRelease(args(r2, state));
+  assert.equal(res.exit, Exit.KEY_ROLLBACK, res.message);
+  // version jumps and repeats are malformed chains
+  const set3 = encodeRootSet({ version: 3, k: 2, roots: [rootA.publicKey, rootB.publicKey, rootC.publicKey] });
+  assert.equal((await verifyRelease(args(r, freshState(), { rootUpdates: [signRootSetUpdate(set3, [rootA, rootB])] }))).exit, Exit.CHAIN);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD, rootUpdates: [upd, upd] }))).exit, Exit.CHAIN);
+  // the update context is fixed: release-key signatures over the set bytes do not count
+  const wrongCtx = encodeBundle({ ...updParts, signatures: [uv.sign(rootA, KEY_CONTEXT, set2), uv.sign(rootB, KEY_CONTEXT, set2)] });
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: certBD, rootUpdates: [wrongCtx] }))).exit, Exit.QUORUM);
+});
+
+test('a single-root set (k = 1, n = 1) still works (LAB only)', async () => {
+  const r = await release1();
+  const lab = encodeRootSet({ version: 1, k: 1, roots: [rootA.publicKey] });
+  assert.equal((await verifyRelease(args(r, freshState(), { rootSet: lab, cert: withSigs([sigA]) }))).exit, Exit.OK);
+  assert.equal((await verifyRelease(args(r, freshState(), { rootSet: lab, cert: withSigs([sigB]) }))).exit, Exit.QUORUM);
+});
+
+test('malformed root sets and statements are refused (exit 3)', async () => {
+  const r = await release1();
+  const s = JSON.parse(set1.toString());
+  const bad = [
+    Buffer.from(JSON.stringify(s, null, 1)),
+    Buffer.from(JSON.stringify({ ...s, k: 4 })),
+    Buffer.from(JSON.stringify({ ...s, k: 0 })),
+    Buffer.from(JSON.stringify({ ...s, roots: [s.roots[1], s.roots[0], s.roots[2]] })),
+    Buffer.from(JSON.stringify({ ...s, roots: [s.roots[0], s.roots[0], s.roots[1]] })),
+    Buffer.from(JSON.stringify({ ...s, roots: [] })),
+    Buffer.from(JSON.stringify({ version: 1, format: s.format, k: 2, roots: s.roots })),
+    Buffer.from(set1.toString().replace('"version":1', '"version":1.0')),
+    Buffer.from(JSON.stringify({ ...s, roots: [...s.roots, uv.encodePublicKey(release.publicKey).toString('hex')] })),
+    Buffer.from('not json'),
+  ];
+  for (const b of bad) assert.equal((await verifyRelease(args(r, freshState(), { rootSet: b }))).exit, Exit.CHAIN, b.toString().slice(0, 60));
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: Buffer.alloc(0) }))).exit, Exit.CHAIN);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: Buffer.concat([cert, Buffer.from([0])]) }))).exit, Exit.CHAIN);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: encodeBundle({ ...certParts, pop: Buffer.alloc(0) }) }))).exit, Exit.CHAIN);
+  const otherPop = parseBundle(requestReleaseKey({ release: generateRole('release'), issuedAtMs: t0 }), BundleType.ReleaseKey).pop;
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: encodeBundle({ ...certParts, pop: otherPop }) }))).exit, Exit.CHAIN);
+  // a root-set update where a release-key statement is expected
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: encodeBundle({ ...certParts, type: BundleType.RootSet }) }))).exit, Exit.CHAIN);
 });
 
 test('non-canonical or malformed manifests are refused even when validly signed', async () => {
@@ -75,9 +180,12 @@ test('non-canonical or malformed manifests are refused even when validly signed'
   const dupKey = Buffer.from(r.manifest.toString().replace('{"product":"uv-browser",', '{"product":"x","product":"uv-browser",'));
   const evil: Manifest = { ...r.m, files: [{ ...r.m.files[0], path: '../outside.txt' }] };
   const evilBytes = Buffer.from(JSON.stringify(evil));
-  for (const bad of [pretty, reordered, withNl, dupKey, evilBytes]) {
+  const date = (d: string) => Buffer.from(r.manifest.toString().replace('2027-01-01T00:00:00.000Z', d));
+  const seqExp = Buffer.from(r.manifest.toString().replace('"sequence":1}', '"sequence":1e0}'));
+  for (const bad of [pretty, reordered, withNl, dupKey, evilBytes, date('2027-02-30T00:00:00.000Z'), date('2027-13-01T00:00:00.000Z'),
+    date('2027-01-01T24:00:00.000Z'), seqExp]) {
     const res = await verifyRelease(args({ dir: r.dir, manifest: bad, signature: signManifest(release, bad) }, freshState()));
-    assert.equal(res.exit, Exit.MALFORMED, res.message);
+    assert.equal(res.exit, Exit.MALFORMED, `${res.message}: ${bad.toString().slice(0, 40)}`);
   }
   assert.throws(() => canonicalManifest(evil), /file path segment/);
   assert.throws(() => canonicalManifest({ ...r.m, files: [r.m.files[1], r.m.files[0]] }), /sorted/);
@@ -122,56 +230,10 @@ test('tampered manifest and tampered signature are refused', async () => {
   // valid signature under another context (e.g. a token signer) does not verify as a manifest
   res = await verifyRelease(args({ ...r, signature: uv.sign(release, 'uv-release/other', r.manifest) }, freshState()));
   assert.equal(res.exit, Exit.SIGNATURE);
-  // a key the root never certified
+  // a key the roots never certified
   const rogue = generateRole('release');
   res = await verifyRelease(args({ ...r, signature: signManifest(rogue, r.manifest) }, freshState()));
   assert.equal(res.exit, Exit.SIGNATURE);
-});
-
-const otherRoot = generateRole('root');
-const rogueRelease = generateRole('release');
-const rogueCert = certifyReleaseKey({ root: otherRoot, release: rogueRelease, issuedAtMs: t0 });
-
-test('a wrong pinned root is refused', async () => {
-  const r = await release1();
-  let res = await verifyRelease(args(r, freshState(), { root: uv.encodePublicKey(otherRoot.publicKey) }));
-  assert.equal(res.exit, Exit.CHAIN, res.message);
-  // a root of the wrong suite is refused before anything else
-  res = await verifyRelease(args(r, freshState(), { root: uv.encodePublicKey(release.publicKey) }));
-  assert.equal(res.exit, Exit.CHAIN);
-  res = await verifyRelease(args(r, freshState(), { root: Buffer.from('not a key') }));
-  assert.equal(res.exit, Exit.CHAIN);
-});
-
-/** Offsets in a rotation statement: header(8) | bytes old | bytes new | u64 | u64 | u8 | bytes authSig | bytes pop. */
-function authSigRange(stmt: Buffer): [number, number] {
-  let off = 8;
-  off += 4 + stmt.readUInt32BE(off);
-  off += 4 + stmt.readUInt32BE(off);
-  off += 17;
-  return [off, off + 4 + stmt.readUInt32BE(off)];
-}
-
-test('an unsigned or wrongly signed rotation statement is refused', async () => {
-  const r = await release1();
-  const [a, b] = authSigRange(cert);
-  const unsigned = Buffer.concat([cert.subarray(0, a), Buffer.alloc(4), cert.subarray(b)]);
-  let res = await verifyRelease(args(r, freshState(), { cert: unsigned }));
-  assert.equal(res.exit, Exit.CHAIN, res.message);
-  const corrupted = Buffer.from(cert);
-  corrupted[a + 4 + 100] ^= 1;
-  res = await verifyRelease(args(r, freshState(), { cert: corrupted }));
-  assert.equal(res.exit, Exit.CHAIN);
-  // signed by another root, for a key that really did sign the manifest
-  const signedByRogue = { ...r, signature: signManifest(rogueRelease, r.manifest) };
-  res = await verifyRelease(args(signedByRogue, freshState(), { cert: rogueCert }));
-  assert.equal(res.exit, Exit.CHAIN);
-  // without proof of possession (pop removed)
-  const noPop = Buffer.concat([cert.subarray(0, b), Buffer.alloc(4)]);
-  res = await verifyRelease(args(r, freshState(), { cert: noPop }));
-  assert.equal(res.exit, Exit.CHAIN);
-  res = await verifyRelease(args(r, freshState(), { cert: Buffer.alloc(0) }));
-  assert.equal(res.exit, Exit.CHAIN);
 });
 
 test('rollback (lower sequence), replay (same sequence, other content) and not-newer are refused', async () => {
@@ -190,14 +252,21 @@ test('rollback (lower sequence), replay (same sequence, other content) and not-n
   const old = await verifyRelease(args(r6, freshState(), { maxAgeDays: 0.5 }));
   assert.equal(old.exit, Exit.STALE);
   assert.equal((await verifyRelease(args(r6, freshState(), { nowMs: Date.parse('2026-12-01T00:00:00.000Z') }))).exit, Exit.STALE);
+  assert.equal((await verifyRelease(args(r6, freshState(), { maxAgeDays: Number.NaN }))).exit, Exit.USAGE);
   // a corrupt state file fails closed instead of resetting to "nothing seen"
-  writeFileSync(state, '{"format":"uv-release-state/1"');
-  assert.equal((await verifyRelease(args(r6, state))).exit, Exit.USAGE);
+  for (const bad of ['{"format":"uv-release-state/1"', '[]', '{"format":"uv-release-state/1","certIssuedAtMs":"0","channels":[]}',
+    '{"format":"uv-release-state/1","certIssuedAtMs":"0","rootSetVersion":-1,"channels":{}}']) {
+    writeFileSync(state, bad);
+    assert.equal((await verifyRelease(args(r6, state))).exit, Exit.USAGE, bad);
+  }
+  // a preview.8 state file (no rootSetVersion) is read as version 0
+  writeFileSync(state, '{"format":"uv-release-state/1","certIssuedAtMs":"0","channels":{}}');
+  assert.equal((await verifyRelease(args(r6, state))).exit, Exit.OK);
 });
 
 test('an older release-key statement is refused once a newer one was seen (revoked key replay)', async () => {
   const release2 = generateRole('release');
-  const cert2 = certifyReleaseKey({ root, release: release2, previous: release.publicKey, issuedAtMs: t0 + 1000n, reason: uv.RotationReason.Compromise });
+  const cert2 = certifyReleaseKey({ roots: [rootB, rootC], release: release2, previous: release.publicKey, issuedAtMs: t0 + 1000, reason: 'compromise' });
   const state = freshState();
   const r = await release1({ sequence: 1 });
   const m2 = canonicalManifest({ ...r.m, sequence: 2 });
@@ -218,38 +287,44 @@ test('product and channel mix-ups are refused; sequences are per product and cha
   assert.equal((await verifyRelease(args(await release1({ sequence: 1 }), state))).exit, Exit.OK);
 });
 
-test('CLI: keygen (Argon2id-protected, never in a git work tree), certify, sign, verify exit codes', () => {
+test('CLI: keygen, rootset, certify + co-sign + merge (2 of 3), sign, verify exit codes', () => {
   const d = join(work, 'cli');
   mkdirSync(d);
   const pass = join(d, 'pass.txt');
   writeFileSync(pass, 'correct horse battery staple\n');
   const run = (...a: string[]) => spawnSync(process.execPath, [TOOL.pathname.replace(/^\/([A-Za-z]:)/, '$1'), ...a], { encoding: 'utf8' });
+  const ok = (r: ReturnType<typeof run>) => assert.equal(r.status, 0, r.stderr);
   assert.throws(() => refuseInsideGitWorkTree(new URL('../package.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), /git work tree/);
-  for (const role of ['root', 'release']) {
-    const k = run('keygen', '--role', role, '--out', join(d, role), '--passphrase-file', pass);
-    assert.equal(k.status, 0, k.stderr);
-  }
+  for (const role of ['r1', 'r2', 'r3']) ok(run('keygen', '--role', 'root', '--out', join(d, role), '--passphrase-file', pass));
+  ok(run('keygen', '--role', 'release', '--out', join(d, 'release'), '--passphrase-file', pass));
   const blob = readFileSync(join(d, 'release.uvpqkey'));
   assert.equal(blob[5], uv.Kind.ProtectedSecretKey);
   assert.equal(blob[8], uv.ProtectMethod.Argon2id);
   assert.equal(run('keygen', '--role', 'root', '--out', join(d, 'weak'), '--passphrase-env', 'UVPQ_TEST_UNSET_VAR').status, Exit.USAGE);
-  const c = run('certify', '--root-key', join(d, 'root.uvpqkey'), '--root-passphrase-file', pass, '--release-key', join(d, 'release.uvpqkey'),
-    '--passphrase-file', pass, '--out', join(d, 'release.uvpqrot'));
-  assert.equal(c.status, 0, c.stderr);
+  ok(run('rootset', '--version', '1', '--k', '2', '--root', join(d, 'r1.pk'), '--root', join(d, 'r2.pk'), '--root', join(d, 'r3.pk'), '--out', join(d, 'roots.json')));
+  // the release-key holder makes the statement; two custodians co-sign separate copies; merge
+  ok(run('certify', '--release-key', join(d, 'release.uvpqkey'), '--passphrase-file', pass, '--out', join(d, 'req.uvpqrk')));
+  ok(run('certify', '--in', join(d, 'req.uvpqrk'), '--root-key', join(d, 'r1.uvpqkey'), '--root-passphrase-file', pass, '--out', join(d, 'by1.uvpqrk')));
+  ok(run('certify', '--in', join(d, 'req.uvpqrk'), '--root-key', join(d, 'r3.uvpqkey'), '--root-passphrase-file', pass, '--out', join(d, 'by3.uvpqrk')));
+  assert.equal(run('certify', '--in', join(d, 'by1.uvpqrk'), '--root-key', join(d, 'r1.uvpqkey'), '--root-passphrase-file', pass, '--out', join(d, 'dup.uvpqrk')).status, Exit.USAGE);
+  ok(run('merge', '--in', join(d, 'by1.uvpqrk'), '--in', join(d, 'by3.uvpqrk'), '--out', join(d, 'release-key.uvpqrk')));
   const dir = join(d, 'dist');
   mkdirSync(join(dir, 'bin'), { recursive: true });
   writeFileSync(join(dir, 'bin', 'uv'), 'binary');
-  const s = run('sign', '--key', join(d, 'release.uvpqkey'), '--passphrase-file', pass, '--root', join(d, 'root.pk'), '--cert', join(d, 'release.uvpqrot'),
-    '--product', 'uv-cli', '--version', '2.0.0', '--channel', 'stable', '--sequence', '3', '--dir', dir, '--out', join(d, 'release.json'));
-  assert.equal(s.status, 0, s.stderr);
-  const verify = (...extra: string[]) => run('verify', '--root', join(d, 'root.pk'), '--cert', join(d, 'release.uvpqrot'), '--manifest', join(d, 'release.json'),
-    '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', ...extra);
-  let v = verify();
+  const sign = (certFile: string, out: string) => run('sign', '--key', join(d, 'release.uvpqkey'), '--passphrase-file', pass, '--roots', join(d, 'roots.json'),
+    '--cert', join(d, certFile), '--product', 'uv-cli', '--version', '2.0.0', '--channel', 'stable', '--sequence', '3', '--dir', dir, '--out', join(d, out));
+  assert.equal(sign('by1.uvpqrk', 'one.json').status, Exit.QUORUM, 'sign refuses a statement without quorum');
+  ok(sign('release-key.uvpqrk', 'release.json'));
+  const verify = (certFile: string, ...extra: string[]) => run('verify', '--roots', join(d, 'roots.json'), '--cert', join(d, certFile),
+    '--manifest', join(d, 'release.json'), '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', ...extra);
+  assert.equal(verify('by1.uvpqrk').status, Exit.QUORUM);
+  let v = verify('release-key.uvpqrk');
   assert.equal(v.status, Exit.OK, v.stderr);
-  assert.equal(verify().status, Exit.NOT_NEWER);
+  assert.equal(verify('release-key.uvpqrk').status, Exit.NOT_NEWER);
   rmSync(join(d, 'state.json'));
+  assert.equal(verify('release-key.uvpqrk', '--max-age-days', 'soon').status, Exit.USAGE);
   writeFileSync(join(dir, 'bin', 'uv'), 'binarY');
-  v = verify();
+  v = verify('release-key.uvpqrk');
   assert.equal(v.status, Exit.FILE);
-  assert.equal(run('verify', '--root', join(d, 'release.pk')).status, Exit.USAGE);
+  assert.equal(run('verify', '--roots', join(d, 'release.pk')).status, Exit.USAGE);
 });

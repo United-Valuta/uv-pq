@@ -110,6 +110,39 @@ int32_t uvpq_unprotect_kek(const uint8_t *blob, size_t blob_len, const uint8_t k
 int32_t uvpq_unprotect_passphrase(const uint8_t *blob, size_t blob_len,
                                   const uint8_t *passphrase, size_t passphrase_len, uvpq_buf *out);
 
+/* Release and update verification (preview.9), identical to `release-sign.ts verify`:
+ * pinned k-of-n root set -> optional root-set updates (framed list, oldest first) -> release-key statement
+ * signed by >= k distinct roots -> manifest signature -> product/channel -> freshness -> state file
+ * (anti-rollback) -> file sizes and hashes -> state update.
+ * Returns one of UVPQ_RELEASE_* (0..12), or a negative UVPQ_ERR_* for a bad call (NULL, non-UTF-8 text, bad framing).
+ * dir / state_path / product / channel are UTF-8. max_age_days < 0: no limit (NaN: UVPQ_RELEASE_USAGE).
+ * now_ms <= 0: system clock (WebAssembly hosts must pass it). out_message may be NULL; otherwise it receives
+ * the verdict text (UTF-8, not NUL-terminated); free it with uvpq_buf_free. */
+#define UVPQ_RELEASE_OK            0
+#define UVPQ_RELEASE_USAGE         1  /* bad arguments, unreadable input, corrupt/unwritable state file */
+#define UVPQ_RELEASE_MALFORMED     2  /* manifest not canonical or invalid */
+#define UVPQ_RELEASE_CHAIN         3  /* root set / update / release-key statement malformed, no proof of possession */
+#define UVPQ_RELEASE_SIGNATURE     4  /* manifest signature invalid */
+#define UVPQ_RELEASE_FILE          5  /* listed file missing, not regular, or size/hash differs */
+#define UVPQ_RELEASE_ROLLBACK      6  /* lower sequence than already seen */
+#define UVPQ_RELEASE_REPLAY        7  /* same sequence, different manifest */
+#define UVPQ_RELEASE_NOT_NEWER     8  /* this manifest was already accepted */
+#define UVPQ_RELEASE_MISMATCH      9  /* product or channel differs */
+#define UVPQ_RELEASE_STALE        10  /* older than max_age_days, or dated > 1 day in the future */
+#define UVPQ_RELEASE_KEY_ROLLBACK 11  /* older release-key statement or older root set than already seen */
+#define UVPQ_RELEASE_QUORUM       12  /* fewer than k distinct pinned roots signed */
+int32_t uvpq_release_verify(const uint8_t *root_set, size_t root_set_len,
+                            const uint8_t *root_updates, size_t root_updates_len,
+                            const uint8_t *cert, size_t cert_len,
+                            const uint8_t *manifest, size_t manifest_len,
+                            const uint8_t *signature, size_t signature_len,
+                            const uint8_t *dir, size_t dir_len,
+                            const uint8_t *state_path, size_t state_path_len,
+                            const uint8_t *product, size_t product_len,
+                            const uint8_t *channel, size_t channel_len,
+                            double max_age_days, int64_t now_ms,
+                            uvpq_buf *out_message);
+
 #ifdef __cplusplus
 }
 #endif

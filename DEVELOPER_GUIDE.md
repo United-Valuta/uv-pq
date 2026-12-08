@@ -124,50 +124,75 @@ Every implementation must pass the vector files in `uv-pq/vectors/` (X-Wing, MLK
 Android arm64, armv7 and x86_64 libraries are built with NDK 27; the arm64 and armv7 builds ran on a
 Galaxy A54. iOS needs Xcode (macOS). The code has no platform-specific parts besides the OS random source.
 
-## Release and update signing (preview.8)
+## Release and update signing (preview.8, root quorum and native verifier preview.9)
 
 Every UV release (apps, desktop builds, the browser, the CLI, UV-PQ itself) can carry a UV-PQ signed
 manifest. It is an extra, independent layer: platform signing (Android APK/AAB for Google Play, Windows
 Authenticode, Apple notarisation) stays as the platform requires.
 
 ```
-offline root   0x0104 SLH-DSA-SHA2-256s + Ed25519      pinned in every verifier (the only pinned key)
-  └ rotation statement (SPEC §8)                        root certifies the release key; the release key proves possession
-release key    0x0102 ML-DSA-87 + Ed25519               signs manifests, context "uv-release/manifest"
-  └ release.json + release.json.uvpqsig                 detached signature
+root set       {version, k, roots: [0x0104 SLH-DSA-SHA2-256s + Ed25519]}   pinned in every verifier; 2-of-3 recommended
+  └ release-key statement (uv-release-key/1)    signed separately by >= k distinct roots, context "uv-release/release-key";
+                                                proof of possession by the release key, context "uv-release/release-key-pop"
+release key    0x0102 ML-DSA-87 + Ed25519       signs manifests, context "uv-release/manifest"
+  └ release.json + release.json.uvpqsig         detached signature
 ```
+
+No single person can certify a release key: the roots are independent keys held by different custodians (not a
+split key), and a statement counts only when at least `k` DISTINCT roots of the pinned set signed the same
+statement bytes under the fixed context. Duplicate signatures, roots outside the set and other contexts do not
+count. Changing the root set needs `k` roots of the OLD set signing the new set (context `uv-release/root-set`),
+and the version must go up by exactly 1. A `k = 1, n = 1` set still works, for LAB only.
 
 `release.json` is canonical JSON with this fixed key order and no whitespace:
 `product, version, channel, files[{path, size, sha256, sha3_512}], createdAt, sequence`. Files are sorted by
 path (relative, `/`-separated, ASCII, no `.`/`..`, unique even case-insensitively). `sequence` is a positive
-integer that must grow per product and channel. Verifiers refuse any manifest whose bytes are not exactly
-the canonical form.
+integer that must grow per product and channel. The root set (`{"format":"uv-release-rootset/1","version",
+"k","roots"}`, roots as sorted lowercase hex) and the release-key statement are canonical JSON too. Verifiers refuse
+any of them whose bytes are not exactly the canonical form (duplicate keys, other key order, extra fields,
+whitespace, escapes, `1.0` / `1e0` / leading zeros).
 
 ```
 cd uv-pq/ts
-# offline, on the signing machine (secret keys only as Argon2id-protected .uvpqkey files, refused inside a git work tree)
-node tools/release-sign.ts keygen  --role root    --out /media/offline/root    --passphrase-file /media/offline/root.pass
+# each custodian, offline (secret keys only as Argon2id-protected .uvpqkey files, refused inside a git work tree)
+node tools/release-sign.ts keygen --role root --out /media/offline/root-a --passphrase-file /media/offline/root-a.pass
+# once: the pinned root set, from the three public keys
+node tools/release-sign.ts rootset --version 1 --k 2 --root root-a.pk --root root-b.pk --root root-c.pk --out roots.json
+# release-key holder: statement + proof of possession; then two custodians co-sign copies; then merge
 node tools/release-sign.ts keygen  --role release --out /media/offline/release --passphrase-file /media/offline/release.pass
-node tools/release-sign.ts certify --root-key /media/offline/root.uvpqkey --root-passphrase-file /media/offline/root.pass \
-  --release-key /media/offline/release.uvpqkey --passphrase-file /media/offline/release.pass --out release-key.uvpqrot
+node tools/release-sign.ts certify --release-key /media/offline/release.uvpqkey --passphrase-file /media/offline/release.pass --out req.uvpqrk
+node tools/release-sign.ts certify --in req.uvpqrk --root-key /media/offline/root-a.uvpqkey --root-passphrase-file /media/offline/root-a.pass --out by-a.uvpqrk
+node tools/release-sign.ts certify --in req.uvpqrk --root-key /media/offline/root-b.uvpqkey --root-passphrase-file /media/offline/root-b.pass --out by-b.uvpqrk
+node tools/release-sign.ts merge --in by-a.uvpqrk --in by-b.uvpqrk --out release-key.uvpqrk
 node tools/release-sign.ts sign --key /media/offline/release.uvpqkey --passphrase-file /media/offline/release.pass \
-  --root root.pk --cert release-key.uvpqrot --product uv-browser --version 1.4.0 --channel stable --sequence 14 \
+  --roots roots.json --cert release-key.uvpqrk --product uv-browser --version 1.4.0 --channel stable --sequence 14 \
   --dir dist/ --out release.json
-# on the client / updater
-node tools/release-sign.ts verify --root root.pk --cert release-key.uvpqrot --manifest release.json --dir dist/ \
-  --state ~/.uv/release-state.json --product uv-browser --channel stable [--max-age-days 90]
+# changing the root set: new set (version 2), co-signed by k roots of the CURRENT set
+node tools/release-sign.ts rootset-update --set roots-v2.json --out roots-v2.uvpqrs   # then certify --in ... + merge
+# on the client / updater (Node)
+node tools/release-sign.ts verify --roots roots.json [--root-update roots-v2.uvpqrs] --cert release-key.uvpqrk \
+  --manifest release.json --dir dist/ --state ~/.uv/release-state.json --product uv-browser --channel stable [--max-age-days 90]
+# on the client / updater without Node: same arguments, same exit codes, same state file
+cargo run --release --example release_verify -- verify --roots roots.json ...
 ```
 
-`verify` checks, in this order: the root → release-key statement, the manifest signature over the raw bytes,
-canonical form, product/channel, freshness, the state file (anti-rollback), then every file's size, SHA-256 and
-SHA3-512. Only when everything passed does the state advance. Exit codes:
+Native verifier (preview.9): `uvpq::release::verify_release` in Rust, the example `release_verify` with the
+arguments above, and the C ABI `uvpq_release_verify` (`uvpq.h`, exit codes as `UVPQ_RELEASE_*`) for the Dart, JVM,
+Swift and C/C++ updaters. It verifies exactly what the TS tool verifies, in the same order, and writes a
+byte-identical state file. CI job `release` makes the keys and objects with the TS tool and requires both verifiers
+to return the expected code in every case. Signing stays in the TS tool.
+
+`verify` checks, in this order: the root set and any root-set updates, the release-key statement (quorum and proof
+of possession), the manifest signature over the raw bytes, canonical form, product/channel, freshness, the state
+file (anti-rollback), then every file's size, SHA-256 and SHA3-512. Only when everything passed does the state
+advance. Exit codes:
 
 | Code | Meaning |
 |---|---|
 | 0 | OK; state advanced |
 | 1 | usage, unreadable input, corrupt or unwritable state file (fails closed, never treated as empty) |
-| 2 | manifest not canonical or invalid, or an object cannot be decoded |
-| 3 | chain refused: wrong root, unsigned or wrongly signed statement, wrong suites |
+| 2 | manifest not canonical or invalid |
+| 3 | chain refused: root set, root-set update or release-key statement malformed or not canonical, an update that does not raise the version by exactly 1, no valid proof of possession, wrong suites |
 | 4 | manifest signature invalid (tampered manifest/signature, uncertified key, wrong context) |
 | 5 | a listed file is missing, not a regular file, or differs in size or hash |
 | 6 | rollback: sequence lower than the last one seen for this product/channel |
@@ -175,18 +200,24 @@ SHA3-512. Only when everything passed does the state advance. Exit codes:
 | 8 | not newer: this exact manifest was already accepted (no update, possible freeze) |
 | 9 | product or channel is not what the caller expects |
 | 10 | stale: older than `--max-age-days`, or dated more than one day in the future |
-| 11 | release-key statement older than the newest one already seen (replay of a replaced key) |
+| 11 | release-key statement older than the newest one already seen (replay of a replaced key), or a root set older than the newest one already seen |
+| 12 | root quorum not met: fewer than `k` distinct pinned roots validly signed the release-key statement or the root-set update |
 
 Notes:
 - Replace a release key by certifying a new one with `--previous old-release.pk` (and `--reason compromise` if it
   leaked). Clients that have seen the newer statement refuse the old one (exit 11); clients that have not cannot
-  know, so ship the new statement with the next release quickly.
-- A missing state file is "nothing seen yet". Ship the installed release's sequence as the initial state.
+  know, so ship the new statement with the next release quickly. Ship root-set updates with every release after a
+  change; clients that have seen set N refuse anything verified under an older set.
+- A missing state file is "nothing seen yet". Ship the installed release's sequence as the initial state. State files
+  from preview.8 (without `rootSetVersion`) are read as root-set version 0.
 - Install exactly the bytes you verified (verify in a private directory, then move), so files cannot change in between.
-- The root key never comes online: keep it on offline media; custody and threshold (e.g. 2-of-N) are a Founder
-  decision. CI never holds a signing key; its tests generate throwaway keys.
-- Sizes: signature 4,739 bytes; root → release-key statement 37,416 bytes (dominated by the 29,856-byte SLH-DSA-256s
-  root signature); manifest about 110 bytes plus about 240 bytes and the path length per file.
+- Roots never come online: each custodian keeps one root on offline media. Who holds which root is a Founder decision.
+  CI never holds a signing key; its tests generate throwaway keys.
+- Sizes: manifest signature 4,739 bytes; root set with three roots 718 bytes; release-key statement with two root
+  signatures about 70 kB (each SLH-DSA-256s root signature is 29.9 kB); manifest about 110 bytes plus about 240 bytes
+  and the path length per file.
+- Breaking change from preview.8: the single-root `.uvpqrot` statement and `--root root.pk` are replaced by the root
+  set and `.uvpqrk` statements. There were no production release keys yet.
 
 ## Streaming files and backups (preview.7)
 

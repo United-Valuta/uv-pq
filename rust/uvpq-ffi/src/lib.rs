@@ -541,3 +541,56 @@ pub unsafe extern "C" fn uvpq_unprotect_passphrase(blob: *const u8, blob_len: us
         unprotect(b, &Protector::Passphrase(pass, DEFAULT_ARGON2), out)
     })
 }
+
+/// SAFETY: as `input`.
+unsafe fn input_str<'a>(p: *const u8, n: usize) -> Result<&'a str, i32> {
+    std::str::from_utf8(unsafe { input(p, n) }?).map_err(|_| err_code(&Error::Encode("path/product/channel must be UTF-8")))
+}
+
+/// Verify a UV release (root set -> release-key statement -> manifest -> files -> state), exactly like
+/// `release-sign.ts verify`. Returns the verify exit code 0..=12 (0 = OK, state advanced; 12 = root quorum not
+/// met; see uvpq.h), or a negative UVPQ_ERR_* for a bad call (NULL pointer, non-UTF-8 path/name, bad framing).
+/// `root_updates`: framed list (u32 BE length || bundle)*, oldest first; may be empty.
+/// `max_age_days` < 0: no age limit (NaN is refused as exit 1). `now_ms` <= 0: system clock (wasm: pass it).
+/// `out_message` (may be NULL) receives the human-readable verdict as UTF-8; free with `uvpq_buf_free`.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out_message` is NULL or a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_release_verify(
+    root_set: *const u8, root_set_len: usize,
+    root_updates: *const u8, root_updates_len: usize,
+    cert: *const u8, cert_len: usize,
+    manifest: *const u8, manifest_len: usize,
+    signature: *const u8, signature_len: usize,
+    dir: *const u8, dir_len: usize,
+    state_path: *const u8, state_path_len: usize,
+    product: *const u8, product_len: usize,
+    channel: *const u8, channel_len: usize,
+    max_age_days: f64,
+    now_ms: i64,
+    out_message: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let updates = framed(unsafe { input(root_updates, root_updates_len) }?)?;
+        let dir = unsafe { input_str(dir, dir_len) }?;
+        let state_path = unsafe { input_str(state_path, state_path_len) }?;
+        let v = uvpq::release::verify_release(&uvpq::release::VerifyArgs {
+            root_set: unsafe { input(root_set, root_set_len) }?,
+            root_updates: &updates,
+            cert: unsafe { input(cert, cert_len) }?,
+            manifest: unsafe { input(manifest, manifest_len) }?,
+            signature: unsafe { input(signature, signature_len) }?,
+            dir: std::path::Path::new(dir),
+            state_path: std::path::Path::new(state_path),
+            product: unsafe { input_str(product, product_len) }?,
+            channel: unsafe { input_str(channel, channel_len) }?,
+            max_age_days: if max_age_days < 0.0 { None } else { Some(max_age_days) },
+            now_ms: if now_ms > 0 { Some(now_ms) } else { None },
+        });
+        if !out_message.is_null() {
+            give(out_message, v.message.into_bytes())?;
+        }
+        Ok(v.exit.code())
+    })
+}
