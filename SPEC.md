@@ -289,6 +289,44 @@ to v2 is open + seal, because the v2 core and payload key differ). The F-01 atta
 `vectors/uvpq-keycommit-vectors.json`: the v1 case opens to two different plaintexts (documented legacy
 behaviour), the v2 cases open for the committed recipient and fail with `AUTH` for the other.
 
+### 6.2 Streaming seal and open (no format change)
+
+The §6 payload is already a sequence of independently authenticated records with a final-record
+flag in the nonce, so an envelope can be written and read in one pass with bounded memory. Streaming
+adds **no new bytes, labels or version**: a streamed envelope is byte-for-byte the v2 envelope that
+the in-memory `seal` writes for the same plaintext and the same randomness, and either opener reads
+either output. (Both implementations build the in-memory and the streamed envelope from the same
+prepared core/stanzas and the same payload writer; tests compare the bytes.)
+
+- **Writer.** After the core and stanzas, plaintext is cut into 64 KiB chunks. A full chunk is
+  written only once the writer knows whether more plaintext follows (one chunk of lookahead), so a
+  plaintext of exactly `k × 64 KiB` has `k` records (the last one full and final) and an empty
+  plaintext has one empty final record, exactly as in §6. Memory: two chunks.
+- **Reader.** Reads the core and stanza section (each stanza field length-capped before it is read),
+  then applies every §6/§6.1 check of the in-memory open: context, signature requirement, stanza
+  trial with key commitment and first-record authentication. A record is final iff no byte follows
+  it, so the nonce of every record is fixed by its position and by the end of the input:
+  - dropping trailing records → the new last record fails with the `last = 1` nonce (`AUTH`);
+  - reordering → wrong counter in the nonce (`AUTH`);
+  - appending anything after the final record → the final record fails with `last = 0` (`AUTH`);
+  - cutting inside a record → `DECODE`.
+  Error codes equal those of the in-memory open for the same bytes (tested).
+- **Release of plaintext.** The reader outputs each chunk after it authenticates and before the end
+  of the input is known. A truncated envelope therefore yields an authentic **prefix** and then an
+  error; callers MUST NOT use the output unless the open completed without error. The file helpers
+  (TS `sealFile` / `openFile`, the Rust example `stream`) write to a temporary file and rename it to
+  the requested name only on success.
+- **Scope.** Streaming writes and reads **v2, unsigned** envelopes only. A signed envelope's signature
+  precedes the plaintext and covers all of it (§6), so it cannot be produced in one pass or verified
+  before plaintext is released; the streaming reader refuses it (`DECODE`) and the streaming writer
+  refuses a signer (`ENCODE`). v1 is refused by the streaming reader (`VERSION`); open it in memory.
+  Applications that need sender authenticity for a streamed archive sign a manifest (e.g. the
+  archive's SHA-512) separately.
+- **APIs.** TS: `sealStream(source, { context, recipients })` and `openStream(source, openOptions)`
+  (async generators over any byte iterable), `sealFile` / `openFile`. Rust: `seal_stream(Read, Write, &SealOptions)`
+  and `open_stream(Read, Write, &OpenOptions)`. I/O errors in Rust map to `DECODE` ("read failed") and
+  `ENCODE` ("write failed").
+
 ## 7. Key rotation
 
 ### 7.1 Rewrap

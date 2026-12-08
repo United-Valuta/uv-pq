@@ -124,6 +124,29 @@ Every implementation must pass the vector files in `uv-pq/vectors/` (X-Wing, MLK
 Android arm64, armv7 and x86_64 libraries are built with NDK 27; the arm64 and armv7 builds ran on a
 Galaxy A54. iOS needs Xcode (macOS). The code has no platform-specific parts besides the OS random source.
 
+## Streaming files and backups (preview.7)
+
+For data that does not fit in memory (backups, archives, large objects) use the streaming API. It
+writes the same v2 envelope as `seal` (SPEC §6.2), with memory bounded by about two 64 KiB chunks.
+
+```ts
+import { sealFile, openFile } from 'uvpq';
+await sealFile('mail.tar', 'mail.tar.uvpq', { context: 'uv-mail/backup', recipients: [offlinePk, drPk] });
+await openFile('mail.tar.uvpq', 'mail.tar', { context: 'uv-mail/backup', keys: [offlineSk] });
+```
+
+```rust
+uvpq::seal_stream(File::open("mail.tar")?, BufWriter::new(out), &SealOptions { context: "uv-mail/backup", recipients: &rec, signer: None })?;
+uvpq::open_stream(File::open("mail.tar.uvpq")?, BufWriter::new(tmp), &open_options)?; // then rename tmp
+```
+
+- `openStream` / `open_stream` release each chunk after it authenticates. Use the output only if the
+  call finished without error (`openFile` and the Rust example `stream` write to a temporary file and
+  rename on success). Truncated, reordered or extended input is refused.
+- Streaming is v2 and unsigned only. If you need to know who made an archive, sign its digest separately.
+- Command line: `node ts/tools/uvpq-file.ts keygen|seal|open|kids` (same flags as
+  `cargo run --release --example stream`).
+
 ## Raw KEM (for protocols, preview.6)
 
 Use the envelope API for data. Use the raw KEM only when you build a protocol that needs the KEM itself, such as a

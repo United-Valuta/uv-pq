@@ -5,6 +5,11 @@
 //! A recipient (and `rewrap`) accepts a DEK only if it reproduces the commitment, so one
 //! envelope can never open to different plaintexts for different recipients.
 //! Version 1 stays readable; writing it (`seal_v1`) is deprecated.
+//!
+//! `seal_stream` / `open_stream` (SPEC §6.2) write and read the same v2 format through
+//! `std::io::Read` / `Write` with memory bounded by one 64 KiB chunk, for multi-GB files.
+
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 
 use zeroize::Zeroizing;
 
@@ -16,6 +21,9 @@ use crate::{kem_suite, Error};
 
 pub const CHUNK_LOG2: u8 = 16;
 const CHUNK: usize = 1 << CHUNK_LOG2;
+const RECORD_MAX: usize = CHUNK + 16;
+/// Upper bound for one stanza's kemCt while reading a header from a stream (`parse` checks the exact size).
+const STREAM_KEM_CT_MAX: usize = 4096;
 const MAX_RECIPIENTS: usize = 1024;
 const FLAG_SIGNED: u8 = 0x01;
 /// Legacy envelope format: not key-committing (SPEC §6). Readable; writing it is deprecated.
@@ -154,7 +162,16 @@ pub fn seal_v1(plaintext: &[u8], o: &SealOptions<'_>) -> Result<Vec<u8>, Error> 
     seal_version(plaintext, o, ENVELOPE_V1)
 }
 
-fn seal_version(plaintext: &[u8], o: &SealOptions<'_>, version: u8) -> Result<Vec<u8>, Error> {
+/// An envelope whose core and stanzas are fixed (DEK, salt and KEM encapsulations drawn).
+/// `seal` and `seal_stream` are `prepare` followed by the same payload writer, so the in-memory and
+/// streamed envelopes are byte-identical by construction (tests below check it).
+struct Prepared {
+    core: Core,
+    header: Vec<u8>,
+    dek: Zeroizing<[u8; 32]>,
+}
+
+fn prepare(o: &SealOptions<'_>, version: u8) -> Result<Prepared, Error> {
     if o.recipients.is_empty() || o.recipients.len() > MAX_RECIPIENTS {
         return Err(Error::Encode("recipient count"));
     }
@@ -163,29 +180,103 @@ fn seal_version(plaintext: &[u8], o: &SealOptions<'_>, version: u8) -> Result<Ve
     let dek = Zeroizing::new(random::<32>());
     let core = encode_core(version, flags, o.context.as_bytes(), &random::<32>(), &dek)?;
     let stanzas = o.recipients.iter().map(|r| wrap_for(&core, r, &dek, &policy)).collect::<Result<Vec<_>, _>>()?;
-    let body: Zeroizing<Vec<u8>> = match o.signer {
+    let header = encode_stanzas(Writer::new().raw(&core.bytes), &stanzas)?.done();
+    Ok(Prepared { core, header, dek })
+}
+
+fn seal_version(plaintext: &[u8], o: &SealOptions<'_>, version: u8) -> Result<Vec<u8>, Error> {
+    let p = prepare(o, version)?;
+    seal_prepared(&p, plaintext, o.signer)
+}
+
+fn seal_prepared(p: &Prepared, plaintext: &[u8], signer: Option<&SecretKey>) -> Result<Vec<u8>, Error> {
+    if signer.is_some() != (p.core.flags & FLAG_SIGNED != 0) {
+        return Err(Error::Encode("signer does not match the prepared envelope"));
+    }
+    let signed_body: Zeroizing<Vec<u8>>;
+    let body: &[u8] = match signer {
         // core.hash covers the v2 commitment, so the signature binds the data key too.
         Some(s) => {
-            let sig = sign_internal(s, &seal_sig_context(&core.context), &[&core.hash[..], plaintext].concat())?;
-            Zeroizing::new(Writer::new().bytes(&sig)?.raw(plaintext).done())
+            let sig = sign_internal(s, &seal_sig_context(&p.core.context), &[&p.core.hash[..], plaintext].concat())?;
+            signed_body = Zeroizing::new(Writer::new().bytes(&sig)?.raw(plaintext).done());
+            &signed_body[..]
         }
-        None => Zeroizing::new(plaintext.to_vec()),
+        None => plaintext,
     };
-    let mut w = encode_stanzas(Writer::new().raw(&core.bytes), &stanzas)?;
-    let pk = payload_key(&dek, &core);
-    let mut i: u32 = 0;
-    let mut off = 0usize;
-    loop {
-        let end = (off + CHUNK).min(body.len());
-        let last = end == body.len();
-        w = w.bytes(&aes_gcm_seal(&pk, &chunk_nonce(i, last), &[], &body[off..end]))?;
-        off = end;
-        i = i.checked_add(1).ok_or(Error::Encode("too many chunks"))?;
-        if last {
-            break;
+    let mut out = Vec::with_capacity(p.header.len() + body.len() + (body.len() / CHUNK + 1) * 20);
+    out.extend_from_slice(&p.header);
+    write_payload(&payload_key(&p.dek, &p.core), body, &mut out)?;
+    Ok(out)
+}
+
+/// Fills `buf` from `r` until it is full or the input ends; returns the number of bytes read.
+fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize, Error> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Error::Decode("read failed")),
         }
     }
-    Ok(w.done())
+    Ok(n)
+}
+
+fn put<W: Write>(w: &mut W, b: &[u8]) -> Result<(), Error> {
+    w.write_all(b).map_err(|_| Error::Encode("write failed"))
+}
+
+/// STREAM payload writer (SPEC §6): holds one chunk plus one chunk of lookahead and writes a record
+/// only once it knows whether more data follows. Returns the number of plaintext bytes.
+fn write_payload<R: Read, W: Write>(pk: &[u8; 32], mut input: R, out: &mut W) -> Result<u64, Error> {
+    let mut a = Zeroizing::new(vec![0u8; CHUNK]);
+    let mut b = Zeroizing::new(vec![0u8; CHUNK]);
+    let mut n = read_full(&mut input, &mut a)?;
+    let mut i: u32 = 0;
+    let mut total: u64 = 0;
+    loop {
+        // A short read means the input ended; a full chunk is final only if nothing follows it.
+        let (last, m) = if n < CHUNK {
+            (true, 0)
+        } else {
+            let m = read_full(&mut input, &mut b)?;
+            (m == 0, m)
+        };
+        let ct = aes_gcm_seal(pk, &chunk_nonce(i, last), &[], &a[..n]);
+        put(out, &(ct.len() as u32).to_be_bytes())?;
+        put(out, &ct)?;
+        total += n as u64;
+        if last {
+            return Ok(total);
+        }
+        std::mem::swap(&mut a, &mut b);
+        n = m;
+        i = i.checked_add(1).ok_or(Error::Encode("too many chunks"))?;
+    }
+}
+
+/// Streaming seal (SPEC §6.2): reads the plaintext from `input` and writes a v2 (key-committing),
+/// unsigned envelope to `output`, byte-for-byte what [`seal`] writes for the same plaintext.
+/// Memory stays bounded by two 64 KiB chunks. Returns the number of plaintext bytes.
+/// Signing is not offered: sign-then-encrypt puts the signature over the whole plaintext before it.
+/// I/O errors map to `DECODE` ("read failed") and `ENCODE` ("write failed").
+pub fn seal_stream<R: Read, W: Write>(input: R, mut output: W, o: &SealOptions<'_>) -> Result<u64, Error> {
+    if o.signer.is_some() {
+        return Err(Error::Encode("seal_stream does not sign (the signature precedes the plaintext); use seal"));
+    }
+    let p = prepare(o, ENVELOPE_V2)?;
+    seal_stream_prepared(&p, input, &mut output)
+}
+
+fn seal_stream_prepared<R: Read, W: Write>(p: &Prepared, input: R, output: &mut W) -> Result<u64, Error> {
+    if p.core.flags & FLAG_SIGNED != 0 {
+        return Err(Error::Encode("seal_stream does not sign; use seal"));
+    }
+    put(output, &p.header)?;
+    let n = write_payload(&payload_key(&p.dek, &p.core), input, output)?;
+    output.flush().map_err(|_| Error::Encode("write failed"))?;
+    Ok(n)
 }
 
 struct Parsed<'a> {
@@ -250,14 +341,14 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
 // Stanzas are not authenticated as a set (SPEC §6): try every stanza for one of our keys,
 // skip any that fails to decapsulate or unwrap, and accept only a DEK that (v2) reproduces
 // the key commitment and authenticates the first payload record. The commitment is checked
-// before any payload byte is used. Used by open and rewrap.
-fn recover_dek(p: &Parsed<'_>, keys: &[&SecretKey]) -> Result<Zeroizing<[u8; 32]>, Error> {
+// before any payload byte is used. Used by open, open_stream and rewrap.
+fn recover_dek(core: &Core, stanzas: &[Stanza], keys: &[&SecretKey], first: Option<(&[u8], bool)>) -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut unwrapped_any = false;
     for k in keys.iter().filter(|k| k.kind == KIND::KEM_SECRET_KEY) {
-        for s in &p.stanzas {
-            if let Ok(Some(d)) = unwrap_with(&p.core, s, k) {
+        for s in stanzas {
+            if let Ok(Some(d)) = unwrap_with(core, s, k) {
                 unwrapped_any = true;
-                if dek_matches_commitment(&p.core, &d) && dek_opens_first_record(p, &d) {
+                if dek_matches_commitment(core, &d) && dek_opens_first_record(core, &d, first) {
                     return Ok(d);
                 }
             }
@@ -273,14 +364,19 @@ fn dek_matches_commitment(core: &Core, dek: &[u8; 32]) -> bool {
     }
 }
 
-fn dek_opens_first_record(p: &Parsed<'_>, dek: &[u8; 32]) -> bool {
+/// The first payload record and whether it is the last one; `None` if absent or malformed.
+fn first_record<'a>(p: &Parsed<'a>) -> Option<(&'a [u8], bool)> {
     let mut r = Reader::new(p.payload);
     if r.remaining() == 0 {
-        return false;
+        return None;
     }
-    let Ok(ct) = r.bytes_max(CHUNK + 16) else { return false };
-    let last = r.remaining() == 0;
-    aes_gcm_open(&payload_key(dek, &p.core), &chunk_nonce(0, last), &[], ct).is_ok()
+    let ct = r.bytes_max(RECORD_MAX).ok()?;
+    Some((ct, r.remaining() == 0))
+}
+
+fn dek_opens_first_record(core: &Core, dek: &[u8; 32], first: Option<(&[u8], bool)>) -> bool {
+    let Some((ct, last)) = first else { return false };
+    aes_gcm_open(&payload_key(dek, core), &chunk_nonce(0, last), &[], ct).is_ok()
 }
 
 fn decrypt_payload(p: &Parsed<'_>, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -335,7 +431,7 @@ pub fn open(env: &[u8], o: &OpenOptions<'_>) -> Result<Opened, Error> {
     if require && !signed {
         return Err(Error::Unsigned);
     }
-    let dek = recover_dek(&p, o.keys)?;
+    let dek = recover_dek(&p.core, &p.stanzas, o.keys, first_record(&p))?;
     let body = decrypt_payload(&p, &payload_key(&dek, &p.core))?;
     if !signed {
         return Ok(Opened { plaintext: body, signer: None, version });
@@ -352,6 +448,129 @@ pub fn open(env: &[u8], o: &OpenOptions<'_>) -> Result<Opened, Error> {
     Ok(Opened { plaintext, signer: Some(signer.clone()), version })
 }
 
+/// Byte source with one-record lookahead (a record is final iff no byte follows it).
+struct StreamIn<R: Read> {
+    r: BufReader<R>,
+}
+
+impl<R: Read> StreamIn<R> {
+    fn read_into(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+        self.r.read_exact(buf).map_err(|e| if e.kind() == ErrorKind::UnexpectedEof { Error::Decode("truncated") } else { Error::Decode("read failed") })
+    }
+    fn take(&mut self, h: &mut Vec<u8>, n: usize) -> Result<(), Error> {
+        let s = h.len();
+        h.resize(s + n, 0);
+        self.read_into(&mut h[s..])
+    }
+    fn at_end(&mut self) -> Result<bool, Error> {
+        loop {
+            match self.r.fill_buf() {
+                Ok(b) => return Ok(b.is_empty()),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return Err(Error::Decode("read failed")),
+            }
+        }
+    }
+    fn record(&mut self) -> Result<Option<(Vec<u8>, bool)>, Error> {
+        if self.at_end()? {
+            return Ok(None);
+        }
+        let mut l = [0u8; 4];
+        self.read_into(&mut l)?;
+        let n = u32::from_be_bytes(l) as usize;
+        if n > RECORD_MAX {
+            return Err(Error::Decode("field too large"));
+        }
+        let mut ct = vec![0u8; n];
+        self.read_into(&mut ct)?;
+        let last = self.at_end()?;
+        Ok(Some((ct, last)))
+    }
+    /// Reads exactly the core and the stanza section; `parse` then applies every check `open` applies.
+    fn header(&mut self) -> Result<Vec<u8>, Error> {
+        let mut h = Vec::with_capacity(4096);
+        self.take(&mut h, 10)?; // magic, version, kind, aead, flags, chunkLog2
+        if h[..4] != MAGIC[..] {
+            return Err(Error::Decode("not a UV-PQ object"));
+        }
+        if h[4] != ENVELOPE_V2 {
+            return Err(Error::Version); // v1 (not key-committing) opens with `open` only
+        }
+        self.take(&mut h, 1)?;
+        let ctx_len = h[10] as usize;
+        self.take(&mut h, ctx_len + 32 + 32)?; // context, salt, commitment
+        self.take(&mut h, 2)?;
+        let n = u16::from_be_bytes([h[h.len() - 2], h[h.len() - 1]]) as usize;
+        if n == 0 || n > MAX_RECIPIENTS {
+            return Err(Error::Decode("recipient count"));
+        }
+        for _ in 0..n {
+            self.take(&mut h, 2 + 16)?; // kemSuite, kid
+            for max in [STREAM_KEM_CT_MAX, 48] {
+                self.take(&mut h, 4)?;
+                let l = u32::from_be_bytes(<[u8; 4]>::try_from(&h[h.len() - 4..]).unwrap()) as usize;
+                if l > max {
+                    return Err(Error::Decode("field too large"));
+                }
+                self.take(&mut h, l)?;
+            }
+        }
+        Ok(h)
+    }
+}
+
+/// Streaming open (SPEC §6.2) of a v2, unsigned envelope: writes the plaintext to `output` chunk by
+/// chunk, each only after its record authenticated, with memory bounded by one record. Same checks
+/// and error codes as [`open`]: truncation, reordering, dropped or appended records all fail.
+/// Because chunks are written before the end is seen, the caller MUST treat `output` as untrusted
+/// until this returns `Ok` (write to a temporary file and rename it on success).
+/// Signed envelopes are refused (the sender signature covers the whole plaintext; use [`open`]),
+/// and so are v1 envelopes (`VERSION`). Returns the number of plaintext bytes.
+pub fn open_stream<R: Read, W: Write>(input: R, mut output: W, o: &OpenOptions<'_>) -> Result<u64, Error> {
+    let mut s = StreamIn { r: BufReader::with_capacity(RECORD_MAX + 4, input) };
+    let header = s.header()?;
+    let p = parse(&header, &o.policy)?;
+    if p.core.context != o.context.as_bytes() {
+        return Err(Error::Context);
+    }
+    let signed = p.core.flags & FLAG_SIGNED != 0;
+    let require = o.require_signature || (!o.signers.is_empty() && !o.allow_unsigned);
+    if require && !signed {
+        return Err(Error::Unsigned);
+    }
+    if signed {
+        return Err(Error::Decode("open_stream cannot verify a sender signature before releasing plaintext; use open"));
+    }
+    // Same outcome as `open`: a malformed first record means no candidate DEK authenticates.
+    let first = match s.record() {
+        Ok(r) => r,
+        Err(Error::Decode(m)) if m != "read failed" => None,
+        Err(e) => return Err(e),
+    };
+    let pk = {
+        let dek = recover_dek(&p.core, &p.stanzas, o.keys, first.as_ref().map(|(c, l)| (&c[..], *l)))?;
+        payload_key(&dek, &p.core)
+    };
+    let mut rec = first.ok_or(Error::Auth)?;
+    let mut i: u32 = 0;
+    let mut total: u64 = 0;
+    loop {
+        let last = rec.1;
+        let pt = Zeroizing::new(aes_gcm_open(&pk, &chunk_nonce(i, last), &[], &rec.0)?);
+        if !last && pt.len() != CHUNK {
+            return Err(Error::Decode("short non-final chunk"));
+        }
+        put(&mut output, &pt)?;
+        total += pt.len() as u64;
+        if last {
+            output.flush().map_err(|_| Error::Encode("write failed"))?;
+            return Ok(total);
+        }
+        i = i.checked_add(1).ok_or(Error::Decode("too many chunks"))?;
+        rec = s.record()?.ok_or(Error::Truncated)?;
+    }
+}
+
 pub fn recipients(env: &[u8], policy: &Policy) -> Result<Vec<(u16, [u8; 16])>, Error> {
     Ok(parse(env, policy)?.stanzas.iter().map(|s| (s.kem_suite, s.kid)).collect())
 }
@@ -365,7 +584,7 @@ pub fn envelope_version(env: &[u8], policy: &Policy) -> Result<u8, Error> {
 /// (a v1 envelope stays v1; moving it to v2 needs open + seal).
 pub fn rewrap(env: &[u8], using: &[&SecretKey], add: &[PublicKey], remove: &[[u8; 16]], policy: &Policy) -> Result<Vec<u8>, Error> {
     let p = parse(env, policy)?;
-    let dek = recover_dek(&p, using)?;
+    let dek = recover_dek(&p.core, &p.stanzas, using, first_record(&p))?;
     let mut st: Vec<Stanza> = p.stanzas.iter().filter(|s| !remove.contains(&s.kid)).cloned().collect();
     for a in add {
         if !st.iter().any(|s| s.kid == a.kid) {
@@ -376,4 +595,46 @@ pub fn rewrap(env: &[u8], using: &[&SecretKey], add: &[PublicKey], remove: &[[u8
         return Err(Error::Encode("recipient count after rewrap"));
     }
     Ok(encode_stanzas(Writer::new().raw(&p.core.bytes), &st)?.raw(p.payload).done())
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::objects::{generate_kem_key, generate_kem_key_for};
+    use crate::suites::Profile;
+
+    /// Reader that hands out pieces of pseudo-random size 1..=max.
+    struct Pieces<'a> {
+        data: &'a [u8],
+        max: usize,
+        x: u32,
+    }
+    impl Read for Pieces<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.x = self.x.wrapping_mul(1103515245).wrapping_add(12345);
+            let n = (1 + (self.x as usize % self.max)).min(buf.len()).min(self.data.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn streamed_envelope_is_byte_identical_to_in_memory_seal() {
+        let a = generate_kem_key_for(Profile::LongLived);
+        let b = generate_kem_key();
+        let rec = [a.public_key.clone(), b.public_key.clone()];
+        let o = SealOptions { context: "uv-test/stream", recipients: &rec, signer: None };
+        for size in [0, 1, 1000, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK, 3 * CHUNK + 5] {
+            let pt: Vec<u8> = (0..size).map(|i| (i * 31 + 7) as u8).collect();
+            let p = prepare(&o, ENVELOPE_V2).unwrap();
+            let mem = seal_prepared(&p, &pt, None).unwrap();
+            for max in [1, 7, 4096, CHUNK, 3 * CHUNK] {
+                let mut out = Vec::new();
+                let n = seal_stream_prepared(&p, Pieces { data: &pt, max, x: size as u32 }, &mut out).unwrap();
+                assert_eq!(n, size as u64);
+                assert!(out == mem, "size {size}, pieces <= {max}");
+            }
+        }
+    }
 }

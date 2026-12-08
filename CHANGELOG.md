@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-preview.7 — 2026-12-08
+- **Streaming seal/open for multi-GB data** (SPEC §6.2; migration-plan item 1.1, mail backups). No wire-format
+  change: the §6 STREAM payload already authenticates every record and marks the final one, so a streamed envelope
+  is byte-identical to the in-memory v2 `seal` and both openers read both outputs. Memory is bounded by about two
+  64 KiB chunks.
+  - TS: `sealStream(source, { context, recipients })`, `openStream(source, openOptions)` (async generators over any
+    byte iterable, e.g. a Node stream), `sealFile` / `openFile` (output appears under its name only after success).
+    Tool `ts/tools/uvpq-file.ts` (`keygen` / `seal` / `open` / `kids`).
+  - Rust: `seal_stream(Read, Write, &SealOptions)`, `open_stream(Read, Write, &OpenOptions)`; example `stream` with
+    the same flags as the TS tool.
+  - v2 and unsigned only: the streaming writer refuses a signer (`ENCODE`), the streaming reader refuses signed (`DECODE`)
+    and v1 (`VERSION`) envelopes. Truncation, reordering and appended data are refused with the same error code as
+    the in-memory `open`. Plaintext chunks are released after they authenticate; callers must discard the output
+    unless the open completed (the file helpers do this).
+  - Internal refactor: in-memory `seal` and the streaming writer share one payload writer; `open`, `rewrap` and
+    `openStream` share one DEK-recovery routine. All existing vectors unchanged.
+  - Tests: TS `test/stream.test.ts` and Rust `tests/stream.rs` + a unit test (byte identity for sizes 0 … 3×64 KiB+5
+    and arbitrary input splits, interchangeability, 14 tamper cases, refusals); CI job `stream`: TS ↔ Rust both
+    directions at 7 sizes, and a 1 GiB run both directions with peak-RSS limits and tamper refusal at full size.
+
 ## 0.1.0-preview.6 — 2026-12-07
 - **Raw KEM in the C ABI and all bindings** (protocol building block, e.g. a messaging handshake), suites `0x0001`
   X-Wing and `0x0002` MLKEM1024-P384 only. C: `uvpq_kem_generate_raw`, `uvpq_kem_generate_derand`,

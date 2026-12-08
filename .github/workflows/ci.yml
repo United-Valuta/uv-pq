@@ -77,6 +77,68 @@ jobs:
           path: ${{ runner.temp }}/timing.txt
           if-no-files-found: ignore
 
+  stream:
+    name: Streaming seal/open (TS <-> Rust, tamper refusal, 1 GiB with bounded memory)
+    runs-on: ubuntu-latest
+    needs: ts
+    defaults: { run: { shell: bash } }
+    env:
+      CTX: uv-ci/stream
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: (cd ts && npm ci) && (command -v /usr/bin/time || (sudo apt-get update -q && sudo apt-get install -yq time))
+      - name: Build the Rust stream tool
+        working-directory: rust
+        run: cargo build --release --locked --example stream
+      - name: Cross-language, small sizes (TS seals -> Rust opens, Rust seals -> TS opens)
+        run: |
+          set -euo pipefail
+          RS=rust/target/release/examples/stream; D="$RUNNER_TEMP/s"; mkdir -p "$D"
+          ts() { node ts/tools/uvpq-file.ts "$@"; }
+          ts keygen --profile long-lived --out "$D/t"
+          $RS keygen --profile long-lived --out "$D/r"
+          $RS keygen --profile interactive --out "$D/x"
+          for n in 0 1 65535 65536 65537 200000 1048576; do
+            head -c $n /dev/urandom > "$D/in"
+            ts seal --context $CTX --to "$D/r.pk" --to "$D/x.pk" --in "$D/in" --out "$D/ts.uvpq"
+            $RS open --context $CTX --key "$D/r.sk" --in "$D/ts.uvpq" --out "$D/o1" && cmp "$D/in" "$D/o1"
+            $RS open --context $CTX --key "$D/x.sk" --in "$D/ts.uvpq" --out "$D/o3" && cmp "$D/in" "$D/o3"
+            $RS seal --context $CTX --to "$D/t.pk" --in "$D/in" --out "$D/rs.uvpq"
+            ts open --context $CTX --key "$D/t.sk" --in "$D/rs.uvpq" --out "$D/o2" && cmp "$D/in" "$D/o2"
+            echo "size $n: TS->Rust and Rust->TS identical"
+            rm -f "$D"/o1 "$D"/o2 "$D"/o3 "$D"/*.uvpq
+          done
+      - name: 1 GiB, both directions, peak memory and tamper refusal
+        run: |
+          set -euo pipefail
+          RS=rust/target/release/examples/stream; D="$RUNNER_TEMP/s"
+          ts() { node ts/tools/uvpq-file.ts "$@"; }
+          rss() { local f="$1"; shift; /usr/bin/time -f '%M' -o "$D/$f.rss" "$@"; echo "$f: peak RSS $(cat "$D/$f.rss") KiB"; }
+          limit() { test "$(cat "$D/$1.rss")" -lt "$2" || { echo "::error::$1 used $(cat "$D/$1.rss") KiB (limit $2 KiB)"; exit 1; }; }
+          head -c 1073741824 /dev/urandom > "$D/in"
+          sha256sum "$D/in"
+          rss rs-seal $RS seal --context $CTX --to "$D/t.pk" --to "$D/r.pk" --in "$D/in" --out "$D/rs.uvpq"
+          # exactly 16384 full records of 4 + 65536 + 16 bytes after a header of a few KiB
+          hdr=$(( $(stat -c %s "$D/rs.uvpq") - 16384 * 65556 )); echo "header $hdr bytes"; test $hdr -gt 0 -a $hdr -lt 8192
+          rss ts-open ts open --context $CTX --key "$D/t.sk" --in "$D/rs.uvpq" --out "$D/out"
+          cmp "$D/in" "$D/out" && rm "$D/out" && echo "Rust -> TS: 1 GiB identical"
+          rss ts-seal ts seal --context $CTX --to "$D/r.pk" --in "$D/in" --out "$D/ts.uvpq"
+          rss rs-open $RS open --context $CTX --key "$D/r.sk" --in "$D/ts.uvpq" --out "$D/out"
+          cmp "$D/in" "$D/out" && rm "$D/out" && echo "TS -> Rust: 1 GiB identical"
+          limit rs-seal 65536; limit rs-open 65536; limit ts-seal 262144; limit ts-open 262144
+          # tamper refusal at full size: dropped final record, appended byte; no output may appear
+          truncate -s -65556 "$D/ts.uvpq"
+          if $RS open --context $CTX --key "$D/r.sk" --in "$D/ts.uvpq" --out "$D/bad1"; then echo "::error::truncated envelope opened"; exit 1; fi
+          printf '\0' >> "$D/rs.uvpq"
+          if ts open --context $CTX --key "$D/t.sk" --in "$D/rs.uvpq" --out "$D/bad2"; then echo "::error::extended envelope opened"; exit 1; fi
+          test ! -e "$D/bad1" -a ! -e "$D/bad2" && test -z "$(ls "$D" | grep partial || true)"
+          echo "1 GiB: truncation and extension refused, no output left behind"
+          rm -rf "$D"
+
   platforms:
     name: Rust core on ${{ matrix.os }} (tests + timing check)
     runs-on: ${{ matrix.os }}

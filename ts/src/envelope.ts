@@ -40,7 +40,7 @@ const ZERO_NONCE = Buffer.alloc(12);
 /** Envelope contexts are capped so that the seal signature context "uvpq-seal/" + context fits in 255 bytes. */
 export const MAX_CONTEXT_BYTES = 245;
 
-interface Core {
+export interface Core {
   version: number;
   aead: number;
   flags: number;
@@ -125,17 +125,57 @@ function encodeStanzas(w: Writer, stanzas: Stanza[]): void {
   for (const s of stanzas) w.u16(s.kemSuite).raw(s.kid).bytes(s.kemCt).bytes(s.wrapped);
 }
 
-function encryptPayload(w: Writer, key: Buffer, data: Buffer): void {
-  const size = 1 << CHUNK_LOG2;
-  let i = 0;
-  let off = 0;
-  do {
-    const end = Math.min(off + size, data.length);
-    const last = end === data.length;
-    w.bytes(aesGcmSeal(key, chunkNonce(i, last), Buffer.alloc(0), data.subarray(off, end)));
-    off = end;
-    i++;
-  } while (off < data.length);
+const CHUNK = 1 << CHUNK_LOG2;
+const RECORD_MAX = CHUNK + 16;
+const EMPTY = Buffer.alloc(0);
+/** The chunk counter is written as u32 inside the u88 STREAM counter field. */
+const MAX_CHUNKS = 0x1_0000_0000;
+
+/**
+ * STREAM payload writer (SPEC §6). Holds at most one 64 KiB chunk and emits a record only once it
+ * knows whether more data follows, so the record layout depends only on the total plaintext, never
+ * on how it was split into update() calls. seal() and sealStream() both use it: the in-memory and
+ * streamed envelopes are byte-identical by construction.
+ */
+class PayloadSealer {
+  private readonly key: Buffer;
+  private readonly stage = Buffer.alloc(CHUNK);
+  private fill = 0;
+  private i = 0;
+  private finished = false;
+  constructor(key: Buffer) {
+    this.key = key;
+  }
+  private record(data: Buffer, last: boolean): Buffer {
+    if (this.i >= MAX_CHUNKS) throw new UvPqError('ENCODE', 'too many chunks');
+    return new Writer().bytes(aesGcmSeal(this.key, chunkNonce(this.i++, last), EMPTY, data)).done();
+  }
+  /** Adds plaintext; returns the records (u32 len || AEAD) that are now final. */
+  update(data: Uint8Array): Buffer[] {
+    if (this.finished) throw new UvPqError('ENCODE', 'payload already finished');
+    const out: Buffer[] = [];
+    let pos = 0;
+    while (pos < data.length) {
+      // A full stage is a non-final chunk only once we know more plaintext follows.
+      if (this.fill === CHUNK) {
+        out.push(this.record(this.stage, false));
+        this.fill = 0;
+      }
+      const n = Math.min(CHUNK - this.fill, data.length - pos);
+      this.stage.set(data.subarray(pos, pos + n), this.fill);
+      this.fill += n;
+      pos += n;
+    }
+    return out;
+  }
+  /** The final record (an empty plaintext is one empty final chunk). */
+  final(): Buffer {
+    if (this.finished) throw new UvPqError('ENCODE', 'payload already finished');
+    this.finished = true;
+    const r = this.record(this.stage.subarray(0, this.fill), true);
+    wipe(this.stage);
+    return r;
+  }
 }
 
 export interface SealOptions {
@@ -152,7 +192,20 @@ export interface SealOptions {
   version?: EnvelopeVersionId;
 }
 
-export function seal(plaintext: Uint8Array, opts: SealOptions): Buffer {
+/**
+ * Internal: an envelope whose core and stanzas are fixed (DEK, salt and KEM encapsulations drawn).
+ * seal() and sealStream() are prepareSeal() followed by sealPrepared() / sealStreamPrepared().
+ * Not exported from the package index; tests use it to show both paths give identical bytes.
+ */
+export interface PreparedSeal {
+  core: Core;
+  header: Buffer;
+  dek: Buffer;
+  context: string;
+  signer?: SecretKey;
+}
+
+export function prepareSeal(opts: SealOptions): PreparedSeal {
   if (opts.recipients.length < 1 || opts.recipients.length > MAX_RECIPIENTS) throw new UvPqError('ENCODE', 'recipient count');
   const version = opts.version ?? EnvelopeVersion.V2;
   if (version !== EnvelopeVersion.V1 && version !== EnvelopeVersion.V2) throw new UvPqError('ENCODE', 'unknown envelope version');
@@ -160,18 +213,81 @@ export function seal(plaintext: Uint8Array, opts: SealOptions): Buffer {
   const dek = randomBytes(32);
   const core = encodeCore(version, AeadSuite.AES256GCM, flags, opts.context, randomBytes(32), dek);
   const stanzas = opts.recipients.map((r) => wrapFor(core, r, dek, DEFAULT_POLICY));
-  let body: Buffer = Buffer.from(plaintext);
-  if (opts.signer) {
-    // coreHash covers the v2 commitment, so the signature binds the data key too.
-    const sig = signInternal(opts.signer, sealSigContext(opts.context), Buffer.concat([core.hash, body]));
-    body = new Writer().bytes(sig).raw(body).done();
-  }
   const w = new Writer().raw(core.bytes);
   encodeStanzas(w, stanzas);
-  const pk = payloadKey(dek, core);
-  encryptPayload(w, pk, body);
-  wipe(dek, pk);
-  return w.done();
+  return { core, header: w.done(), dek, context: opts.context, signer: opts.signer };
+}
+
+export function sealPrepared(s: PreparedSeal, plaintext: Uint8Array): Buffer {
+  let body: Buffer = Buffer.from(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength);
+  if (s.signer) {
+    // coreHash covers the v2 commitment, so the signature binds the data key too.
+    const sig = signInternal(s.signer, sealSigContext(s.context), Buffer.concat([s.core.hash, body]));
+    body = new Writer().bytes(sig).raw(body).done();
+  }
+  const pk = payloadKey(s.dek, s.core);
+  try {
+    const sealer = new PayloadSealer(pk);
+    const parts: Buffer[] = [s.header];
+    for (const r of sealer.update(body)) parts.push(r);
+    parts.push(sealer.final());
+    return Buffer.concat(parts);
+  } finally {
+    wipe(pk);
+  }
+}
+
+export function seal(plaintext: Uint8Array, opts: SealOptions): Buffer {
+  const s = prepareSeal(opts);
+  try {
+    return sealPrepared(s, plaintext);
+  } finally {
+    wipe(s.dek);
+  }
+}
+
+/** Options for sealStream: always envelope v2 (key-committing), never signed. */
+export interface StreamSealOptions {
+  /** Application context, e.g. "uv-mail/backup". Max 245 bytes (UTF-8). */
+  context: string;
+  recipients: PublicKey[];
+}
+
+/** Any byte source: a Node Readable, an async generator, or an array of chunks. */
+export type ByteSource = AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+
+/**
+ * Streaming seal (SPEC §6.2): yields the envelope header, then one record per 64 KiB chunk.
+ * The concatenated output is byte-for-byte what seal() writes for the same plaintext (v2, unsigned)
+ * and memory stays bounded by one chunk plus the size of the source's own pieces.
+ * Signing is not offered: sign-then-encrypt places the signature over the whole plaintext before it.
+ */
+export async function* sealStream(source: ByteSource, opts: StreamSealOptions): AsyncGenerator<Buffer, void, undefined> {
+  const o = opts as SealOptions;
+  if (o.signer) throw new UvPqError('ENCODE', 'sealStream does not sign (the signature precedes the plaintext); use seal()');
+  if (o.version !== undefined && o.version !== EnvelopeVersion.V2) throw new UvPqError('ENCODE', 'sealStream writes envelope v2 only');
+  const s = prepareSeal({ context: opts.context, recipients: opts.recipients });
+  try {
+    yield* sealStreamPrepared(s, source);
+  } finally {
+    wipe(s.dek);
+  }
+}
+
+export async function* sealStreamPrepared(s: PreparedSeal, source: ByteSource): AsyncGenerator<Buffer, void, undefined> {
+  if (s.signer) throw new UvPqError('ENCODE', 'sealStream does not sign; use seal()');
+  const pk = payloadKey(s.dek, s.core);
+  try {
+    yield s.header;
+    const sealer = new PayloadSealer(pk);
+    for await (const piece of source) {
+      if (!(piece instanceof Uint8Array)) throw new UvPqError('ENCODE', 'source must yield bytes');
+      for (const r of sealer.update(piece)) yield r;
+    }
+    yield sealer.final();
+  } finally {
+    wipe(pk);
+  }
 }
 
 const sealSigContext = (context: string): string => `uvpq-seal/${context}`;
@@ -230,21 +346,21 @@ function parse(env: Uint8Array, policy: Policy): Parsed {
 // matches one of our keys, skip any that fails to decapsulate/unwrap, and accept only a
 // data key that (v2) reproduces the key commitment and authenticates the first payload
 // record (attack-lab F-01, F-02). The commitment is checked before any payload byte is used.
-function recoverDek(p: Parsed, keys: SecretKey[]): Buffer {
+function recoverDek(core: Core, stanzas: Stanza[], keys: SecretKey[], first: FirstRecord | null): Buffer {
   let matched = false;
   for (const k of keys) {
     if (k.kind !== Kind.KemSecretKey) continue;
-    for (const s of p.stanzas) {
+    for (const s of stanzas) {
       if (s.kemSuite !== k.suite || !s.kid.equals(k.publicKey.kid)) continue;
       let dek: Buffer | null = null;
       try {
-        dek = unwrapWith(p.core, s, k);
+        dek = unwrapWith(core, s, k);
       } catch {
         dek = null; // e.g. low-order X25519 share in an injected stanza
       }
       if (!dek) continue;
       matched = true;
-      if (dekMatchesCommitment(p.core, dek) && dekOpensFirstRecord(p, dek)) return dek;
+      if (dekMatchesCommitment(core, dek) && dekOpensFirstRecord(core, dek, first)) return dek;
       wipe(dek);
     }
   }
@@ -263,13 +379,28 @@ function dekMatchesCommitment(core: Core, dek: Buffer): boolean {
   }
 }
 
-function dekOpensFirstRecord(p: Parsed, dek: Buffer): boolean {
-  const pk = payloadKey(dek, p.core);
+/** The first payload record and whether it is the last one; null if absent or malformed. */
+interface FirstRecord {
+  ct: Buffer;
+  last: boolean;
+}
+
+function firstRecordOf(p: Parsed): FirstRecord | null {
   try {
     const r = new Reader(p.raw.subarray(p.payloadOffset));
-    if (r.remaining() === 0) return false;
-    const ct = r.bytes((1 << CHUNK_LOG2) + 16);
-    aesGcmOpen(pk, chunkNonce(0, r.remaining() === 0), Buffer.alloc(0), ct);
+    if (r.remaining() === 0) return null;
+    const ct = r.bytes(RECORD_MAX);
+    return { ct, last: r.remaining() === 0 };
+  } catch {
+    return null;
+  }
+}
+
+function dekOpensFirstRecord(core: Core, dek: Buffer, first: FirstRecord | null): boolean {
+  if (!first) return false;
+  const pk = payloadKey(dek, core);
+  try {
+    aesGcmOpen(pk, chunkNonce(0, first.last), EMPTY, first.ct);
     return true;
   } catch {
     return false;
@@ -327,7 +458,7 @@ export function open(env: Uint8Array, opts: OpenOptions): Opened {
   const signed = (p.core.flags & FLAG_SIGNED) !== 0;
   const requireSignature = opts.requireSignature ?? (opts.signers ?? []).length > 0;
   if (requireSignature && !signed) throw new UvPqError('UNSIGNED', 'signature required');
-  const dek = recoverDek(p, opts.keys);
+  const dek = recoverDek(p.core, p.stanzas, opts.keys, firstRecordOf(p));
   const pk = payloadKey(dek, p.core);
   let body: Buffer;
   try {
@@ -346,6 +477,173 @@ export function open(env: Uint8Array, opts: OpenOptions): Opened {
     throw new UvPqError('BAD_SIGNATURE', 'sender signature invalid');
   }
   return { plaintext, context: p.core.context, signer, version };
+}
+
+/** Upper bound for one stanza's kemCt when reading a header from a stream (parse() then checks the exact size). */
+const STREAM_KEM_CT_MAX = 4096;
+
+/**
+ * Pull-based reader over a ByteSource with one-record lookahead (needed to know which record is last).
+ * Pieces are queued and copied once per read, so tiny source pieces cost linear time.
+ */
+class StreamReader {
+  private readonly it: AsyncIterator<Uint8Array> | Iterator<Uint8Array>;
+  private q: Buffer[] = [];
+  private qi = 0; // index of the first unconsumed piece
+  private headOff = 0; // bytes consumed from q[qi]
+  private queued = 0;
+  private ended = false;
+  constructor(source: ByteSource) {
+    const s = source as AsyncIterable<Uint8Array> & Iterable<Uint8Array>;
+    this.it = typeof s[Symbol.asyncIterator] === 'function' ? s[Symbol.asyncIterator]() : s[Symbol.iterator]();
+  }
+  private async more(): Promise<boolean> {
+    if (this.ended) return false;
+    const r = await this.it.next();
+    if (r.done) {
+      this.ended = true;
+      return false;
+    }
+    if (!(r.value instanceof Uint8Array)) throw new UvPqError('DECODE', 'source must yield bytes');
+    if (r.value.byteLength > 0) {
+      this.q.push(Buffer.from(r.value.buffer, r.value.byteOffset, r.value.byteLength));
+      this.queued += r.value.byteLength;
+    }
+    return true;
+  }
+  private dropHead(): void {
+    this.qi++;
+    this.headOff = 0;
+    if (this.qi > 1024 && this.qi * 2 > this.q.length) {
+      this.q = this.q.slice(this.qi);
+      this.qi = 0;
+    }
+  }
+  async read(n: number): Promise<Buffer> {
+    while (this.queued < n) {
+      if (!(await this.more())) throw new UvPqError('DECODE', 'truncated');
+    }
+    this.queued -= n;
+    if (n === 0) return EMPTY;
+    const head = this.q[this.qi];
+    if (head.length - this.headOff >= n) {
+      const v = head.subarray(this.headOff, this.headOff + n);
+      this.headOff += n;
+      if (this.headOff === head.length) this.dropHead();
+      return v;
+    }
+    const out = Buffer.allocUnsafe(n);
+    let w = 0;
+    while (w < n) {
+      const h = this.q[this.qi];
+      const k = Math.min(h.length - this.headOff, n - w);
+      h.copy(out, w, this.headOff, this.headOff + k);
+      w += k;
+      this.headOff += k;
+      if (this.headOff === h.length) this.dropHead();
+    }
+    return out;
+  }
+  async atEnd(): Promise<boolean> {
+    while (this.queued === 0) {
+      if (!(await this.more())) return true;
+    }
+    return false;
+  }
+  async close(): Promise<void> {
+    if (!this.ended) {
+      this.ended = true;
+      await this.it.return?.();
+    }
+  }
+}
+
+/** Reads exactly the core and stanza section; parse() then applies every check open() applies. */
+async function readHeader(src: StreamReader): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  const take = async (n: number): Promise<Buffer> => {
+    const b = await src.read(n);
+    parts.push(b);
+    return b;
+  };
+  const fixed = await take(10); // magic, version, kind, aead, flags, chunkLog2
+  if (!fixed.subarray(0, 4).equals(MAGIC)) throw new UvPqError('DECODE', 'not a UV-PQ object');
+  if (fixed[4] !== EnvelopeVersion.V2) {
+    throw new UvPqError('VERSION', fixed[4] === EnvelopeVersion.V1 ? 'openStream requires envelope v2 (key-committing); use open() for v1' : `unsupported envelope version ${fixed[4]}`);
+  }
+  const ctxLen = (await take(1))[0];
+  await take(ctxLen + 32 + COMMIT_BYTES); // context, salt, commitment
+  const n = (await take(2)).readUInt16BE(0);
+  if (n < 1 || n > MAX_RECIPIENTS) throw new UvPqError('DECODE', 'recipient count');
+  for (let i = 0; i < n; i++) {
+    await take(2 + 16); // kemSuite, kid
+    const ctLen = (await take(4)).readUInt32BE(0);
+    if (ctLen > STREAM_KEM_CT_MAX) throw new UvPqError('DECODE', 'field too large');
+    await take(ctLen);
+    const wLen = (await take(4)).readUInt32BE(0);
+    if (wLen > 48) throw new UvPqError('DECODE', 'field too large');
+    await take(wLen);
+  }
+  return Buffer.concat(parts);
+}
+
+/** Next payload record, or null at the end of the input. The record is last iff no byte follows it. */
+async function readRecord(src: StreamReader): Promise<FirstRecord | null> {
+  if (await src.atEnd()) return null;
+  const n = (await src.read(4)).readUInt32BE(0);
+  if (n > RECORD_MAX) throw new UvPqError('DECODE', 'field too large');
+  const ct = await src.read(n);
+  return { ct, last: await src.atEnd() };
+}
+
+/**
+ * Streaming open (SPEC §6.2) of a v2, unsigned envelope. Yields plaintext chunk by chunk, each only
+ * after its record authenticated; memory stays bounded by one record plus the source's own pieces.
+ * Same checks and error codes as open(): truncation, reordering, dropped or appended records all
+ * throw. Because chunks are released before the end is seen, a consumer MUST treat the output as
+ * untrusted until the generator has finished without throwing (write to a temporary file and
+ * rename on success, as openFile() does). Signed envelopes are refused: the sender signature covers
+ * the whole plaintext and could only be checked after releasing it (use open()).
+ */
+export async function* openStream(source: ByteSource, opts: OpenOptions): AsyncGenerator<Buffer, void, undefined> {
+  const policy = opts.policy ?? DEFAULT_POLICY;
+  const src = new StreamReader(source);
+  try {
+    const p = parse(await readHeader(src), policy);
+    if (!p.core.contextBytes.equals(contextBytes(opts.context, MAX_CONTEXT_BYTES))) throw new UvPqError('CONTEXT', 'envelope context mismatch');
+    const signed = (p.core.flags & FLAG_SIGNED) !== 0;
+    const requireSignature = opts.requireSignature ?? (opts.signers ?? []).length > 0;
+    if (requireSignature && !signed) throw new UvPqError('UNSIGNED', 'signature required');
+    if (signed) throw new UvPqError('DECODE', 'openStream cannot verify a sender signature before releasing plaintext; use open()');
+    let first: FirstRecord | null;
+    try {
+      first = await readRecord(src);
+    } catch (e) {
+      // Same outcome as open(): a malformed first record means no candidate DEK authenticates.
+      if (e instanceof UvPqError && e.code === 'DECODE') first = null;
+      else throw e;
+    }
+    const dek = recoverDek(p.core, p.stanzas, opts.keys, first);
+    const pk = payloadKey(dek, p.core);
+    wipe(dek);
+    try {
+      let rec = first!;
+      for (let i = 0; ; i++) {
+        if (i >= MAX_CHUNKS) throw new UvPqError('DECODE', 'too many chunks');
+        const pt = aesGcmOpen(pk, chunkNonce(i, rec.last), EMPTY, rec.ct);
+        if (!rec.last && pt.length !== CHUNK) throw new UvPqError('DECODE', 'short non-final chunk');
+        yield pt;
+        if (rec.last) return;
+        const next = await readRecord(src);
+        if (!next) throw new UvPqError('TRUNCATED', 'payload ended before final chunk');
+        rec = next;
+      }
+    } finally {
+      wipe(pk);
+    }
+  } finally {
+    await src.close();
+  }
 }
 
 /** Key ids of the recipients (for key lookup and audits). */
@@ -378,7 +676,7 @@ export interface RewrapOptions {
 export function rewrap(env: Uint8Array, opts: RewrapOptions): Buffer {
   const policy = opts.policy ?? DEFAULT_POLICY;
   const p = parse(env, policy);
-  const dek = recoverDek(p, opts.using);
+  const dek = recoverDek(p.core, p.stanzas, opts.using, firstRecordOf(p));
   const removed = (opts.remove ?? []).map((k) => Buffer.from(k));
   const kept = p.stanzas.filter((s) => !removed.some((k) => k.equals(s.kid)));
   const added = (opts.add ?? []).filter((a) => !kept.some((s) => s.kid.equals(a.kid))).map((a) => wrapFor(p.core, a, dek, policy));
