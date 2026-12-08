@@ -1,0 +1,66 @@
+(* UV-PQ envelope v2 (SPEC.md §6) with a signer: symbolic (Dolev-Yao) model for ProVerif.
+   Research round 2026-12-08, R-09. Scope and limits: see README.md in this folder.
+
+   Hybrid KEM: two KEM components, "M" (ML-KEM) and "X" (X25519 / P-384 as a KEM). The wrap key
+   is kdfW(comb(ssM, ssX, ctX, pkX), coreHash) as in X-Wing / C2PRI. Hybrid signature: "M"
+   (ML-DSA / SLH-DSA) and "E" (Ed25519), both over the same representative, both must verify.
+   A "broken" algorithm family is modelled by giving the attacker its secret keys. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+(* KEMs: ct = ctM(pk, r); only the holder of sk recovers ss(r) from ct. *)
+fun pkM(skey): pkey.
+fun pkX(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun ctX(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+reduc forall k: skey, r: bitstring; decX(k, ctX(pkX(k), r)) = ss(r).
+
+(* Combiner, KDFs (domain-separated: wrap vs payload), hash, AEAD. *)
+fun comb(bitstring, bitstring, bitstring, pkey): bitstring.
+fun kdfW(bitstring, bitstring): bitstring.
+fun kdfP(bitstring, bitstring): bitstring.
+fun h(bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+(* Signatures. *)
+fun spkM(skey): pkey.
+fun spkE(skey): pkey.
+fun signM(skey, bitstring): bitstring.
+fun signE(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; verM(spkM(k), m, signM(k, m)) = true.
+reduc forall k: skey, m: bitstring; verE(spkE(k), m, signE(k, m)) = true.
+
+free ctxLabel: bitstring.
+free secretMsg: bitstring [private].
+
+event Sent(bitstring).
+event Accept(bitstring).
+
+query attacker(secretMsg).
+query x: bitstring; event(Accept(x)) ==> event(Sent(x)).
+
+let Sender(pm: pkey, px: pkey, sM: skey, sE: skey) =
+  new salt: bitstring; new dek: bitstring; new rM: bitstring; new rX: bitstring;
+  let core = (ctxLabel, salt) in
+  let hc = h(core) in
+  let cm = ctM(pm, rM) in
+  let cx = ctX(px, rX) in
+  let w = senc(dek, kdfW(comb(ss(rM), ss(rX), cx, px), hc)) in
+  let pl = senc(secretMsg, kdfP(dek, hc)) in
+  event Sent(secretMsg);
+  out(c, (core, cm, cx, w, pl, signM(sM, (hc, pl)), signE(sE, (hc, pl)))).
+
+let Receiver(kM: skey, kX: skey, vM: pkey, vE: pkey) =
+  in(c, (core: bitstring, cm: bitstring, cx: bitstring, w: bitstring, pl: bitstring, sgM: bitstring, sgE: bitstring));
+  let hc = h(core) in
+  if verM(vM, (hc, pl), sgM) = true then
+  if verE(vE, (hc, pl), sgE) = true then
+  let dek = sdec(w, kdfW(comb(decM(kM, cm), decX(kX, cx), cx, pkX(kX)), hc)) in
+  let m = sdec(pl, kdfP(dek, hc)) in
+  event Accept(m).

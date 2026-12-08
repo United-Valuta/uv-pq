@@ -1,0 +1,7 @@
+(* Envelope v2 model, scenario: classical_broken. Expected: see README.md. *)
+process
+  new kM: skey; new kX: skey; new sM: skey; new sE: skey;
+  out(c, (pkM(kM), pkX(kX), spkM(sM), spkE(sE)));
+  ( out(c, kX) | out(c, sE)
+  | !Sender(pkM(kM), pkX(kX), sM, sE)
+  | !Receiver(kM, kX, spkM(sM), spkE(sE)) )

@@ -1,0 +1,14 @@
+name: formal
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  proverif:
+    name: ProVerif envelope v2 (hybrid secrecy + authenticity, one family broken)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq proverif && proverif --help 2>&1 | head -1 || true
+      - run: bash formal/check.sh
