@@ -124,9 +124,9 @@ jobs:
           rss rs-seal $RS seal --context $CTX --to "$D/t.pk" --to "$D/r.pk" --in "$D/in" --out "$D/rs.uvpq"
           # exactly 16384 full records of 4 + 65536 + 16 bytes after a header of a few KiB
           hdr=$(( $(stat -c %s "$D/rs.uvpq") - 16384 * 65556 )); echo "header $hdr bytes"; test $hdr -gt 0 -a $hdr -lt 8192
-          rss ts-open ts open --context $CTX --key "$D/t.sk" --in "$D/rs.uvpq" --out "$D/out"
+          rss ts-open node ts/tools/uvpq-file.ts open --context $CTX --key "$D/t.sk" --in "$D/rs.uvpq" --out "$D/out"
           cmp "$D/in" "$D/out" && rm "$D/out" && echo "Rust -> TS: 1 GiB identical"
-          rss ts-seal ts seal --context $CTX --to "$D/r.pk" --in "$D/in" --out "$D/ts.uvpq"
+          rss ts-seal node ts/tools/uvpq-file.ts seal --context $CTX --to "$D/r.pk" --in "$D/in" --out "$D/ts.uvpq"
           rss rs-open $RS open --context $CTX --key "$D/r.sk" --in "$D/ts.uvpq" --out "$D/out"
           cmp "$D/in" "$D/out" && rm "$D/out" && echo "TS -> Rust: 1 GiB identical"
           limit rs-seal 65536; limit rs-open 65536; limit ts-seal 262144; limit ts-open 262144
