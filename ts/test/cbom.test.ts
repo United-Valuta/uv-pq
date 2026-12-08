@@ -69,9 +69,10 @@ before(async () => {
 
 after(() => rmSync(root, { recursive: true, force: true }));
 
-test('CycloneDX 1.6 envelope and component structure', () => {
+test('CycloneDX 1.7 envelope and component structure', () => {
   assert.equal(bom.bomFormat, 'CycloneDX');
-  assert.equal(bom.specVersion, '1.6');
+  assert.equal(bom.specVersion, '1.7');
+  assert.equal(bom.$schema, 'http://cyclonedx.org/schema/bom-1.7.schema.json');
   assert.match(String(bom.serialNumber), /^urn:uuid:[0-9a-f-]{36}$/);
   assert.equal(bom.version, 1);
   const meta = bom.metadata as { timestamp: string; tools: { components: { type: string; name: string }[] }; properties: { name: string; value: string }[] };
@@ -81,7 +82,12 @@ test('CycloneDX 1.6 envelope and component structure', () => {
   assert.ok(!JSON.stringify(bom).toLowerCase().includes('quantum-proof"') && !/is quantum-proof|are quantum-proof/i.test(JSON.stringify(bom)));
   const refs = new Set<string>();
   const ASSET = new Set(['algorithm', 'certificate', 'protocol', 'related-crypto-material']);
-  const PRIM = new Set(['drbg', 'mac', 'block-cipher', 'stream-cipher', 'signature', 'hash', 'pke', 'xof', 'kdf', 'key-agree', 'kem', 'ae', 'combiner', 'other', 'unknown']);
+  const PRIM = new Set(['drbg', 'mac', 'block-cipher', 'stream-cipher', 'signature', 'hash', 'pke', 'xof', 'kdf', 'key-agree', 'kem', 'ae', 'combiner', 'key-wrap', 'other', 'unknown']);
+  // Subsets of the 1.7 registry (cryptography-defs.schema.json) that this emitter may produce.
+  const FAMILIES = new Set(['3DES', 'AES', 'BLAKE2', 'BLAKE3', 'BLS', 'ChaCha20', 'CMAC', 'DES', 'DSA', 'ECDH', 'ECDSA', 'ECIES', 'EdDSA', 'FFDH', 'HKDF', 'HMAC', 'KMAC', 'LMS', 'MD4', 'MD5', 'ML-DSA', 'ML-KEM', 'PBKDF2', 'Poly1305', 'RC2', 'RC4', 'RSAES-OAEP', 'RSAES-PKCS1', 'RSASSA-PKCS1', 'RSASSA-PSS', 'SHA-1', 'SHA-2', 'SHA-3', 'SLH-DSA', 'XMSS', 'bcrypt']);
+  const CURVES = new Set(['nist/P-256', 'nist/P-384', 'nist/P-521', 'secg/secp256k1', 'other/Curve25519', 'other/Curve448', 'other/Ed25519', 'other/Ed448', 'bls/BLS12-381']);
+  const DEPRECATED = ['"curve"', '"algorithmRef"', '"subjectPublicKeyRef"', '"cryptoRefArray"', '"signatureAlgorithmRef"'];
+  for (const d of DEPRECATED) assert.ok(!JSON.stringify(bom).includes(d + ':'), `no deprecated 1.7 field ${d}`);
   for (const c of comps) {
     assert.ok(c.type && c.name && c['bom-ref'], 'type, name, bom-ref');
     assert.ok(!refs.has(c['bom-ref']), `unique bom-ref ${c['bom-ref']}`);
@@ -92,6 +98,8 @@ test('CycloneDX 1.6 envelope and component structure', () => {
       const ap = c.cryptoProperties!.algorithmProperties;
       if (ap) {
         assert.ok(PRIM.has(String(ap.primitive)), `primitive ${ap.primitive}`);
+        if (ap.algorithmFamily !== undefined) assert.ok(FAMILIES.has(String(ap.algorithmFamily)), `family ${ap.algorithmFamily}`);
+        if (ap.ellipticCurve !== undefined) assert.ok(CURVES.has(String(ap.ellipticCurve)), `curve ${ap.ellipticCurve}`);
         if (ap.nistQuantumSecurityLevel !== undefined) assert.ok(Number(ap.nistQuantumSecurityLevel) >= 0 && Number(ap.nistQuantumSecurityLevel) <= 6);
       }
       assert.ok(urgency(c), `urgency on ${c.name}`);
@@ -101,11 +109,23 @@ test('CycloneDX 1.6 envelope and component structure', () => {
       for (const k of Object.keys(o)) assert.ok(['location', 'line', 'offset', 'symbol', 'additionalContext'].includes(k), `occurrence field ${k}`);
     }
   }
-  // algorithmRef targets exist
+  // relatedCryptographicAssets targets exist
+  let related = 0;
   for (const c of comps) {
-    const ref = c.cryptoProperties?.relatedCryptoMaterialProperties?.algorithmRef;
-    if (ref) assert.ok(refs.has(String(ref)), `algorithmRef ${ref} resolves`);
+    const cp = c.cryptoProperties as Record<string, { relatedCryptographicAssets?: { type: string; ref: string }[] }> | undefined;
+    for (const k of ['relatedCryptoMaterialProperties', 'certificateProperties', 'protocolProperties']) {
+      for (const r of cp?.[k]?.relatedCryptographicAssets ?? []) {
+        assert.deepEqual(Object.keys(r).sort(), ['ref', 'type']);
+        assert.ok(refs.has(r.ref), `relatedCryptographicAssets ${r.ref} resolves`);
+        related++;
+      }
+    }
   }
+  assert.ok(related > 0, 'at least one relatedCryptographicAssets link');
+  // families come from the registry; hybrids get none rather than a guessed one
+  assert.equal(byName('MD5')?.cryptoProperties?.algorithmProperties?.algorithmFamily, 'MD5');
+  assert.equal(byName('ML-KEM-768')?.cryptoProperties?.algorithmProperties?.algorithmFamily, 'ML-KEM');
+  assert.equal(byName('X25519MLKEM768')?.cryptoProperties?.algorithmProperties?.algorithmFamily, undefined);
 });
 
 test('detects assets across languages with file:line evidence', () => {

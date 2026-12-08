@@ -27,7 +27,7 @@ re-encrypting), passphrase/KEK-protected secret keys, signed key-rotation statem
 ## CBOM scanner
 
 `tools/cbom.ts` (in the repository, not in the npm package) builds a free Cryptography Bill of Materials
-for a source tree, in CycloneDX 1.6 format:
+for a source tree, in CycloneDX 1.7 format:
 
 ```
 node tools/cbom.ts <dir> [--tls host[:port] ...] [--out cbom.json] [--summary]

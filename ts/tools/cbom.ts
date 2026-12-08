@@ -1,4 +1,4 @@
-// uvpq-cbom: free Cryptography Bill of Materials (CBOM) scanner. Emits CycloneDX 1.6.
+// uvpq-cbom: free Cryptography Bill of Materials (CBOM) scanner. Emits CycloneDX 1.7.
 // uvpq-cbom: ignore-file  (this file's rule tables name every algorithm; scanning it would only report itself)
 //   node tools/cbom.ts <dir> [--tls host[:port] ...] [--out cbom.json] [--summary]
 // Read-only, static and heuristic. It finds cryptographic algorithms, libraries, TLS settings,
@@ -760,7 +760,40 @@ function walk(root: string, col: Collector, stats: ScanStats) {
   }
 }
 
-// ---------------------------------------------------------------- CycloneDX 1.6 assembly
+// ---------------------------------------------------------------- CycloneDX 1.7 assembly
+//
+// 1.7 deprecates `curve`, `algorithmRef`, `subjectPublicKeyRef` and `cryptoRefArray`; this emitter uses
+// `ellipticCurve`, `algorithmFamily` and `relatedCryptographicAssets` instead. Family and curve values are
+// taken from the 1.7 registry (cryptography-defs.schema.json, algorithmFamiliesEnum / ellipticCurvesEnum);
+// anything not in the registry (e.g. X-Wing, other hybrids) is emitted without a family, never a guessed one.
+
+const FAMILY_RULES: [RegExp, string][] = [
+  [/^(X-Wing|MLKEM1024-P384|X25519MLKEM768|UV-PQ hybrid|DHKEM)/, ''],
+  [/^ML-KEM/, 'ML-KEM'], [/^ML-DSA/, 'ML-DSA'], [/^SLH-DSA/, 'SLH-DSA'], [/^(LMS|HSS)\b/, 'LMS'], [/^XMSS/, 'XMSS'],
+  [/^(Ed25519|Ed448|EdDSA)/, 'EdDSA'], [/^ECDSA/, 'ECDSA'], [/^(ECDH|X25519|X448|XDH)/, 'ECDH'], [/^ECIES/, 'ECIES'],
+  [/^DH \(finite field\)|^FFDH/, 'FFDH'], [/^DSA\b/, 'DSA'], [/^BLS/, 'BLS'],
+  [/^RSA-OAEP|^RSAES-OAEP/, 'RSAES-OAEP'], [/^RSA-PSS|^RSASSA-PSS/, 'RSASSA-PSS'], [/^RSASSA-PKCS1/, 'RSASSA-PKCS1'], [/^RSAES-PKCS1/, 'RSAES-PKCS1'],
+  [/^3DES/, '3DES'], [/^DES\b/, 'DES'], [/^AES/, 'AES'], [/^ChaCha20/, 'ChaCha20'], [/^RC2\b/, 'RC2'], [/^RC4\b/, 'RC4'],
+  [/^Poly1305/, 'Poly1305'], [/^HMAC/, 'HMAC'], [/^KMAC/, 'KMAC'], [/^CMAC/, 'CMAC'], [/^HKDF/, 'HKDF'], [/^PBKDF2/, 'PBKDF2'], [/^bcrypt/, 'bcrypt'],
+  [/^SHA-?1\b/, 'SHA-1'], [/^SHA3|^SHA-3|^SHAKE/, 'SHA-3'], [/^SHA-?(224|256|384|512)/, 'SHA-2'], [/^MD5/, 'MD5'], [/^MD4/, 'MD4'], [/^BLAKE2/, 'BLAKE2'], [/^BLAKE3/, 'BLAKE3'],
+];
+/** CycloneDX 1.7 algorithmFamily for a display name, or undefined when the registry has no family for it. */
+export function algorithmFamilyOf(name: string): string | undefined {
+  for (const [re, fam] of FAMILY_RULES) if (re.test(name)) return fam || undefined;
+  return undefined;
+}
+const CURVES: Record<string, string> = {
+  'P-256': 'nist/P-256', 'P-384': 'nist/P-384', 'P-521': 'nist/P-521', secp256k1: 'secg/secp256k1',
+  Curve25519: 'other/Curve25519', Curve448: 'other/Curve448', 'BLS12-381': 'bls/BLS12-381',
+};
+/** CycloneDX 1.7 ellipticCurve (registry "family/name") for an internal curve name. */
+export function ellipticCurveOf(curve: string | undefined, name: string): string | undefined {
+  if (!curve) return undefined;
+  if (/^Ed25519/.test(name)) return 'other/Ed25519';
+  if (/^Ed448/.test(name)) return 'other/Ed448';
+  return CURVES[curve];
+}
+const rel = (type: string, ...refs: (string | undefined)[]) => refs.filter((r): r is string => !!r).map((ref) => ({ type, ref }));
 
 const P = (name: string, value: string | number) => ({ name: `uvpq:cbom:${name}`, value: String(value) });
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
@@ -776,7 +809,8 @@ function algorithmComponent(ref: string, d: AlgDef, name: string): Component {
   return {
     type: 'cryptographic-asset', 'bom-ref': ref, name,
     cryptoProperties: { assetType: 'algorithm', algorithmProperties: clean({
-      primitive: d.primitive, parameterSetIdentifier: d.param, curve: d.curve, mode: d.mode, padding: d.padding,
+      primitive: d.primitive, algorithmFamily: algorithmFamilyOf(d.name), parameterSetIdentifier: d.param,
+      ellipticCurve: ellipticCurveOf(d.curve, d.name), mode: d.mode, padding: d.padding,
       classicalSecurityLevel: d.classical, nistQuantumSecurityLevel: d.nistQ }) },
   };
 }
@@ -821,7 +855,7 @@ function buildComponents(col: Collector): { components: Component[]; refs: Map<s
       c = h.assetType === 'certificate'
         ? { type: 'cryptographic-asset', 'bom-ref': refOf(`crypto/certificate/${slug(name)}`), name, cryptoProperties: { assetType: 'certificate', certificateProperties: { certificateFormat: 'X.509' } } }
         : { type: 'cryptographic-asset', 'bom-ref': refOf(`crypto/material/${slug(name)}`), name,
-          cryptoProperties: { assetType: 'related-crypto-material', relatedCryptoMaterialProperties: clean({ type: h.mtype, format: h.format, algorithmRef: algRef }) } };
+          cryptoProperties: { assetType: 'related-crypto-material', relatedCryptoMaterialProperties: clean({ type: h.mtype, format: h.format, relatedCryptographicAssets: rel('algorithm', algRef) }) } };
     }
     c.evidence = evidence;
     c.properties = props;
@@ -856,11 +890,11 @@ async function tlsComponents(targets: string[]): Promise<Component[]> {
       out.push({ ...algorithmComponent(keyRef, kd, `${kd.name} (${e.isCa ? 'CA' : 'leaf'} key, ${r.target})`), evidence: ev, properties: [P('migrationUrgency', kd.urgency), P('rationale', kd.why)] });
       out.push({ type: 'cryptographic-asset', 'bom-ref': certRef, name: `${e.isCa ? 'CA' : 'Leaf'} certificate ${e.subject || '(no CN)'} (${r.target})`,
         cryptoProperties: { assetType: 'certificate', certificateProperties: clean({ subjectName: e.subject || undefined, issuerName: e.issuer || undefined,
-          notValidAfter: Number.isFinite(nva) ? new Date(nva).toISOString() : undefined, certificateFormat: 'X.509', subjectPublicKeyRef: keyRef }) },
+          notValidAfter: Number.isFinite(nva) ? new Date(nva).toISOString() : undefined, certificateFormat: 'X.509', relatedCryptographicAssets: rel('publicKey', keyRef) }) },
         evidence: ev, properties: [P('migrationUrgency', 'HIGH'), P('rationale', 'WebPKI certificate with a classical signature/key; post-quantum WebPKI certificates are not yet deployable. ' + IR8547 + '.')] });
     });
     out.push({ type: 'cryptographic-asset', 'bom-ref': `crypto/protocol/tls-endpoint-${base}`, name: `TLS endpoint ${r.target}`,
-      cryptoProperties: { assetType: 'protocol', protocolProperties: clean({ type: 'tls', version: r.protocol?.replace(/^TLSv/, '') ?? undefined, cryptoRefArray: [groupRef, ...certRefs] }) },
+      cryptoProperties: { assetType: 'protocol', protocolProperties: clean({ type: 'tls', version: r.protocol?.replace(/^TLSv/, '') ?? undefined, relatedCryptographicAssets: [...rel('algorithm', groupRef), ...rel('certificate', ...certRefs)] }) },
       evidence: ev, properties: [P('migrationUrgency', r.pqKeyExchange ? 'OK' : 'CRITICAL'), ...r.findings.map((f) => P('tlsFinding', f))] });
   }
   return out;
@@ -868,7 +902,7 @@ async function tlsComponents(targets: string[]): Promise<Component[]> {
 
 export interface CbomOptions { tls?: string[]; now?: Date }
 
-/** Scan a directory (read-only) and optional TLS endpoints; return a CycloneDX 1.6 CBOM object. */
+/** Scan a directory (read-only) and optional TLS endpoints; return a CycloneDX 1.7 CBOM object. */
 export async function generateCbom(dir: string | null, opts: CbomOptions = {}): Promise<Record<string, unknown>> {
   const col = new Collector();
   const stats: ScanStats = { filesIgnoredByMarker: 0, filesScanned: 0, filesSkippedLarge: 0, filesNeverOpened: 0, keystoresListed: 0, dirsSkipped: 0 };
@@ -889,9 +923,9 @@ export async function generateCbom(dir: string | null, opts: CbomOptions = {}): 
     if (u) counts[u]++;
   }
   return {
-    $schema: 'http://cyclonedx.org/schema/bom-1.6.schema.json',
+    $schema: 'http://cyclonedx.org/schema/bom-1.7.schema.json',
     bomFormat: 'CycloneDX',
-    specVersion: '1.6',
+    specVersion: '1.7',
     serialNumber: `urn:uuid:${randomUUID()}`,
     version: 1,
     metadata: {
