@@ -1,0 +1,6 @@
+(* Contexts, scenario: contexts_noreserve. Expected: false (sanity: if the public API signed under reserved contexts, an attacker could mint envelope signatures). *)
+query y: bitstring, m: bitstring; event(Accepted(y, m)) ==> event(Sealed(y, m)).
+process
+  new kS: skey; new kR: skey;
+  out(c, (spk(kS), pk(kR)));
+  ( ! Sender(kS, pk(kR)) | ! SignApiNoReserve(kS) | ! Recipient(kR, spk(kS)) )

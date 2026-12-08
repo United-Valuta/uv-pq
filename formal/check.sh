@@ -24,4 +24,10 @@ run rotation rotation_classical_broken "true true"
 run rotation rotation_pq_broken "true true"
 run rotation rotation_authority_broken "false true"
 run rotation rotation_no_context "false true"
+# Rewrap (migration wraps only the sealed DEK).
+run rewrap rewrap_spec "true"
+run rewrap rewrap_nocommit "false"
+# Context binding (no replay across contexts, reserved contexts).
+run contexts contexts_spec "true"
+run contexts contexts_noreserve "false"
 exit $fail

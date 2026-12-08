@@ -1,0 +1,6 @@
+(* Rewrap, scenario: rewrap_spec. Expected: true. *)
+query core: bitstring, d: bitstring; event(Wrapped(core, d)) ==> event(Sealed(core, d)).
+process
+  new kA: skey; new kN: skey;
+  out(c, (pk(kA), pk(kN)));
+  ( ! Sender(pk(kA)) | ! RewrapSpec(kA, pk(kN)) )

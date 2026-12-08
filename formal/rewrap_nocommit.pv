@@ -1,0 +1,8 @@
+(* Rewrap, scenario: rewrap_nocommit. Expected: false (sanity: with payload authentication alone, an attacker
+   who injects a stanza AND replaces the payload makes the migration wrap its own DEK; the v2 commitment is what
+   pins the DEK to the core). *)
+query core: bitstring, d: bitstring; event(Wrapped(core, d)) ==> event(Sealed(core, d)).
+process
+  new kA: skey; new kN: skey;
+  out(c, (pk(kA), pk(kN)));
+  ( ! Sender(pk(kA)) | ! RewrapNoCommit(kA, pk(kN)) )

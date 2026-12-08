@@ -1,0 +1,6 @@
+(* Contexts, scenario: contexts_spec. Expected: true. *)
+query y: bitstring, m: bitstring; event(Accepted(y, m)) ==> event(Sealed(y, m)).
+process
+  new kS: skey; new kR: skey;
+  out(c, (spk(kS), pk(kR)));
+  ( ! Sender(kS, pk(kR)) | ! SignApi(kS) | ! Recipient(kR, spk(kS)) )

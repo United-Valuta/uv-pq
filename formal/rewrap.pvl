@@ -1,0 +1,61 @@
+(* UV-PQ rewrap (SPEC.md §6 "Recovering the DEK", §6.1, §7.1): symbolic model for ProVerif. Research round 2026-12-09.
+   An honest sender seals for recipient A. The stored envelope's stanzas and payload pass through the attacker
+   (storage, mailbox, backup), who may inject extra stanzas addressed to A carrying a DEK of its own choosing
+   and may replace the payload. The core is public (the attacker reads it) but reaches the rewrapper intact.
+   A then migrates the envelope to a new key N with rewrap. (Any change to the core breaks every honest stanza
+   and the commitment; to keep the model small the intact core is passed on a private channel.) AES-GCM is non-committing, as in keycommit.pvl.
+   Property: the DEK that rewrap wraps for the new key is the DEK the sender sealed with. *)
+
+free c: channel.
+free storedCore: channel [private].
+
+type skey.
+type pkey.
+
+fun pk(skey): pkey.
+fun aenc(pkey, bitstring): bitstring.
+reduc forall k: skey, d: bitstring; adec(k, aenc(pk(k), d)) = d.
+
+fun h(bitstring): bitstring.
+fun kdfC(bitstring, bitstring): bitstring.
+fun kdfP(bitstring, bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+fun mkc(bitstring, bitstring, bitstring, bitstring): bitstring.
+fun sdec(bitstring, bitstring): bitstring
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m
+otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring; sdec(mkc(k1, m1, k2, m2), k1) = m1
+otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring; sdec(mkc(k1, m1, k2, m2), k2) = m2.
+
+free ctx: bitstring.
+event Sealed(bitstring, bitstring).   (* core, DEK *)
+event Wrapped(bitstring, bitstring).  (* core, DEK that rewrap wrapped for the new key *)
+
+(* v2 sender: core = (pre, commitment). *)
+let Sender(pA: pkey) =
+  new salt: bitstring; new dek: bitstring; new m: bitstring;
+  let pre = (ctx, salt) in
+  let core = (pre, kdfC(dek, h(pre))) in
+  event Sealed(core, dek);
+  out(storedCore, core);
+  out(c, core);
+  out(c, (aenc(pA, dek), senc(m, kdfP(dek, h(core))))).
+
+(* SPEC rewrap: a candidate DEK is used only if it matches the commitment and authenticates the payload. *)
+let RewrapSpec(kA: skey, pN: pkey) =
+  in(storedCore, core: bitstring);
+  let (pre: bitstring, cmt: bitstring) = core in
+  in(c, (st: bitstring, pl: bitstring));
+  let dek = adec(kA, st) in
+  if kdfC(dek, h(pre)) = cmt then
+  let first = sdec(pl, kdfP(dek, h(core))) in
+  event Wrapped(core, dek);
+  out(c, aenc(pN, dek)).
+
+(* Sanity: payload authentication only, no commitment check (v1-style rule on a v2 envelope). *)
+let RewrapNoCommit(kA: skey, pN: pkey) =
+  in(storedCore, core: bitstring);
+  in(c, (st: bitstring, pl: bitstring));
+  let dek = adec(kA, st) in
+  let first = sdec(pl, kdfP(dek, h(core))) in
+  event Wrapped(core, dek);
+  out(c, aenc(pN, dek)).

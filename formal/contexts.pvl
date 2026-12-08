@@ -1,0 +1,57 @@
+(* UV-PQ context binding (SPEC.md §1, §5.2, §6): symbolic model for ProVerif. Research round 2026-12-09.
+   A signed envelope (sign-then-encrypt) made for application context x carries x in its core and a signature
+   under the reserved context "uvpq-seal/" || x over (coreHash, plaintext). The same signing key is also used by
+   the public detached sign API, which signs any (context, message) the attacker asks for, except that it refuses
+   the reserved contexts. The recipient states the context it expects.
+   Property: a plaintext accepted in context y was sealed by the sender in context y (no replay across contexts,
+   no cross-protocol use of detached signatures). *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun pk(skey): pkey.
+fun aenc(pkey, bitstring): bitstring.
+reduc forall k: skey, d: bitstring; adec(k, aenc(pk(k), d)) = d.
+fun spk(skey): pkey.
+fun sign(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; ver(spk(k), m, sign(k, m)) = true.
+
+fun h(bitstring): bitstring.
+fun kdfP(bitstring, bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+fun sealCtx(bitstring): bitstring.   (* "uvpq-seal/" || x  (reserved) *)
+fun appCtx(bitstring): bitstring.    (* any non-reserved context the public API accepts *)
+
+event Sealed(bitstring, bitstring).    (* context, plaintext *)
+event Accepted(bitstring, bitstring).
+
+let Sender(kS: skey, pR: pkey) =
+  in(c, (x: bitstring, m: bitstring));
+  new salt: bitstring; new dek: bitstring;
+  let core = (x, salt) in
+  let sg = sign(kS, (sealCtx(x), (h(core), m))) in
+  event Sealed(x, m);
+  out(c, (core, aenc(pR, dek), senc((sg, m), kdfP(dek, h(core))))).
+
+(* Public detached sign API as SPEC.md §5.2: reserved contexts are refused (only appCtx is reachable). *)
+let SignApi(kS: skey) =
+  in(c, (x: bitstring, m: bitstring)); out(c, sign(kS, (appCtx(x), m))).
+
+(* Sanity: an API that does NOT refuse reserved contexts. *)
+let SignApiNoReserve(kS: skey) =
+  in(c, (x: bitstring, m: bitstring));
+  (out(c, sign(kS, (appCtx(x), m))) | out(c, sign(kS, (sealCtx(x), m)))).
+
+let Recipient(kR: skey, vS: pkey) =
+  in(c, y: bitstring);   (* the context the application expects *)
+  in(c, (core: bitstring, st: bitstring, pl: bitstring));
+  let (x: bitstring, salt: bitstring) = core in
+  if x = y then
+  let dek = adec(kR, st) in
+  let (sg: bitstring, m: bitstring) = sdec(pl, kdfP(dek, h(core))) in
+  if ver(vS, (sealCtx(y), (h(core), m)), sg) = true then
+  event Accepted(y, m).

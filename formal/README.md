@@ -51,6 +51,24 @@ that holder asked for it.
 | `rotation_authority_broken` (sanity) | both authority keys | **false** | **true**: proof of possession still stops key substitution |
 | `rotation_no_context` (sanity) | nothing, but the oracle signs under `uvpq-rotation` too | **false**: domain separation is what stops it | **true** |
 
+**Rewrap (`rewrap.pvl`, added 2026-12-09).** The stored envelope passes through the attacker, who can
+inject stanzas for the migrating key holder and replace the payload. Property: the DEK that `rewrap` wraps
+for the new key is the DEK the sender sealed with.
+
+| Scenario | Rewrap rule | Result must be |
+|---|---|---|
+| `rewrap_spec` | candidate DEK must match the v2 commitment and authenticate the payload (SPEC.md §6.1) | **true** |
+| `rewrap_nocommit` (sanity) | payload authentication only | **false**: with a replaced payload, an injected stanza gets its DEK migrated |
+
+**Context binding (`contexts.pvl`, added 2026-12-09).** Signed envelopes carry their context in the core and
+sign under the reserved `uvpq-seal/<context>`; the same key also serves the public detached sign API.
+Property: a plaintext accepted in context `y` was sealed in context `y`.
+
+| Scenario | Public sign API | Result must be |
+|---|---|---|
+| `contexts_spec` | refuses reserved contexts (SPEC.md §5.2) | **true** |
+| `contexts_noreserve` (sanity) | also signs under `uvpq-seal/*` | **false**: envelope signatures can be minted |
+
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.
@@ -60,5 +78,8 @@ Limits, stated plainly:
 - STREAM is modelled for at most two chunks (no induction over length).
 - Rotation: freshness and ordering of statements (§7.2 has no sequence number; applications order them)
   and key states (§7.3) are not modelled.
-- Not modelled yet: rewrap, replay across contexts.
+- Rewrap and contexts: signatures are single-algorithm here (the hybrid argument is in
+  `envelope_v2.pvl`); rewrap gets the intact core on a private channel.
+- Not modelled: replay of an identical envelope within one context (an application concern:
+  UV-PQ has no replay cache), key states (§7.3), side channels and implementation bugs.
 - This is UV's own model, not an external audit or certification.
