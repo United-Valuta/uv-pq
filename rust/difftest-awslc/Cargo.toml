@@ -1,0 +1,19 @@
+# Differential test: UV-PQ's RustCrypto backends vs AWS-LC (formally verified mlkem-native /
+# mldsa-native, via aws-lc-rs). Research round 2026-12-08, R-08a. Outside the main workspace on
+# purpose: aws-lc needs a C toolchain + cmake and does not build for wasm32. Linux CI job only.
+[package]
+name = "uvpq-difftest-awslc"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+aws-lc-rs = "1.19"
+ml-kem = "=0.3.4"
+ml-dsa = "=0.1.2"
+getrandom = { version = "0.4.3", features = ["sys_rng"] }

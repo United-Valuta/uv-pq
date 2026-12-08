@@ -1,0 +1,15 @@
+name: difftest-awslc
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  awslc:
+    name: RustCrypto vs AWS-LC (mlkem-native / mldsa-native), ML-KEM-768/1024 + ML-DSA-65/87, both directions
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: rust/difftest-awslc } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --release -- --nocapture
