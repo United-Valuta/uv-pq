@@ -1327,7 +1327,11 @@ mod tests {
         assert!(chain(mk("0", "1", &[a]).as_bytes()), "version 0");
         assert!(chain(mk("1", "1", &[]).as_bytes()), "no roots");
         assert!(chain(mk("1.0", "1", &[a]).as_bytes()), "non-canonical number");
-        let upper = a.to_uppercase();
+        // root(1..3) hex can be all digits (fill 0x01..0x03), so use a fill with hex letters
+        let lower = to_hex(&encode_public_key(&root(0xab)));
+        assert!(!chain(mk("1", "1", &[lower.as_str()]).as_bytes()), "lowercase 0xab root parses");
+        let upper = lower.to_uppercase();
+        assert_ne!(upper, lower);
         assert!(chain(mk("1", "1", &[upper.as_str()]).as_bytes()), "uppercase hex");
         let release_hex = to_hex(&encode_public_key(&rel(9)));
         assert!(chain(mk("1", "1", &[release_hex.as_str()]).as_bytes()), "0x0102 key as a root");
