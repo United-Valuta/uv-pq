@@ -40,11 +40,25 @@ fn public<T: ?Sized>(x: &T) {
     unsafe { uvct_public(x as *const T as *const u8, size_of_val(x)) }
 }
 
-/// Taint a whole key object, then declassify every copy of a known public byte string inside it.
+unsafe extern "C" {
+    fn malloc_usable_size(p: *const u8) -> usize; // glibc; Valgrind replaces it with its own allocator's answer
+}
+
+/// Taint a whole key object (and the heap blocks it owns), then declassify:
+/// - every copy of a known public byte string (e.g. ML-KEM rho),
+/// - every aligned 8-byte word that is a pointer into the heap. Pointers are not key material; tainting
+///   them would make every load through them, and the final `free`, look like a leak (harness artifact).
+///   The heap blocks they point to ARE tainted, one level deep, with the same rules.
 fn secret_except<T>(obj: &T, public_parts: &[&[u8]]) {
-    let p = obj as *const T as *const u8;
-    let n = size_of_val(obj);
-    public(obj); // padding bytes are "undefined" to memcheck; the search below must not branch on them
+    let probe = Box::new([0u8; 64]);
+    let heap = (&*probe as *const [u8; 64] as usize).saturating_sub(1 << 28)..(&*probe as *const [u8; 64] as usize) + (1 << 28);
+    let mut pointers = 0usize;
+    taint_region(obj as *const T as *const u8, size_of_val(obj), public_parts, &heap, 1, &mut pointers);
+    eprintln!("  (key object {} bytes, {} owned heap pointer(s) declassified)", size_of_val(obj), pointers);
+}
+
+fn taint_region(p: *const u8, n: usize, public_parts: &[&[u8]], heap: &std::ops::Range<usize>, depth: u8, pointers: &mut usize) {
+    unsafe { uvct_public(p, n) }; // padding is "undefined" to memcheck; the scans below must not branch on it
     let bytes = unsafe { std::slice::from_raw_parts(p, n) };
     let mut spans = Vec::new();
     for needle in public_parts {
@@ -54,9 +68,29 @@ fn secret_except<T>(obj: &T, public_parts: &[&[u8]]) {
             }
         }
     }
-    secret(obj);
+    let mut owned = Vec::new();
+    let first = (8 - (p as usize % 8)) % 8;
+    let mut i = first;
+    while i + 8 <= n {
+        let w = usize::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+        if heap.contains(&w) && w % 8 == 0 {
+            spans.push((i, 8));
+            owned.push(w as *const u8);
+        }
+        i += 8;
+    }
+    unsafe { uvct_secret(p, n) };
     for (i, l) in spans {
         unsafe { uvct_public(p.add(i), l) }
+    }
+    *pointers += owned.len();
+    if depth > 0 {
+        for q in owned {
+            let size = unsafe { malloc_usable_size(q) };
+            if size > 0 {
+                taint_region(q, size, public_parts, heap, depth - 1, pointers);
+            }
+        }
     }
 }
 
