@@ -713,11 +713,11 @@ mod proofs {
 
     // STREAM framing for every plaintext length up to 4 chunks + 1, as four harnesses: one combined harness ran
     // out of memory on a standard CI runner (first run, 2026-12-09). Each harness uses no kani::assume after the
-    // length bound, so no path is pruned.
+    // length bound, so no path is pruned. Unwind 14: the 12-byte nonce comparison is a loop (13 needed).
 
     /// What the writer writes, the reader accepts with the same length.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(14)]
     #[kani::solver(cadical)]
     fn stream_framing() {
         let len: usize = kani::any();
@@ -727,7 +727,7 @@ mod proofs {
 
     /// Dropping trailing records is detected.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(14)]
     #[kani::solver(cadical)]
     fn stream_truncation_detected() {
         let len: usize = kani::any();
@@ -741,7 +741,7 @@ mod proofs {
 
     /// Appending a record (any nonce flag, any size) is detected.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(14)]
     #[kani::solver(cadical)]
     fn stream_extension_detected() {
         let len: usize = kani::any();
@@ -753,7 +753,7 @@ mod proofs {
 
     /// Swapping two records is detected.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(14)]
     #[kani::solver(cadical)]
     fn stream_reorder_detected() {
         let len: usize = kani::any();
