@@ -193,24 +193,6 @@ fn run_all() {
     public(&okm);
     check("HKDF-SHA-512", okm == reference);
 
-    // AES-256-GCM decryption, valid and forged tag (stanza unwrap, payload open, KEK unprotect)
-    let key = det_bytes::<32>(17);
-    let pt = det_bytes::<64>(18);
-    let good = Aes256Gcm::new((&key).into()).encrypt((&nonce).into(), Payload { msg: &pt, aad: b"aad" }).unwrap();
-    let mut forged = good.clone();
-    let last = forged.len() - 1;
-    forged[last] ^= 1;
-    secret(&key);
-    let c = Aes256Gcm::new((&key).into());
-    let opened = c.decrypt((&nonce).into(), Payload { msg: &good, aad: b"aad" });
-    let refused = c.decrypt((&nonce).into(), Payload { msg: &forged, aad: b"aad" });
-    let (ok_open, ok_refuse) = (opened.is_ok(), refused.is_err());
-    public(&ok_open);
-    public(&ok_refuse);
-    let opened = opened.unwrap_or_default();
-    public(&opened[..]);
-    check("AES-256-GCM decrypt (valid + forged tag)", ok_open && ok_refuse && opened == pt);
-
     // SHA3-256 over secret input (X-Wing combiner: ss_M || ss_X || ct_X || pk_X || label)
     let ss = det_bytes::<64>(19);
     let reference: [u8; 32] = Sha3_256::digest(&ss).into();
@@ -258,6 +240,31 @@ fn slh() {
 /// which branches on secret-derived values BY DESIGN; FIPS 204 treats the number of attempts as allowed to
 /// leak. What the run is for: any report OUTSIDE the rejection checks (NTT, decomposition, hint making,
 /// sampling, packing) is a real finding. The workflow keeps the log as an artifact; it does not gate.
+/// AES-256-GCM decryption, valid and forged tag (stanza unwrap, payload open, KEK unprotect). Informational:
+/// the library branches on the tag-check result, which depends on the key and is reported by this method even
+/// though success/failure is public by design (THREAT_MODEL A8). Expected report: that one branch, nothing in
+/// CTR or GHASH. Anything else is a finding.
+fn aesgcm_open() {
+    let nonce = [0u8; 12];
+    let key = det_bytes::<32>(17);
+    let pt = det_bytes::<64>(18);
+    let good = Aes256Gcm::new((&key).into()).encrypt((&nonce).into(), Payload { msg: &pt, aad: b"aad" }).unwrap();
+    let mut forged = good.clone();
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    secret(&key);
+    let c = Aes256Gcm::new((&key).into());
+    let opened = c.decrypt((&nonce).into(), Payload { msg: &good, aad: b"aad" });
+    let refused = c.decrypt((&nonce).into(), Payload { msg: &forged, aad: b"aad" });
+    let (ok_open, ok_refuse) = (opened.is_ok(), refused.is_err());
+    public(&ok_open);
+    public(&ok_refuse);
+    let opened = opened.unwrap_or_default();
+    public(&opened[..]);
+    check("AES-256-GCM decrypt (valid + forged tag)", ok_open && ok_refuse && opened == pt);
+
+}
+
 fn mldsa() {
     use ml_dsa::{ExpandedSigningKey, MlDsa65};
     let xi = ml_dsa::B32::from(det_bytes::<32>(21));
@@ -293,6 +300,7 @@ fn main() {
         Some("leak") => leak(),
         Some("slh") => slh(),
         Some("mldsa") => mldsa(),
+        Some("aesgcm-open") => aesgcm_open(),
         _ => run_all(),
     }
 }

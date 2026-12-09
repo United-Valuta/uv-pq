@@ -16,11 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo install --locked kani-verifier
+      # --features acvp-wrapper: cargo kani builds every target, and the ACVP wrapper binary requires that feature.
       - run: cargo kani setup
-      - run: cargo kani --harness chunk_nonce_injective
-      - run: cargo kani --harness stream_framing
-      - run: cargo kani --harness kdf_labels_separated
-      - run: cargo kani --harness stanza_binding_injective
-      - run: cargo kani --harness xwing_combine_preimage_matches_draft
-      - run: cargo kani --harness xwing_length_checks_do_not_panic
-      - run: cargo kani --harness reader_is_panic_free_and_bounded
+      - run: cargo kani --features acvp-wrapper --harness chunk_nonce_injective
+      - run: cargo kani --features acvp-wrapper --harness stream_framing
+      - run: cargo kani --features acvp-wrapper --harness kdf_labels_separated
+      - run: cargo kani --features acvp-wrapper --harness stanza_binding_injective
+      - run: cargo kani --features acvp-wrapper --harness xwing_combine_preimage_matches_draft
+      - run: cargo kani --features acvp-wrapper --harness xwing_length_checks_do_not_panic
+      - run: cargo kani --features acvp-wrapper --harness reader_is_panic_free_and_bounded

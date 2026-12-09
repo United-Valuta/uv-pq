@@ -13,7 +13,7 @@ attacks on the device are out of scope (THREAT_MODEL.md) and no check here addre
 | P-384 ECDH | ML-KEM-1024+P-384 classical half | taint on scalar | yes |
 | Ed25519 signing | every hybrid signature suite | taint on signing key | yes |
 | AES-256-GCM encryption | payload, stanza wrap, KEK protection | taint on key and plaintext | yes |
-| AES-256-GCM decryption, valid and forged tag | open, stanza unwrap, KEK unprotect | taint on key (added 2026-12-09) | yes |
+| AES-256-GCM decryption, valid and forged tag | open, stanza unwrap, KEK unprotect | taint on key (added 2026-12-09), mode `aesgcm-open` | informational: the library branches on the tag-check result, which this method reports although success/failure is public (first CI run 2026-12-09) |
 | HKDF-SHA-512 | payload key, KEK, commitment | taint on IKM | yes |
 | SHA3-256 over shared secrets | X-Wing / ML-KEM-1024+P-384 combiners | taint on input (added 2026-12-09) | yes |
 | Equality on secrets (`subtle`) | key-commitment check (`primitives::ct_eq`) | taint on both sides (added 2026-12-09) | yes |

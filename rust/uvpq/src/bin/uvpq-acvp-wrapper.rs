@@ -119,11 +119,12 @@ fn mldsa<P: MlDsaParams>(op: &str, a: &[&[u8]]) -> R {
             }
             let enc: ml_dsa::ExpandedSigningKeyBytes<P> = sk.try_into().map_err(|_| "ML-DSA sigGen: secret key length")?;
             let rnd = ml_dsa::B32::try_from(rnd).map_err(|_| "ML-DSA sigGen: randomizer must be 32 bytes")?;
-            let sig = std::panic::catch_unwind(|| {
+            // The key bytes are only read inside; a panic leaves no shared state behind.
+            let sig = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let key = ExpandedSigningKey::<P>::from_expanded(&enc);
                 // External, pure interface: M' = 0x00 || len(ctx) || ctx || M (FIPS 204 Alg. 2).
                 key.sign_internal(&[&[0u8, ctx.len() as u8], ctx, msg], &rnd).encode().to_vec()
-            })
+            }))
             .map_err(|_| "ML-DSA sigGen: malformed secret key")?;
             Ok(vec![sig])
         }

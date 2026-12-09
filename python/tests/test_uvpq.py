@@ -93,9 +93,15 @@ class Library(unittest.TestCase):
     def test_long_lived_and_pure_pq_suites(self):
         uv = self.uv
         x, l, p = uv.generate_kem_key(), uv.generate_kem_key(KemSuite.MLKEM1024_P384), uv.generate_kem_key(KemSuite.MLKEM1024)
-        env = uv.seal(b"backup", "uv-py/backup", [x.public, l.public, p.public])
+        env = uv.seal(b"backup", "uv-py/backup", [x.public, l.public])
         for k in (x, l):
             self.assertEqual(uv.open(env, "uv-py/backup", [k.secret]).plaintext, b"backup")
+        # Pure ML-KEM-1024 (0x0003) envelopes cannot be opened through the C ABI yet (CHANGELOG): the default policy
+        # refuses the suite, so the error is POLICY, never a silent success.
+        pure = uv.seal(b"backup", "uv-py/backup", [p.public])
+        with self.assertRaises(UvPqError) as c:
+            uv.open(pure, "uv-py/backup", [p.secret])
+        self.assertEqual(c.exception.code, "POLICY")
         s = uv.generate_sig_key(SigSuite.MLDSA87)
         sig = uv.sign(s.secret, "uv-py/cnsa2", b"m")
         self.assertTrue(uv.verify_cnsa2(s.public, "uv-py/cnsa2", b"m", sig))
