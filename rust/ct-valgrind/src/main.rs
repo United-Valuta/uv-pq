@@ -187,6 +187,15 @@ fn run_all() {
     public(&okm);
     check("HKDF-SHA-512", okm == reference);
 
+}
+
+/// SLH-DSA-SHA2-128s signing, sk_seed tainted (NOT in the default run; `uvpq-ct-valgrind slh`).
+/// Known result (CI 2026-12-09): memcheck reports the WOTS+ chain loop (slh-dsa wots.rs:75). On the upper
+/// hypertree layers WOTS+ signs the ROOT of the XMSS tree below, and that root is computed from sk_seed, so the
+/// taint reaches the chain lengths. Those roots are public (every verifier recomputes them from the signature),
+/// so this is a limit of the outside-in taint method, not a leak. Checking SLH-DSA properly needs
+/// declassification inside the library (annotate the roots), which this harness cannot do from outside.
+fn slh() {
     // SLH-DSA-SHA2-128s signing (PQ half of suite 0x0103, release/root signing). Only sk_seed is tainted:
     // sk_prf feeds R = PRF_msg(sk_prf, opt_rand, M), which is PUBLISHED in the signature and selects the
     // FORS/hypertree indices, so tainting it would report the (public) tree walk. What this checks is that the
@@ -221,6 +230,7 @@ fn leak() {
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("leak") => leak(),
+        Some("slh") => slh(),
         _ => run_all(),
     }
 }

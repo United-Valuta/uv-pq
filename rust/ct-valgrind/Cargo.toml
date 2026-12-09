@@ -1,6 +1,12 @@
 # Constant-time taint check under Valgrind memcheck (ctgrind method). Research round 2026-12-09, R-07b.
 # Secret key material is marked "undefined"; memcheck then reports every branch and every memory address
 # that depends on it. Outside the main workspace: needs valgrind headers + a C compiler. Linux CI job only.
+# Covered (default run): ML-KEM-768/1024 decapsulation incl. implicit rejection, X25519, P-384 ECDH, Ed25519 sign,
+# AES-256-GCM, HKDF-SHA-512. NOT covered by this method, with reason:
+# - ML-DSA signing: the rejection loop branches on secret-derived candidates by design (FIPS 204 declassifies the
+#   rejected/accepted outcome); outside-in taint cannot separate that from a leak.
+# - SLH-DSA signing (`uvpq-ct-valgrind slh` reproduces it): hypertree roots are public but computed from sk_seed,
+#   so the WOTS+ chain lengths look tainted. Needs declassification inside the library.
 [package]
 name = "uvpq-ct-valgrind"
 version = "0.0.0"
