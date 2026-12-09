@@ -1,0 +1,9 @@
+{
+ "description": "UV-PQ SPEC §8 method 3 vector. \"Hardware\" = software double: wrapped = nonce(12) || AES-256-GCM(hw_key, nonce, aad, DEK). Throwaway test key.",
+ "platform": 240,
+ "alias": "uvpq.vector.v1",
+ "label": "vector-device",
+ "hw_key": "8d49bc190d9e8c81d7190e854329022a8a544bfdd7b8dc4614a09e0ed6980830",
+ "blob": "555650510140020103f00e757670712e766563746f722e76310000003c95b66c8d064fcb6654e1c4a518b3c8d71f6dc2675e5b92f7d6c784e8b5e9dc866e0a338fe4e62905ef5f6afa85b655de85d57bcd507e0e9f10e483570d766563746f722d646576696365aa8add550d51ed370a4108400000003cf483a334c092db2fb2cba365a8c8b1c09a6ea3428eb89738ab4bccfd7aed97d109f225812816fe02076de947ecefcee01f76c3507130c6256ec8581d",
+ "secret_object": "555650510102000100000020c5aaf403530219d29123971452d87ea58cebb6b4898cf0edd45309a57b02c70d"
+}

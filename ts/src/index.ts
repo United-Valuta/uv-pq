@@ -19,9 +19,9 @@ export { EnvelopeVersion, envelopeVersion, open, openStream, recipients, rewrap,
 export type { ByteSource, EnvelopeVersionId, OpenOptions, Opened, RewrapOptions, SealOptions, StreamSealOptions } from './envelope.ts';
 export { openFile, sealFile } from './file.ts';
 export {
-  DEFAULT_ARGON2, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation,
+  DEFAULT_ARGON2, HwPlatform, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation,
 } from './keys.ts';
-export type { KeyState, Protector, Rotation } from './keys.ts';
+export type { HardwareWrap, KeyState, Protector, Rotation } from './keys.ts';
 export {
   COMPOSITE_PREFIX, MLDSA65_ED25519_SHA512, compositeGenerate, compositeKeyPairFromSecret, compositeMessageRepresentative, compositeSign,
   compositeVerify,

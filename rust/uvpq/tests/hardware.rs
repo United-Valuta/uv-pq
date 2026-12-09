@@ -138,3 +138,17 @@ fn every_single_bit_flip_is_refused() {
         assert!(unprotect_secret_key_any(&blob[..cut], &Protector::Hardware(&hw), &Policy::default()).is_err(), "truncation {cut} accepted");
     }
 }
+
+// Cross-language: a method-3 blob written by the TypeScript implementation opens in Rust with the same
+// software double (wrapped = nonce || AES-256-GCM(hw_key, nonce, aad, DEK)).
+#[test]
+fn typescript_vector_opens() {
+    let path = format!("{}/../../vectors/uvpq-hwwrap-vectors.json", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let h = |k: &str| hex::decode(v[k].as_str().unwrap()).unwrap();
+    let alias: &'static str = Box::leak(v["alias"].as_str().unwrap().to_string().into_boxed_str());
+    let hw = SoftHw { key: h("hw_key").try_into().unwrap(), alias, platform: v["platform"].as_u64().unwrap() as u8, refuse: Cell::new(false), corrupt_wrap: false };
+    let (sk, label) = unprotect_secret_key_any(&h("blob"), &Protector::Hardware(&hw), &Policy::default()).unwrap();
+    assert_eq!(label, v["label"].as_str().unwrap());
+    assert_eq!(hex::encode(encode_secret_key(&sk)), v["secret_object"].as_str().unwrap());
+}

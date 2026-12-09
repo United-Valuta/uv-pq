@@ -163,6 +163,51 @@ int32_t uvpq_verify_cat5(const uint8_t *pub, size_t pub_len,
                          const uint8_t *message, size_t message_len,
                          const uint8_t *signature, size_t signature_len);
 
+/* ---- Provenance statements (SPEC.md §7.4, draft 2026-12-09) ---------------------------------
+ * Tool call: prev64 = uvpq_provenance_link(previous signed statement), or 64 zero bytes for seq 0.
+ * Verify functions return UVPQ_OK when valid; UVPQ_ERR_AUTH when input/output/content differ;
+ * UVPQ_ERR_BAD_SIGNATURE for a wrong signer. */
+int32_t uvpq_provenance_sign_tool_call(const uint8_t *secret, size_t secret_len,
+                                       const uint8_t *agent, size_t agent_len,
+                                       const uint8_t *session, size_t session_len,
+                                       uint64_t seq,
+                                       const uint8_t *tool, size_t tool_len,
+                                       const uint8_t *tool_input, size_t tool_input_len,
+                                       const uint8_t *tool_output, size_t tool_output_len,
+                                       uint64_t time_ms, const uint8_t *prev64, uvpq_buf *out);
+int32_t uvpq_provenance_verify_tool_call(const uint8_t *pub, size_t pub_len,
+                                         const uint8_t *signed_stmt, size_t signed_len,
+                                         const uint8_t *tool_input, size_t tool_input_len,
+                                         const uint8_t *tool_output, size_t tool_output_len);
+int32_t uvpq_provenance_link(const uint8_t *signed_stmt, size_t signed_len, uvpq_buf *out64);
+int32_t uvpq_provenance_sign_media(const uint8_t *secret, size_t secret_len,
+                                   const uint8_t *media_type, size_t media_type_len,
+                                   const uint8_t *content, size_t content_len,
+                                   const uint8_t *publisher, size_t publisher_len,
+                                   uint64_t issued_ms,
+                                   const uint8_t *assertions, size_t assertions_len, uvpq_buf *out);
+int32_t uvpq_provenance_verify_media(const uint8_t *pub, size_t pub_len,
+                                     const uint8_t *signed_stmt, size_t signed_len,
+                                     const uint8_t *content, size_t content_len);
+
+/* ---- Hardware-wrapped secret keys (SPEC.md §8 method 3) -------------------------------------
+ * The host (Android Keystore/StrongBox via JNI, Apple Secure Enclave via Swift) supplies wrap/unwrap.
+ * Callbacks return 0 on success, anything else on failure; the library then fails closed (UVPQ_ERR_KEY).
+ * wrap writes at most out_cap (UVPQ_HW_WRAPPED_MAX = 4096) bytes; unwrap writes 32 bytes. */
+typedef struct {
+  void *ctx;
+  uint8_t platform; /* 1 StrongBox, 2 TEE, 3 Secure Enclave, 0xF0 test double */
+  const uint8_t *alias;
+  size_t alias_len;
+  int32_t (*wrap)(void *ctx, const uint8_t *dek32, const uint8_t *aad, size_t aad_len,
+                  uint8_t *out, size_t out_cap, size_t *out_len);
+  int32_t (*unwrap)(void *ctx, const uint8_t *wrapped, size_t wrapped_len,
+                    const uint8_t *aad, size_t aad_len, uint8_t *dek_out32);
+} uvpq_hw_callbacks;
+int32_t uvpq_protect_hw(const uint8_t *secret, size_t secret_len, const uvpq_hw_callbacks *cb,
+                        const uint8_t *label, size_t label_len, uvpq_buf *out);
+int32_t uvpq_unprotect_hw(const uint8_t *blob, size_t blob_len, const uvpq_hw_callbacks *cb, uvpq_buf *out);
+
 #ifdef __cplusplus
 }
 #endif

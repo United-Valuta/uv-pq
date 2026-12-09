@@ -19,6 +19,8 @@ use uvpq::suites::Policy;
 use uvpq::{objects, Error, OpenOptions, SealOptions, KIND};
 use zeroize::Zeroize;
 
+pub mod ext;
+
 #[cfg(feature = "jni")]
 pub mod jni_bridge;
 
