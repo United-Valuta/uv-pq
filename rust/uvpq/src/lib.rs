@@ -22,7 +22,7 @@ pub mod suites;
 #[allow(deprecated)]
 pub use envelope::seal_v1;
 pub use envelope::{envelope_version, open, open_stream, recipients, rewrap, seal, seal_stream, OpenOptions, Opened, SealOptions, ENVELOPE_V1, ENVELOPE_V2};
-pub use keys::{issue_rotation, protect_secret_key, unprotect_secret_key, verify_rotation, Argon2Params, KeyState, Keyring, Protector, Rotation, RotationArgs};
+pub use keys::{hw_platform, issue_rotation, protect_secret_key, unprotect_secret_key, verify_rotation, Argon2Params, HardwareWrap, KeyState, Keyring, Protector, Rotation, RotationArgs};
 pub use objects::{
     decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, generate_kem_key, generate_kem_key_for, generate_kem_key_suite,
     generate_sig_key, generate_sig_key_for, key_id, PublicKey, SecretKey,

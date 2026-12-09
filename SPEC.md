@@ -392,11 +392,17 @@ rewrapped) → `retired`. A key is never retired while active.
 header(0x40, 0x0201) | u8 method | method params | short(label) | nonce (12) | bytes(AEAD(key, nonce, aad = all previous bytes, secretKeyObject))
 method 1 (KEK from KMS/HSM/OS keystore): salt (32);  key = HKDF(kek, salt, "UVPQ-v1-PROTECT\0", 32)
 method 2 (passphrase): u32 memoryKiB | u32 passes | u32 parallelism | salt (16);  key = Argon2id(pass, salt, 32)
+method 3 (hardware, draft 2026-12-09): u8 platform | short(alias) | bytes(wrappedDEK);  key = HKDF(DEK, "", "UVPQ-v1-PROTECT-HW\0", 32)
+         wrappedDEK = HW-Wrap(DEK, aad = "UVPQ-v1-HWWRAP\0" || all bytes before wrappedDEK)   (platform 1 StrongBox, 2 TEE, 3 Secure Enclave)
 ```
 Argon2id parameters must lie in 19 MiB..1 GiB memory, 2..10 passes, 1..8 lanes, on
 protect and on open. The lower bound stops a weak blob being written; the parameters are
 also covered by the AEAD tag. The upper bound limits the work a crafted blob can force
-before its tag is checked. The KEK must be 32 bytes.
+before its tag is checked. The KEK must be 32 bytes. Method 3: the DEK is 32 random bytes wrapped by a non-exportable hardware key named by
+`alias`; the wrap must authenticate the aad. Opening fails closed: a refused or failed hardware unwrap, another
+platform byte or alias, or a protector of another method is an error, never a fallback. Protect unwraps once
+before returning (self-check). The platform byte is a claim; proving the key is hardware-backed is the
+platform's key attestation (see `platform/README.md`).
 
 ## 9. Transport (TLS) profile
 UV-PQ does not replace TLS. For connections the profile is:

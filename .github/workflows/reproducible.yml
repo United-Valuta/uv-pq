@@ -1,5 +1,6 @@
-# Two independent builds (different runner images, different checkout paths, different users' HOME layout)
-# must produce bit-for-bit identical WASM and native artefacts.
+# Two independent builds (runner images Ubuntu 24.04 / 22.04, different checkout paths) must produce bit-for-bit
+# identical artefacts: WASM and the static C library on the bare runners (host-independent), the shared C library
+# inside the pinned rust:1.100.1-slim image (its linker and C runtime are part of the declared build).
 name: reproducible
 on:
   push:
@@ -28,13 +29,20 @@ jobs:
         run: |
           RUSTFLAGS="--cfg getrandom_backend=\"custom\" --remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" \
             cargo build --release --locked -p uvpq-ffi --target wasm32-unknown-unknown
-          RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup -C link-arg=-Wl,--build-id=none" \
+          RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" \
             cargo build --release --locked -p uvpq-ffi --target x86_64-unknown-linux-gnu
+      - name: Shared library in the declared build image (the .so links the system C toolchain, so that is pinned too)
+        working-directory: ${{ matrix.path }}
+        run: |
+          docker pull -q rust:1.100.1-slim
+          docker image inspect --format '{{index .RepoDigests 0}}' rust:1.100.1-slim | tee -a $GITHUB_WORKSPACE/toolchain-${{ matrix.id }}.txt
+          docker run --rm -v "$PWD:/uvpq" -w /uvpq/rust -e CARGO_INCREMENTAL=0 -e SOURCE_DATE_EPOCH rust:1.100.1-slim \
+            sh -c 'RUSTFLAGS="-C link-arg=-Wl,--build-id=none" cargo build --release --locked -p uvpq-ffi --target-dir /uvpq/rust/target-image && chmod -R a+rX /uvpq/rust/target-image'
       - name: Hash artefacts
         working-directory: ${{ matrix.path }}/rust/target
         run: |
-          sha256sum wasm32-unknown-unknown/release/uvpq_ffi.wasm x86_64-unknown-linux-gnu/release/libuvpq_ffi.a x86_64-unknown-linux-gnu/release/libuvpq_ffi.so | tee $GITHUB_WORKSPACE/sha256-${{ matrix.id }}.txt
-          rustc --version --verbose >> $GITHUB_WORKSPACE/toolchain-${{ matrix.id }}.txt
+          sha256sum wasm32-unknown-unknown/release/uvpq_ffi.wasm x86_64-unknown-linux-gnu/release/libuvpq_ffi.a ../target-image/release/libuvpq_ffi.so | tee $GITHUB_WORKSPACE/sha256-${{ matrix.id }}.txt
+          rustc --version --verbose | tee -a $GITHUB_WORKSPACE/toolchain-${{ matrix.id }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: hashes-${{ matrix.id }}

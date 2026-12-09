@@ -54,6 +54,9 @@ impl Writer {
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf
+    }
     pub fn done(self) -> Vec<u8> {
         self.buf
     }

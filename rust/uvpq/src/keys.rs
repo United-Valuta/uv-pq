@@ -11,6 +11,38 @@ use crate::Error;
 const PROTECT_INFO: &[u8] = b"UVPQ-v1-PROTECT\0";
 const METHOD_KEK: u8 = 1;
 const METHOD_ARGON2ID: u8 = 2;
+const METHOD_HARDWARE: u8 = 3;
+const HW_INFO: &[u8] = b"UVPQ-v1-PROTECT-HW\0";
+const HW_WRAP_PREFIX: &[u8] = b"UVPQ-v1-HWWRAP\0";
+const MAX_HW_WRAPPED: usize = 4096;
+
+/// Platform byte of a hardware-protected blob (SPEC §8 method 3). The core does not and cannot check that the
+/// key really lives in that hardware; that is the platform's attestation (Android key attestation, Apple
+/// Secure Enclave key attributes). The byte makes the claim explicit and authenticated.
+pub mod hw_platform {
+    pub const ANDROID_STRONGBOX: u8 = 1;
+    pub const ANDROID_TEE: u8 = 2;
+    pub const APPLE_SECURE_ENCLAVE: u8 = 3;
+    /// Test double only (software); never use outside tests.
+    pub const SOFTWARE_TEST: u8 = 0xF0;
+}
+
+/// A non-exportable key held in hardware (StrongBox / TEE Keystore / Secure Enclave) that wraps a 32-byte
+/// data-encryption key. Implemented by the platform binding; the UV-PQ secret key never enters the hardware.
+/// `aad` must be bound by the wrap (AES-GCM AAD on Android, ECIES + AES-GCM AAD on Apple).
+/// Every error must be returned, never swallowed: the core fails closed and has no fallback method.
+pub trait HardwareWrap {
+    fn platform(&self) -> u8;
+    fn alias(&self) -> &str;
+    fn wrap(&self, dek: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>, &'static str>;
+    fn unwrap(&self, wrapped: &[u8], aad: &[u8]) -> Result<Zeroizing<[u8; 32]>, &'static str>;
+}
+
+fn hw_aad(prefix: &[u8]) -> Vec<u8> {
+    let mut a = HW_WRAP_PREFIX.to_vec();
+    a.extend_from_slice(prefix);
+    a
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Argon2Params {
@@ -25,6 +57,8 @@ pub const DEFAULT_ARGON2: Argon2Params = Argon2Params { memory_kib: 64 * 1024, p
 pub enum Protector<'a> {
     Kek(&'a [u8; 32]),
     Passphrase(&'a str, Argon2Params),
+    /// Method 3: random DEK wrapped by a hardware-held key; fails closed on any hardware error.
+    Hardware(&'a dyn HardwareWrap),
 }
 
 fn argon2id(pass: &[u8], salt: &[u8], p: Argon2Params) -> Result<Zeroizing<[u8; 32]>, Error> {
@@ -59,6 +93,29 @@ pub fn protect_secret_key(sk: &SecretKey, protector: &Protector<'_>, label: &str
             let salt = random::<16>();
             w = w.u8(METHOD_ARGON2ID).u32(p.memory_kib).u32(p.passes).u32(p.parallelism).raw(&salt);
             argon2id(pass.as_bytes(), &salt, *p)?
+        }
+        Protector::Hardware(hw) => {
+            let alias = hw.alias().as_bytes();
+            if alias.is_empty() {
+                return Err(Error::Key("hardware key alias empty"));
+            }
+            w = w.u8(METHOD_HARDWARE).u8(hw.platform()).short(alias)?;
+            let aad = hw_aad(w.as_slice());
+            let dek = Zeroizing::new(random::<32>());
+            let wrapped = hw.wrap(&dek, &aad).map_err(Error::Key)?;
+            if wrapped.is_empty() || wrapped.len() > MAX_HW_WRAPPED {
+                return Err(Error::Key("hardware wrap output size"));
+            }
+            // Self-check before anything is written: a wrap the same hardware cannot undo is refused now,
+            // not discovered at the next unlock.
+            let back = hw.unwrap(&wrapped, &aad).map_err(Error::Key)?;
+            if back[..] != dek[..] {
+                return Err(Error::Key("hardware wrap self-check failed"));
+            }
+            w = w.bytes(&wrapped)?;
+            let mut k = Zeroizing::new([0u8; 32]);
+            hkdf(&dek[..], &[], HW_INFO, &mut k[..]);
+            k
         }
     };
     let nonce = random::<12>();
@@ -101,6 +158,20 @@ fn unprotect_raw(blob: &[u8], protector: &Protector<'_>, policy: &Policy) -> Res
             }
             argon2id(pass.as_bytes(), r.raw(16)?, p)?
         }
+        (METHOD_HARDWARE, Protector::Hardware(hw)) => {
+            let platform = r.u8()?;
+            let alias = r.short()?;
+            if platform != hw.platform() || alias != hw.alias().as_bytes() {
+                return Err(Error::Key("blob is bound to another hardware key"));
+            }
+            let aad = hw_aad(&blob[..r.offset()]);
+            let wrapped = r.bytes_max(MAX_HW_WRAPPED)?;
+            let dek = hw.unwrap(wrapped, &aad).map_err(Error::Key)?;
+            let mut k = Zeroizing::new([0u8; 32]);
+            hkdf(&dek[..], &[], HW_INFO, &mut k[..]);
+            k
+        }
+        (METHOD_HARDWARE, _) => return Err(Error::Key("blob needs its hardware key")),
         (METHOD_KEK, _) => return Err(Error::Key("blob needs a KEK")),
         (METHOD_ARGON2ID, _) => return Err(Error::Key("blob needs a passphrase")),
         _ => return Err(Error::Decode("unknown protection method")),
