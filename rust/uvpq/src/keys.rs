@@ -16,7 +16,7 @@ const HW_INFO: &[u8] = b"UVPQ-v1-PROTECT-HW\0";
 const HW_WRAP_PREFIX: &[u8] = b"UVPQ-v1-HWWRAP\0";
 const MAX_HW_WRAPPED: usize = 4096;
 
-/// Platform byte of a hardware-protected blob (SPEC ง8 method 3). The core does not and cannot check that the
+/// Platform byte of a hardware-protected blob (SPEC ยง8 method 3). The core does not and cannot check that the
 /// key really lives in that hardware; that is the platform's attestation (Android key attestation, Apple
 /// Secure Enclave key attributes). The byte makes the claim explicit and authenticated.
 pub mod hw_platform {
