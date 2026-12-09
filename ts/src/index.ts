@@ -27,3 +27,7 @@ export {
   compositeVerify,
 } from './composite.ts';
 export type { CompositeAlgorithm, CompositeKeyPair } from './composite.ts';
+export {
+  GENESIS, MEDIA_CONTEXT, TOOL_CALL_CONTEXT, link, mediaManifest, signMedia, signToolCall, toolCall, verifyMedia, verifyToolCall, verifyToolCallChain,
+} from './provenance.ts';
+export type { MediaManifest, ToolCall } from './provenance.ts';

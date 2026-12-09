@@ -111,3 +111,36 @@ fn every_bit_flip_and_truncation_refused() {
         assert!(verify_tool_call(&sk.public_key, &s[..cut], &io[0].0, &io[0].1, &p).is_err(), "cut {cut} accepted");
     }
 }
+
+// Cross-language: the TypeScript-generated vectors verify in Rust, and Rust produces byte-identical statements.
+#[test]
+fn typescript_vectors_verify_and_statements_match() {
+    let dir = format!("{}/../../vectors", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-provenance-vectors.json")).unwrap()).unwrap();
+    let base: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-v1-vectors.json")).unwrap()).unwrap();
+    let p = Policy::default();
+    let h = |x: &serde_json::Value| hex::decode(x.as_str().unwrap()).unwrap();
+    let signer = decode_secret_key(&h(&base["keys"]["signer_mldsa65_ed25519"]["secret_object"]), KIND::SIG_SECRET_KEY, &p).unwrap();
+    let stmt_of = |s: &[u8]| {
+        let n = u32::from_be_bytes(s[..4].try_into().unwrap()) as usize;
+        s[4..4 + n].to_vec()
+    };
+    let log: Vec<Vec<u8>> = v["tool_call_session"].as_array().unwrap().iter().map(|e| h(&e["signed"])).collect();
+    assert_eq!(verify_tool_call_chain(&signer.public_key, &log, &p).unwrap().len(), 3);
+    let mut prev = GENESIS;
+    for e in v["tool_call_session"].as_array().unwrap() {
+        let (input, output) = (h(&e["input"]), h(&e["output"]));
+        verify_tool_call(&signer.public_key, &h(&e["signed"]), &input, &output, &p).unwrap();
+        let t = ToolCall::new(
+            e["agent"].as_str().unwrap(), e["session"].as_str().unwrap(), e["seq"].as_u64().unwrap(), e["tool"].as_str().unwrap(),
+            &input, &output, e["time_ms"].as_str().unwrap().parse().unwrap(), prev,
+        );
+        assert_eq!(hex::encode(stmt_of(&sign_tool_call(&signer, &t).unwrap())), e["statement"].as_str().unwrap());
+        prev = link(&h(&e["signed"]));
+    }
+    let m = &v["media"];
+    let content = h(&m["content"]);
+    verify_media(&signer.public_key, &h(&m["signed"]), &content, &p).unwrap();
+    let mm = MediaManifest::new(m["media_type"].as_str().unwrap(), &content, m["publisher"].as_str().unwrap(), m["issued_ms"].as_str().unwrap().parse().unwrap(), &h(&m["assertions"]));
+    assert_eq!(hex::encode(stmt_of(&sign_media(&signer, &mm).unwrap())), m["statement"].as_str().unwrap());
+}
