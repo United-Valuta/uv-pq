@@ -1,0 +1,20 @@
+# Differential test: UV-PQ's RustCrypto backends vs libcrux (Cryspen; portable/AVX2 arithmetic,
+# NTT and serialization formally verified with hax/F*). Research round 2026-12-09.
+# Outside the main workspace on purpose (own lockfile, CI-only).
+[package]
+name = "uvpq-difftest-libcrux"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+libcrux-ml-kem = "=0.0.12"
+libcrux-ml-dsa = "=0.0.12"
+ml-kem = "=0.3.4"
+ml-dsa = "=0.1.2"
+getrandom = { version = "0.4.3", features = ["sys_rng"] }

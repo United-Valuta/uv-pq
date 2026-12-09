@@ -1,0 +1,18 @@
+name: difftest-libcrux
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  libcrux:
+    name: RustCrypto vs libcrux (hax/F*-verified arithmetic), ML-KEM-768/1024 + ML-DSA-65/87, byte for byte (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: rust/difftest-libcrux } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --release -- --nocapture

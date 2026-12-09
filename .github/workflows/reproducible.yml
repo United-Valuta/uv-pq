@@ -1,0 +1,52 @@
+# Two independent builds (different runner images, different checkout paths, different users' HOME layout)
+# must produce bit-for-bit identical WASM and native artefacts.
+name: reproducible
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_DATE_EPOCH: '1767225600'
+jobs:
+  build:
+    name: build ${{ matrix.id }} (${{ matrix.os }}, checkout at ${{ matrix.path }})
+    strategy:
+      matrix:
+        include:
+          - { id: a, os: ubuntu-24.04, path: src }
+          - { id: b, os: ubuntu-22.04, path: some/deeper/other-dir }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: '${{ matrix.path }}' }
+      - name: Pinned toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown && rustup default 1.100.1
+      - name: Build WASM and native C ABI
+        working-directory: ${{ matrix.path }}/rust
+        run: |
+          RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" \
+            cargo build --release --locked -p uvpq-ffi --target wasm32-unknown-unknown
+          RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup -C link-arg=-Wl,--build-id=none" \
+            cargo build --release --locked -p uvpq-ffi --target x86_64-unknown-linux-gnu
+      - name: Hash artefacts
+        working-directory: ${{ matrix.path }}/rust/target
+        run: |
+          sha256sum wasm32-unknown-unknown/release/uvpq_ffi.wasm x86_64-unknown-linux-gnu/release/libuvpq_ffi.a x86_64-unknown-linux-gnu/release/libuvpq_ffi.so | tee $GITHUB_WORKSPACE/sha256-${{ matrix.id }}.txt
+          rustc --version --verbose >> $GITHUB_WORKSPACE/toolchain-${{ matrix.id }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hashes-${{ matrix.id }}
+          path: |
+            sha256-${{ matrix.id }}.txt
+            toolchain-${{ matrix.id }}.txt
+  compare:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - run: |
+          cat toolchain-a.txt; echo; cat sha256-a.txt; echo; cat sha256-b.txt
+          if diff sha256-a.txt sha256-b.txt; then echo "REPRODUCIBLE: WASM, static and shared native artefacts are bit-for-bit identical across both builds"; else echo "NOT reproducible"; exit 1; fi
