@@ -56,4 +56,4 @@ jobs:
         run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind mldsa 2>&1 | tee memcheck-mldsa.txt; exit ${PIPESTATUS[0]}
       - if: always() && matrix.opt == '3' && matrix.backend == 'default'
         uses: actions/upload-artifact@v4
-        with: { name: memcheck-${{ matrix.os }}, path: rust/ct-valgrind/memcheck*.txt, if-no-files-found: ignore }
+        with: { name: 'memcheck-${{ matrix.os }}', path: rust/ct-valgrind/memcheck*.txt, if-no-files-found: ignore }

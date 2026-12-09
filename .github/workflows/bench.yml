@@ -32,4 +32,4 @@ jobs:
         shell: bash
         run: cargo test --release --test bench -- --nocapture --test-threads=1 2>&1 | grep -E '^\||^reps' | tee -a "$GITHUB_STEP_SUMMARY" ../../bench.md
       - uses: actions/upload-artifact@v4
-        with: { name: bench-${{ matrix.os }}, path: bench.md }
+        with: { name: 'bench-${{ matrix.os }}', path: bench.md }

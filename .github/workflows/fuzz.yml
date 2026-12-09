@@ -36,7 +36,7 @@ jobs:
           cargo fuzz run ${{ matrix.target }} "$RUNNER_TEMP/corpus" -- -max_total_time=$secs -rss_limit_mb=4096
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: crash-${{ matrix.target }}, path: rust/fuzz/artifacts, if-no-files-found: ignore }
+        with: { name: 'crash-${{ matrix.target }}', path: rust/fuzz/artifacts, if-no-files-found: ignore }
 
   corpus-fresh:
     name: Seed corpus matches the vectors
