@@ -23,10 +23,10 @@ jobs:
         with: { path: '${{ matrix.path }}' }
       - name: Pinned toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown && rustup default 1.100.1
-      - name: Build WASM and native C ABI
+      - name: Build WASM and native C ABI (RUSTFLAGS replaces .cargo/config.toml target flags, so the WASM randomness hook is repeated here)
         working-directory: ${{ matrix.path }}/rust
         run: |
-          RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" \
+          RUSTFLAGS="--cfg getrandom_backend=\"custom\" --remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" \
             cargo build --release --locked -p uvpq-ffi --target wasm32-unknown-unknown
           RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE/${{ matrix.path }}=/uvpq --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup -C link-arg=-Wl,--build-id=none" \
             cargo build --release --locked -p uvpq-ffi --target x86_64-unknown-linux-gnu

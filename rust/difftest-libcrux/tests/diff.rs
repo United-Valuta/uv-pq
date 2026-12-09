@@ -1,7 +1,7 @@
 //! UV-PQ Rust backends (RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2, as pinned in uvpq) against libcrux.
 //! Stronger than the AWS-LC test: libcrux takes seeds and explicit randomness, so keys, ciphertexts,
 //! shared secrets AND signatures are compared byte for byte, not only by verdict.
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, MlDsa87, MlDsaParams, Signature as DsaSig, VerifyingKey as DsaVk};
+use ml_dsa::{EncodedSignature, ExpandedSigningKey, MlDsa65, MlDsa87, MlDsaParams, Signature as DsaSig, VerifyingKey as DsaVk};
 use ml_kem::{Decapsulate, KeyExport};
 
 const ROUNDS: usize = 64;
@@ -73,8 +73,9 @@ macro_rules! dsa_same {
                 let rsig = rsk.sign_internal(&mp, &ml_dsa::B32::from(r)).encode();
                 assert_eq!(lsig.as_ref(), rsig.as_slice(), "signature with the same randomness differs");
                 // Cross-verify, and both must refuse a flipped bit and a wrong context.
-                let rvkd = DsaVk::<$p>::decode(&EncodedVerifyingKey::<$p>::try_from(rvk.as_slice()).unwrap());
-                let rs = DsaSig::<$p>::decode(&EncodedSignature::<$p>::try_from(lsig.as_ref()).unwrap()).unwrap();
+                let rvkd = DsaVk::<$p>::decode(&rvk);
+                let lsig_bytes: &[u8] = lsig.as_ref();
+                let rs = DsaSig::<$p>::decode(&EncodedSignature::<$p>::try_from(lsig_bytes).unwrap()).unwrap();
                 assert!(rvkd.verify_with_context(&msg, ctx, &rs));
                 assert!(lc::verify(&kp.verification_key, &msg, ctx, &lsig).is_ok());
                 assert!(!rvkd.verify_with_context(&msg, b"other", &rs));
