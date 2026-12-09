@@ -20,6 +20,9 @@ jobs:
       - run: cargo kani setup
       - run: cargo kani --features acvp-wrapper --harness chunk_nonce_injective
       - run: cargo kani --features acvp-wrapper --harness stream_framing
+      - run: cargo kani --features acvp-wrapper --harness stream_truncation_detected
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected
+      - run: cargo kani --features acvp-wrapper --harness stream_reorder_detected
       - run: cargo kani --features acvp-wrapper --harness kdf_labels_separated
       - run: cargo kani --features acvp-wrapper --harness stanza_binding_injective
       - run: cargo kani --features acvp-wrapper --harness xwing_combine_preimage_matches_draft

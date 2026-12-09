@@ -11,7 +11,7 @@ no input causes a panic, overflow or out-of-bounds access in the code it reaches
 | Harness | File | Property | Bounds |
 |---|---|---|---|
 | `chunk_nonce_injective` | `envelope.rs` | the STREAM nonce is injective in (index, final); layout `0^7 ‖ u32 index ‖ final` | none (all u32 × bool) |
-| `stream_framing` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
+| `stream_framing`, `stream_truncation_detected`, `stream_extension_detected`, `stream_reorder_detected` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected (four harnesses since 2026-12-09: one combined harness ran out of memory on a CI runner) | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
 | `kdf_labels_separated` | `envelope.rs` | the v1/v2 wrap, payload and commitment HKDF labels are pairwise distinct and prefix-free | none (constants) |
 | `stanza_binding_injective` | `envelope.rs` | stanza AAD (core hash ‖ suite ‖ kid) and the key-wrap HKDF info are injective in their inputs | none (all 32+2+16-byte inputs) |
 | `xwing_combine_preimage_matches_draft` | `kem.rs` | the X-Wing combiner input is exactly `ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ XWingLabel` (draft-11 §5.3), 134 bytes | none (all 32-byte inputs) |
@@ -33,5 +33,5 @@ no input causes a panic, overflow or out-of-bounds access in the code it reaches
 ## Run locally (Linux or macOS)
 ```
 cargo install --locked kani-verifier && cargo kani setup
-cd rust/uvpq && cargo kani --harness stream_framing
+cd rust/uvpq && cargo kani --features acvp-wrapper --harness stream_framing
 ```

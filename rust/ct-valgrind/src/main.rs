@@ -209,6 +209,9 @@ fn run_all() {
     secret(&b);
     let eq = bool::from(a[..].ct_eq(&b[..]));
     public(&eq);
+    // Re-read from memory: without it the compiler reuses the register copy taken before `public`, and the
+    // harness reports its own print of the (public) result (first CI run, 2026-12-09).
+    let eq = unsafe { std::ptr::read_volatile(&eq) };
     check("subtle ct_eq", !eq);
 
 }

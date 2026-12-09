@@ -15,7 +15,7 @@ signature is produced. `uvpq_selftest()` / `selftest::run()` repeat the tests on
 | SHA3-256, SHA-512, SHAKE256 | digest / XOF output KAT | FIPS 202, FIPS 180-4 |
 | HKDF-SHA-512 | 64-byte OKM KAT | SP 800-56C r2 (RFC 5869) |
 | AES-256-GCM | encrypt KAT, decrypt KAT, corrupted tag refused | SP 800-38D |
-| ML-KEM-768, ML-KEM-1024 | KeyGen from (d‖z) KAT, Decaps KAT | FIPS 203 |
+| ML-KEM-768, ML-KEM-1024 | KeyGen from (d‖z) KAT, Decaps KAT, implicit rejection (corrupted ciphertext gives SHAKE256(z‖c), FIPS 203 Alg. 18; exercises z, added 2026-12-09) | FIPS 203 |
 | ML-DSA-65, ML-DSA-87 | KeyGen from ξ KAT, Verify KAT, changed message refused | FIPS 204 |
 | SLH-DSA-SHA2-128s, -256s | Verify KAT | FIPS 205 |
 | Ed25519 | KeyGen KAT, Sign KAT (deterministic), Verify | FIPS 186-5 |

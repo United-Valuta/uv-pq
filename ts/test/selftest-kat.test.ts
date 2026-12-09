@@ -30,6 +30,14 @@ test('self-test data re-checks against OpenSSL 3.5', () => {
   assert.deepEqual(Buffer.concat([d.update(k[14].subarray(0, k[14].length - 16)), d.final()]), k[13]);
   assert.deepEqual(nc.decapsulate(seedPrivate(OID.MLKEM768, k[15]), k[17]), k[18]);
   assert.deepEqual(nc.decapsulate(seedPrivate(OID.MLKEM1024, k[19]), k[21]), k[22]);
+  // Implicit rejection (FIPS 203 Alg. 18): a corrupted ciphertext decapsulates to SHAKE256(z || c, 32), z = seed[32..64].
+  // The Rust self-test computes the same expectation; this confirms the formula against OpenSSL.
+  for (const [oid, seed, ct] of [[OID.MLKEM768, k[15], k[17]], [OID.MLKEM1024, k[19], k[21]]] as const) {
+    const bad = Buffer.from(ct);
+    bad[0] ^= 1;
+    const want = nc.createHash('shake256', { outputLength: 32 }).update(Buffer.concat([seed.subarray(32), bad])).digest();
+    assert.deepEqual(nc.decapsulate(seedPrivate(oid, seed), bad), want);
+  }
   assert.ok(nc.verify(null, k[25], { key: rawPublic('2.16.840.1.101.3.4.3.18', k[24]), context: k[26] }, k[27]));
   assert.ok(nc.verify(null, k[30], { key: rawPublic('2.16.840.1.101.3.4.3.19', k[29]), context: k[31] }, k[32]));
   assert.ok(nc.verify(null, k[34], { key: rawPublic('2.16.840.1.101.3.4.3.20', k[33]), context: k[35] }, k[36]));

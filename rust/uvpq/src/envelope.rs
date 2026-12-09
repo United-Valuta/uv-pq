@@ -711,27 +711,58 @@ mod proofs {
         Some(total)
     }
 
-    /// Round trip, truncation, extension and reordering, for every plaintext length up to 4 chunks + 1.
+    // STREAM framing for every plaintext length up to 4 chunks + 1, as four harnesses: one combined harness ran
+    // out of memory on a standard CI runner (first run, 2026-12-09). Each harness uses no kani::assume after the
+    // length bound, so no path is pruned.
+
+    /// What the writer writes, the reader accepts with the same length.
     #[kani::proof]
     #[kani::unwind(8)]
+    #[kani::solver(cadical)]
     fn stream_framing() {
         let len: usize = kani::any();
         kani::assume(len <= 4 * CHUNK + 1);
+        assert_eq!(reader(&writer_plan(len)), Some(len));
+    }
+
+    /// Dropping trailing records is detected.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    #[kani::solver(cadical)]
+    fn stream_truncation_detected() {
+        let len: usize = kani::any();
+        kani::assume(len <= 4 * CHUNK + 1);
         let plan = writer_plan(len);
-        assert_eq!(reader(&plan), Some(len), "what the writer writes, the reader accepts with the same length");
-        // No kani::assume below: an assumption would prune the short-plaintext paths for the later checks too.
         let cut: usize = kani::any();
         if cut >= 1 && cut < plan.len() {
-            assert_eq!(reader(&plan[..cut]), None, "dropping trailing records is detected");
+            assert_eq!(reader(&plan[..cut]), None);
         }
-        let mut longer = plan.clone();
-        longer.push(Rec { nonce: chunk_nonce(plan.len() as u32, kani::any()), size: kani::any() });
-        assert_eq!(reader(&longer), None, "appending a record is detected");
+    }
+
+    /// Appending a record (any nonce flag, any size) is detected.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected() {
+        let len: usize = kani::any();
+        kani::assume(len <= 4 * CHUNK + 1);
+        let mut longer = writer_plan(len);
+        longer.push(Rec { nonce: chunk_nonce(longer.len() as u32, kani::any()), size: kani::any() });
+        assert_eq!(reader(&longer), None);
+    }
+
+    /// Swapping two records is detected.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    #[kani::solver(cadical)]
+    fn stream_reorder_detected() {
+        let len: usize = kani::any();
+        kani::assume(len <= 4 * CHUNK + 1);
+        let mut plan = writer_plan(len);
         let (x, y): (usize, usize) = (kani::any(), kani::any());
         if x < y && y < plan.len() {
-            let mut swapped = plan.clone();
-            swapped.swap(x, y);
-            assert_eq!(reader(&swapped), None, "reordering records is detected");
+            plan.swap(x, y);
+            assert_eq!(reader(&plan), None);
         }
     }
 
