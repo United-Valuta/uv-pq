@@ -34,4 +34,8 @@ run contexts contexts_noreserve "false"
 run release release_one_root_compromised "true true"
 run release release_two_roots_compromised "false false"
 run release release_no_distinct "false false"
+# Provenance statements (tool-call chain, media manifest, context separation from other uses of the key).
+run provenance provenance_spec "true true true"
+run provenance provenance_no_context "false false false"
+run provenance provenance_key_leaked "false false false"
 exit $fail

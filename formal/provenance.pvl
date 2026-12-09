@@ -1,0 +1,72 @@
+(* UV-PQ provenance statements (SPEC §7.4, rust/uvpq/src/provenance.rs): symbolic model for ProVerif.
+   Research round 2026-12-09.
+   A tool-call statement signs (ctx, (session, seq, H(input), H(output), prev)), prev = H(previous signed
+   statement) or GENESIS. A media manifest signs (ctxMedia, (H(content), publisher)). The same signing key is
+   also used for an unrelated purpose (tokens over attacker-chosen claims) to test context separation.
+   Signatures are single-algorithm here; the hybrid argument (one family broken) is envelope_v2.pvl.
+   Ordering/replay of whole sessions by the relying party (state) is NOT modelled.
+   Q1: an accepted tool call (session, seq, input, output) was recorded by the agent.
+   Q2: an accepted two-step chain was recorded in that order in one session.
+   Q3: an accepted media manifest was published for exactly that content. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun spk(skey): pkey.
+fun sign(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; ver(spk(k), m, sign(k, m)) = true.
+fun H(bitstring): bitstring.
+
+const zero: bitstring.
+const one: bitstring.
+const genesis: bitstring.
+const publisher: bitstring.
+
+event Called(bitstring, bitstring, bitstring, bitstring).
+event Accept(bitstring, bitstring, bitstring, bitstring).
+event AcceptChain(bitstring, bitstring, bitstring, bitstring, bitstring).
+event Published(bitstring).
+event AcceptMedia(bitstring).
+
+(* The agent's tool router: one session, two calls whose input/output the attacker chooses. *)
+let Agent(k: skey, cx: bitstring) =
+  new s: bitstring;
+  out(c, s);
+  in(c, (i0: bitstring, o0: bitstring));
+  event Called(s, zero, i0, o0);
+  let st0 = (cx, (s, zero, H(i0), H(o0), genesis)) in
+  let sg0 = sign(k, st0) in
+  out(c, sg0);
+  in(c, (i1: bitstring, o1: bitstring));
+  event Called(s, one, i1, o1);
+  let st1 = (cx, (s, one, H(i1), H(o1), H((st0, sg0)))) in
+  out(c, sign(k, st1)).
+
+let Publisher(k: skey, cx: bitstring) =
+  in(c, content: bitstring);
+  event Published(content);
+  out(c, sign(k, (cx, (H(content), publisher)))).
+
+(* Another use of the same key: signs whatever claims the attacker asks for, under its own context. *)
+let Oracle(k: skey, cx: bitstring) =
+  in(c, m: bitstring);
+  out(c, sign(k, (cx, m))).
+
+let Verifier(pk: pkey, cx: bitstring) =
+  in(c, (s: bitstring, n: bitstring, i: bitstring, o: bitstring, prev: bitstring, sg: bitstring));
+  if ver(pk, (cx, (s, n, H(i), H(o), prev)), sg) = true then
+  event Accept(s, n, i, o).
+
+let ChainVerifier(pk: pkey, cx: bitstring) =
+  in(c, (s: bitstring, i0: bitstring, o0: bitstring, sg0: bitstring, i1: bitstring, o1: bitstring, sg1: bitstring));
+  let st0 = (cx, (s, zero, H(i0), H(o0), genesis)) in
+  if ver(pk, st0, sg0) = true then
+  if ver(pk, (cx, (s, one, H(i1), H(o1), H((st0, sg0)))), sg1) = true then
+  event AcceptChain(s, i0, o0, i1, o1).
+
+let MediaVerifier(pk: pkey, cx: bitstring) =
+  in(c, (content: bitstring, sg: bitstring));
+  if ver(pk, (cx, (H(content), publisher)), sg) = true then
+  event AcceptMedia(content).

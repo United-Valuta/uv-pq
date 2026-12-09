@@ -1,0 +1,14 @@
+(* Provenance statements, scenario: provenance_no_context: sanity, every use of the key signs under the same (empty) context. Expected: false false false. *)
+const ctxTool: bitstring.
+const ctxMedia: bitstring.
+const ctxToken: bitstring.
+const ctxNone: bitstring.
+query s: bitstring, n: bitstring, i: bitstring, o: bitstring; event(Accept(s, n, i, o)) ==> event(Called(s, n, i, o)).
+query s: bitstring, i0: bitstring, o0: bitstring, i1: bitstring, o1: bitstring;
+  event(AcceptChain(s, i0, o0, i1, o1)) ==> (event(Called(s, zero, i0, o0)) && event(Called(s, one, i1, o1))).
+query x: bitstring; event(AcceptMedia(x)) ==> event(Published(x)).
+process
+  new k: skey;
+  out(c, spk(k));
+  ( ! Agent(k, ctxNone) | ! Publisher(k, ctxNone) | ! Oracle(k, ctxNone)
+  | ! Verifier(spk(k), ctxNone) | ! ChainVerifier(spk(k), ctxNone) | ! MediaVerifier(spk(k), ctxNone) )

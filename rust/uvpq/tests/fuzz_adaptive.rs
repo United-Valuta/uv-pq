@@ -7,14 +7,43 @@
 //! * it stacks 1..8 mutations;
 //! * it is feedback-driven: a mutant that produces an error not seen before for that target is kept in the
 //!   corpus and mutated further (error variant + message as a cheap coverage signal).
-//! Properties: never panic; no mutant of a signature, rotation, protected key, provenance statement or
+//! Properties: never panic; no mutant of a signature, rotation, protected key (KEK or hardware), provenance statement or
 //! single-recipient envelope is ever accepted.
 //!   UVPQ_AFUZZ_ITERS=50000 UVPQ_AFUZZ_SEED=7 cargo test --release --test fuzz_adaptive -- --nocapture
 
 use std::collections::{HashMap, HashSet};
 use uvpq::keys::{protect_secret_key, unprotect_secret_key_any, Protector, RotationArgs};
+use uvpq::primitives::{aes_gcm_open, aes_gcm_seal};
+use zeroize::Zeroizing;
 use uvpq::provenance::*;
 use uvpq::*;
+
+// Software double for a hardware wrapping key (SPEC §8 method 3): wrapped = nonce || AES-256-GCM(key, nonce, aad, DEK).
+// Deterministic nonce so the run stays reproducible for a seed.
+struct FuzzHw;
+impl HardwareWrap for FuzzHw {
+    fn platform(&self) -> u8 {
+        hw_platform::SOFTWARE_TEST
+    }
+    fn alias(&self) -> &str {
+        "uvpq.fuzz.v1"
+    }
+    fn wrap(&self, dek: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let mut out = vec![7u8; 12];
+        out.extend(aes_gcm_seal(&[4u8; 32], &[7u8; 12], aad, dek));
+        Ok(out)
+    }
+    fn unwrap(&self, wrapped: &[u8], aad: &[u8]) -> Result<Zeroizing<[u8; 32]>, &'static str> {
+        let n: [u8; 12] = wrapped.get(..12).ok_or("short")?.try_into().unwrap();
+        let pt = aes_gcm_open(&[4u8; 32], &n, aad, &wrapped[12..]).map_err(|_| "unwrap failed")?;
+        let mut k = Zeroizing::new([0u8; 32]);
+        if pt.len() != 32 {
+            return Err("len");
+        }
+        k.copy_from_slice(&pt);
+        Ok(k)
+    }
+}
 
 struct Rng(u64);
 impl Rng {
@@ -181,9 +210,12 @@ fn adaptive_structure_aware_fuzz() {
     .unwrap();
     let tool = sign_tool_call(&signer, &ToolCall::new("agent", "s1", 0, "wallet.read", &input, &output, 1, GENESIS)).unwrap();
     let media = sign_media(&signer, &MediaManifest::new("image/png", &content, "United Valuta", 1, b"{}")).unwrap();
-    let originals: Vec<Vec<u8>> = vec![envelope.clone(), envelope_p384.clone(), signature.clone(), protected.clone(), rotation.clone(), tool.clone(), media.clone()];
+    let hw = FuzzHw;
+    let protected_hw = protect_secret_key(&kem, &Protector::Hardware(&hw), "fuzz-hw").unwrap();
+    let originals: Vec<Vec<u8>> =
+        vec![envelope.clone(), envelope_p384.clone(), signature.clone(), protected.clone(), rotation.clone(), tool.clone(), media.clone(), protected_hw.clone()];
     let others: Vec<&Vec<u8>> = originals.iter().collect();
-    let names = ["envelope", "envelope_p384", "signature", "protected", "rotation", "tool_call", "media"];
+    let names = ["envelope", "envelope_p384", "signature", "protected", "rotation", "tool_call", "media", "protected_hw"];
 
     // corpus per target, grown by novelty of the error it produces
     let mut corpus: Vec<Vec<Vec<u8>>> = originals.iter().map(|o| vec![o.clone()]).collect();
@@ -226,8 +258,12 @@ fn adaptive_structure_aware_fuzz() {
                 Ok(_) => panic!("iter {i}: mutated tool-call statement accepted (seed {seed})"),
                 Err(e) => Some(e),
             },
-            _ => match verify_media(&signer.public_key, &m, &content, &p) {
+            6 => match verify_media(&signer.public_key, &m, &content, &p) {
                 Ok(_) => panic!("iter {i}: mutated media manifest accepted (seed {seed})"),
+                Err(e) => Some(e),
+            },
+            _ => match unprotect_secret_key_any(&m, &Protector::Hardware(&hw), &p) {
+                Ok(_) => panic!("iter {i}: mutated hardware-protected key accepted (seed {seed})"),
                 Err(e) => Some(e),
             },
         };
