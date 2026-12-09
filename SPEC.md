@@ -180,10 +180,10 @@ Valid **iff both** components verify. Detached signature object (kind `0x20`):
 `header(0x20, suite) | kid (16) | short(ctx) | bytes(signature)`.
 Verifiers state the context they expect; a mismatch is "invalid".
 Contexts are UTF-8 and compared as bytes; an ill-formed string (lone surrogate) or
-invalid stored UTF-8 is an error, never replaced. The contexts `uvpq-rotation` and
-`uvpq-seal/*` are reserved: the public sign/verify API refuses them, so an application
-that signs caller-chosen (context, message) pairs cannot mint rotation statements or
-envelope signatures.
+invalid stored UTF-8 is an error, never replaced. The contexts `uvpq-rotation`,
+`uvpq-seal/*` and `uvpq-provenance/*` are reserved: the public sign/verify API refuses them, so an application
+that signs caller-chosen (context, message) pairs cannot mint rotation statements,
+envelope signatures or provenance statements.
 
 ### 5.2.1 Verify-after-sign (fault countermeasure)
 
@@ -386,6 +386,18 @@ applications that may issue several statements for one key keep their own orderi
 ### 7.3 Key states
 `active` (one per kind) → `decrypt-only` (after rotation, until every object is
 rewrapped) → `retired`. A key is never retired while active.
+
+### 7.4 Provenance statements (draft 2026-12-09)
+```
+signed    = bytes(statement) | bytes(signature object, context below)
+tool call = "UVPQPROV" | 1 | 1 | short(agent) | short(session) | u64 seq | short(tool) | SHA-512(input) | SHA-512(output) | u64 timeMs | prev (64)
+            context "uvpq-provenance/tool-call"; prev = SHA-512(previous signed statement of the session), 64 zero bytes for seq 0
+media     = "UVPQPROV" | 1 | 2 | short(mediaType) | u64 size | SHA-512(content) | short(publisher) | u64 issuedMs | bytes(assertions ≤ 64 KiB)
+            context "uvpq-provenance/media"
+```
+Text fields are non-empty UTF-8. A session log verifies only if every signature verifies, `seq` runs 0, 1, 2, …
+without gaps, every `prev` matches, and agent and session are the same throughout. A statement proves who
+signed which bytes; it does not prove the content is true.
 
 ## 8. Secret keys at rest (kind `0x40`)
 ```

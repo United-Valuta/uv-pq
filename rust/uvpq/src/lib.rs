@@ -15,6 +15,7 @@ pub mod keys;
 pub mod mlkem1024_p384;
 pub mod objects;
 pub mod primitives;
+pub mod provenance;
 pub mod release;
 pub mod sig;
 pub mod suites;

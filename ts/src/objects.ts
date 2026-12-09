@@ -139,7 +139,7 @@ export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy
 // application that signs caller-chosen (context, message) pairs cannot be turned into an
 // oracle for rotation statements or envelope signatures (SPEC §5.2, attack-lab F-08).
 const RESERVED_EXACT = new Set(['uvpq-rotation']);
-const RESERVED_PREFIX = ['uvpq-seal/'];
+const RESERVED_PREFIX = ['uvpq-seal/', 'uvpq-provenance/'];
 const isReserved = (c: string) => RESERVED_EXACT.has(c) || RESERVED_PREFIX.some((p) => c.startsWith(p));
 
 export function sign(signer: SecretKey, context: string, message: Uint8Array): Buffer {
