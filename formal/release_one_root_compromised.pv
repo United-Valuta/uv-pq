@@ -1,0 +1,10 @@
+(* Release verification, scenario: release_one_root_compromised. Expected: Q1 true, Q2 true (one stolen root is below the quorum). *)
+query m: bitstring; event(Install(m)) ==> event(Published(m)).
+query a: pkey, b: pkey, d: pkey; event(AcceptSet(a, b, d)) ==> event(IssuedSet(a, b, d)).
+process
+  new r1: skey; new r2: skey; new r3: skey;
+  out(c, (spk(r1), spk(r2), spk(r3)));
+  ( out(c, r3)
+  | Ceremony(r1, r2, r3)
+  | ! Updater(spk(r1), spk(r2), spk(r3))
+  | ! SetUpdater(spk(r1), spk(r2), spk(r3)) )

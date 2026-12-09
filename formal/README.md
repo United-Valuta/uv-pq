@@ -69,6 +69,17 @@ Property: a plaintext accepted in context `y` was sealed in context `y`.
 | `contexts_spec` | refuses reserved contexts (SPEC.md §5.2) | **true** |
 | `contexts_noreserve` (sanity) | also signs under `uvpq-seal/*` | **false**: envelope signatures can be minted |
 
+**Release verification (`release.pvl`, added 2026-12-09).** The k-of-n release-root scheme of
+`rust/uvpq/src/release.rs`: pinned set of 3 roots, quorum 2 of *distinct* roots for the release-key statement
+(plus the release key's proof of possession) and for root-set updates; manifests signed by the release key.
+Q1: an installed manifest was published by UV. Q2: an accepted root-set update was issued by UV.
+
+| Scenario | Attacker gets | Q1 | Q2 |
+|---|---|---|---|
+| `release_one_root_compromised` | one root key | **true** | **true** |
+| `release_two_roots_compromised` (sanity) | two root keys (a quorum) | **false** | **false** |
+| `release_no_distinct` (sanity) | one root key, updater skips the distinctness check | **false** | **false** |
+
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.
@@ -80,6 +91,8 @@ Limits, stated plainly:
   and key states (§7.3) are not modelled.
 - Rewrap and contexts: signatures are single-algorithm here (the hybrid argument is in
   `envelope_v2.pvl`); rewrap gets the intact core on a private channel.
+- Release: rollback/replay counters and expiry (monotonic local state) are not modelled; the code paths
+  are covered by the TS <-> Rust release-verdict CI job. A stolen release key (below the roots) is out of scope.
 - Not modelled: replay of an identical envelope within one context (an application concern:
   UV-PQ has no replay cache), key states (§7.3), side channels and implementation bugs.
 - This is UV's own model, not an external audit or certification.

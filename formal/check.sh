@@ -30,4 +30,8 @@ run rewrap rewrap_nocommit "false"
 # Context binding (no replay across contexts, reserved contexts).
 run contexts contexts_spec "true"
 run contexts contexts_noreserve "false"
+# Release verification (k-of-n distinct roots, release key, root-set update).
+run release release_one_root_compromised "true true"
+run release release_two_roots_compromised "false false"
+run release release_no_distinct "false false"
 exit $fail

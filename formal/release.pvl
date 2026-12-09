@@ -1,0 +1,73 @@
+(* UV release verification (rust/uvpq/src/release.rs, DEVELOPER_GUIDE "Release and update signing"):
+   symbolic model for ProVerif. Research round 2026-12-09.
+   Pinned root set of n = 3 roots, quorum k = 2. A release-key statement must carry signatures of k DISTINCT
+   roots of the set (context "uv-release/release-key") and the release key's own proof of possession
+   ("uv-release/release-key-pop"); a manifest is signed by the release key ("uv-release/manifest").
+   A root-set update must carry k distinct signatures of the current set ("uv-release/root-set").
+   Signatures are single-algorithm here; the hybrid argument (one family broken) is envelope_v2.pvl /
+   rotation.pvl. Rollback/replay counters (monotonic local state) are NOT modelled.
+   Q1: an installed manifest was published by UV.  Q2: an accepted root-set update was issued by UV. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun spk(skey): pkey.
+fun sign(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; ver(spk(k), m, sign(k, m)) = true.
+
+const ctxKey: bitstring.
+const ctxPop: bitstring.
+const ctxMan: bitstring.
+const ctxSet: bitstring.
+
+event IssuedKey(pkey).
+event Published(bitstring).
+event IssuedSet(pkey, pkey, pkey).
+event Install(bitstring).
+event AcceptSet(pkey, pkey, pkey).
+
+(* UV's offline ceremony: the three root holders sign one release-key statement and one root-set update. *)
+let Ceremony(r1: skey, r2: skey, r3: skey) =
+  new rk: skey;
+  event IssuedKey(spk(rk));
+  out(c, (spk(rk), sign(r1, (ctxKey, spk(rk))), sign(r2, (ctxKey, spk(rk))), sign(r3, (ctxKey, spk(rk))),
+          sign(rk, (ctxPop, spk(rk)))));
+  ( ! (new m: bitstring; event Published(m); out(c, (m, sign(rk, (ctxMan, m))))) )
+  | ( new n1: skey; new n2: skey; new n3: skey;
+      event IssuedSet(spk(n1), spk(n2), spk(n3));
+      out(c, (spk(n1), spk(n2), spk(n3),
+              sign(r1, (ctxSet, (spk(n1), spk(n2), spk(n3)))), sign(r2, (ctxSet, (spk(n1), spk(n2), spk(n3)))))) ).
+
+(* A root is "in the set" iff it equals one of the pinned keys. *)
+letfun inSet(p: pkey, p1: pkey, p2: pkey, p3: pkey) = (p = p1) || (p = p2) || (p = p3).
+
+(* Updater as release.rs: quorum of k = 2 DISTINCT roots of the pinned set. *)
+let Updater(p1: pkey, p2: pkey, p3: pkey) =
+  in(c, (rk: pkey, pa: pkey, sa: bitstring, pb: pkey, sb: bitstring, pop: bitstring, m: bitstring, sm: bitstring));
+  if inSet(pa, p1, p2, p3) && inSet(pb, p1, p2, p3) && pa <> pb then
+  if ver(pa, (ctxKey, rk), sa) = true && ver(pb, (ctxKey, rk), sb) = true then
+  if ver(rk, (ctxPop, rk), pop) = true then
+  if ver(rk, (ctxMan, m), sm) = true then
+  event Install(m).
+
+let SetUpdater(p1: pkey, p2: pkey, p3: pkey) =
+  in(c, (q1: pkey, q2: pkey, q3: pkey, pa: pkey, sa: bitstring, pb: pkey, sb: bitstring));
+  if inSet(pa, p1, p2, p3) && inSet(pb, p1, p2, p3) && pa <> pb then
+  if ver(pa, (ctxSet, (q1, q2, q3)), sa) = true && ver(pb, (ctxSet, (q1, q2, q3)), sb) = true then
+  event AcceptSet(q1, q2, q3).
+
+(* Sanity: an updater that forgets the distinctness check. *)
+let UpdaterNoDistinct(p1: pkey, p2: pkey, p3: pkey) =
+  in(c, (rk: pkey, pa: pkey, sa: bitstring, pb: pkey, sb: bitstring, pop: bitstring, m: bitstring, sm: bitstring));
+  if inSet(pa, p1, p2, p3) && inSet(pb, p1, p2, p3) then
+  if ver(pa, (ctxKey, rk), sa) = true && ver(pb, (ctxKey, rk), sb) = true then
+  if ver(rk, (ctxPop, rk), pop) = true then
+  if ver(rk, (ctxMan, m), sm) = true then
+  event Install(m).
+let SetUpdaterNoDistinct(p1: pkey, p2: pkey, p3: pkey) =
+  in(c, (q1: pkey, q2: pkey, q3: pkey, pa: pkey, sa: bitstring, pb: pkey, sb: bitstring));
+  if inSet(pa, p1, p2, p3) && inSet(pb, p1, p2, p3) then
+  if ver(pa, (ctxSet, (q1, q2, q3)), sa) = true && ver(pb, (ctxSet, (q1, q2, q3)), sb) = true then
+  event AcceptSet(q1, q2, q3).

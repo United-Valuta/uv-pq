@@ -1,0 +1,10 @@
+(* Release verification, scenario: release_no_distinct. Expected: Q1 false, Q2 false (sanity: without the distinctness check one stolen root signs twice). *)
+query m: bitstring; event(Install(m)) ==> event(Published(m)).
+query a: pkey, b: pkey, d: pkey; event(AcceptSet(a, b, d)) ==> event(IssuedSet(a, b, d)).
+process
+  new r1: skey; new r2: skey; new r3: skey;
+  out(c, (spk(r1), spk(r2), spk(r3)));
+  ( out(c, r3)
+  | Ceremony(r1, r2, r3)
+  | ! UpdaterNoDistinct(spk(r1), spk(r2), spk(r3))
+  | ! SetUpdaterNoDistinct(spk(r1), spk(r2), spk(r3)) )
