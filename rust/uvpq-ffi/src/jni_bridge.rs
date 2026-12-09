@@ -339,3 +339,117 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_kemDecapsulate<'l>(
     })();
     finish(&mut env, r)
 }
+
+// ---- hardware-wrapped secret keys (SPEC §8 method 3) via a JVM callback ---------------------------------
+// The host's `com.unitedvaluta.pq.UvPqHwCallback` (Android Keystore / StrongBox) is called synchronously on the
+// calling thread through JNIEnv. Any Java exception, null return or wrong size fails closed (UVPQ_ERR_KEY).
+
+struct JniHw<'a, 'l> {
+    env: std::cell::RefCell<&'a mut JNIEnv<'l>>,
+    cb: &'a jni::objects::JObject<'l>,
+    platform: u8,
+    alias: String,
+}
+
+impl JniHw<'_, '_> {
+    fn call(&self, method: &str, a: &[u8], b: &[u8]) -> Result<Vec<u8>, &'static str> {
+        use jni::objects::JValue;
+        let mut env = self.env.borrow_mut();
+        let ja = env.byte_array_from_slice(a).map_err(|_| "jni")?;
+        let jb = env.byte_array_from_slice(b).map_err(|_| "jni")?;
+        let r = env.call_method(self.cb, method, "([B[B)[B", &[JValue::Object(&ja), JValue::Object(&jb)]);
+        if env.exception_check().unwrap_or(true) {
+            let _ = env.exception_clear();
+        }
+        // Wipe the JVM copy of the first argument (the DEK for wrap); best effort, the GC may have copied it.
+        let _ = env.set_byte_array_region(&ja, 0, &vec![0i8; a.len()]);
+        let obj = r.and_then(|v| v.l()).map_err(|_| "hardware callback failed")?;
+        if obj.is_null() {
+            return Err("hardware callback returned null");
+        }
+        let arr = JByteArray::from(obj);
+        let out = env.convert_byte_array(&arr).map_err(|_| "jni")?;
+        let _ = env.set_byte_array_region(&arr, 0, &vec![0i8; out.len()]);
+        let _ = env.delete_local_ref(arr);
+        let _ = env.delete_local_ref(ja);
+        let _ = env.delete_local_ref(jb);
+        Ok(out)
+    }
+}
+
+impl uvpq::keys::HardwareWrap for JniHw<'_, '_> {
+    fn platform(&self) -> u8 {
+        self.platform
+    }
+    fn alias(&self) -> &str {
+        &self.alias
+    }
+    fn wrap(&self, dek: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let w = self.call("wrap", dek, aad)?;
+        if w.is_empty() || w.len() > crate::ext::UVPQ_HW_WRAPPED_MAX {
+            return Err("hardware wrap size");
+        }
+        Ok(w)
+    }
+    fn unwrap(&self, wrapped: &[u8], aad: &[u8]) -> Result<zeroize::Zeroizing<[u8; 32]>, &'static str> {
+        let mut v = self.call("unwrap", wrapped, aad)?;
+        let r = if v.len() == 32 {
+            let mut k = zeroize::Zeroizing::new([0u8; 32]);
+            k.copy_from_slice(&v);
+            Ok(k)
+        } else {
+            Err("hardware unwrap size")
+        };
+        v.zeroize();
+        r
+    }
+}
+
+fn hw_params(env: &mut JNIEnv<'_>, platform: jint, alias: &JString<'_>) -> Result<(u8, String), i32> {
+    let platform = u8::try_from(platform).map_err(|_| err_code(&Error::Key("platform out of range")))?;
+    let alias = String::from_utf8(string(env, alias)?).map_err(|_| UVPQ_ERR_NULL)?;
+    Ok((platform, alias))
+}
+
+fn caught(f: impl FnOnce() -> Result<Vec<u8>, i32>) -> Result<Vec<u8>, i32> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(Err(UVPQ_ERR_PANIC))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_protectHw<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, secret: JByteArray<'l>, label: JString<'l>, platform: jint, alias: JString<'l>,
+    cb: jni::objects::JObject<'l>,
+) -> jbyteArray {
+    let r = caught(|| {
+        if cb.is_null() {
+            return Err(UVPQ_ERR_NULL);
+        }
+        let mut s = bytes(&mut env, &secret)?;
+        let l = String::from_utf8(string(&mut env, &label)?).map_err(|_| UVPQ_ERR_NULL)?;
+        let (platform, alias) = hw_params(&mut env, platform, &alias)?;
+        let sk = secret_obj(&s).map_err(|e| err_code(&e));
+        s.zeroize();
+        let sk = sk?;
+        let hw = JniHw { env: std::cell::RefCell::new(&mut env), cb: &cb, platform, alias };
+        uvpq::keys::protect_secret_key(&sk, &uvpq::keys::Protector::Hardware(&hw), &l).map_err(|e| err_code(&e))
+    });
+    finish(&mut env, r)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_unprotectHw<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, blob: JByteArray<'l>, platform: jint, alias: JString<'l>, cb: jni::objects::JObject<'l>,
+) -> jbyteArray {
+    let r = caught(|| {
+        if cb.is_null() {
+            return Err(UVPQ_ERR_NULL);
+        }
+        let b = bytes(&mut env, &blob)?;
+        let (platform, alias) = hw_params(&mut env, platform, &alias)?;
+        let hw = JniHw { env: std::cell::RefCell::new(&mut env), cb: &cb, platform, alias };
+        let (sk, _label) = uvpq::keys::unprotect_secret_key_any(&b, &uvpq::keys::Protector::Hardware(&hw), &uvpq::suites::Policy::default())
+            .map_err(|e| err_code(&e))?;
+        Ok(uvpq::objects::encode_secret_key(&sk).to_vec())
+    });
+    finish(&mut env, r)
+}

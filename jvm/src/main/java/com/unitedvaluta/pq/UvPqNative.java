@@ -25,4 +25,6 @@ final class UvPqNative {
   static native byte[] unprotectKek(byte[] blob, byte[] kek32);
   static native byte[] protectPassphrase(byte[] secret, String passphrase, int memoryKiB, int passes, int parallelism, String label);
   static native byte[] unprotectPassphrase(byte[] blob, String passphrase);
+  static native byte[] protectHw(byte[] secret, String label, int platform, String alias, UvPqHwCallback cb);
+  static native byte[] unprotectHw(byte[] blob, int platform, String alias, UvPqHwCallback cb);
 }

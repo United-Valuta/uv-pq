@@ -133,6 +133,21 @@ public final class UvPq {
 
   public static byte[] unprotectWithPassphrase(byte[] blob, String passphrase) { return UvPqNative.unprotectPassphrase(blob, passphrase); }
 
+  /** Platform byte of a method-3 blob (SPEC §8). A claim recorded in the blob, not proof. */
+  public static final int HW_ANDROID_STRONGBOX = 1;
+  public static final int HW_ANDROID_TEE = 2;
+  public static final int HW_APPLE_SECURE_ENCLAVE = 3;
+  public static final int HW_SOFTWARE_TEST = 0xF0;
+
+  /** SPEC §8 method 3: protect under a DEK wrapped by a hardware key (fails closed; self-checks the wrap). */
+  public static byte[] protectWithHardware(byte[] secret, int platform, String alias, UvPqHwCallback cb, String label) {
+    return UvPqNative.protectHw(secret, label, platform, alias, cb);
+  }
+
+  public static byte[] unprotectWithHardware(byte[] blob, int platform, String alias, UvPqHwCallback cb) {
+    return UvPqNative.unprotectHw(blob, platform, alias, cb);
+  }
+
   /** Framed list: repeated (u32 big-endian length || object). */
   static byte[] frame(List<byte[]> items) {
     ByteArrayOutputStream o = new ByteArrayOutputStream();

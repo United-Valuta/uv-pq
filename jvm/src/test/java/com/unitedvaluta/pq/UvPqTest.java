@@ -117,6 +117,66 @@ public final class UvPqTest {
     throwsCode(() -> UvPq.kemPublicFromSeed(UvPq.KEM_XWING, new byte[31]), "KEY", "seed must be 32 bytes");
     throwsCode(() -> UvPq.kemEncapsulate(UvPq.KEM_XWING, new byte[1215]), "KEM", "public key length");
 
+    // SPEC 8 method 3 through JNI with a software "hardware" key (javax.crypto AES-GCM); device run is separate.
+    SoftHw hw = new SoftHw();
+    byte[][] hk = UvPq.generateKemKey();
+    byte[] hblob = UvPq.protectWithHardware(hk[0], UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw, "device");
+    check(hblob[8] == 3, "method byte 3");
+    check(Arrays.equals(UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw), hk[0]), "hardware roundtrip via JNI");
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v2", hw), "KEY", "other alias");
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_ANDROID_STRONGBOX, "uvpq.wallet.v1", hw), "KEY", "other platform");
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", new SoftHw()), "KEY", "other hardware key");
+    hw.refuse = true;
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw), "KEY", "callback throws");
+    throwsCode(() -> UvPq.protectWithHardware(hk[0], UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw, ""), "KEY", "wrap throws");
+    hw.refuse = false;
+    hw.returnNull = true;
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw), "KEY", "callback returns null");
+    hw.returnNull = false;
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", null), "NULL", "null callback");
+    throwsCode(() -> UvPq.unprotectWithHardware(hblob, 300, "uvpq.wallet.v1", hw), "KEY", "platform out of range");
+    byte[] tampered = hblob.clone();
+    tampered[tampered.length - 1] ^= 1;
+    throwsCode(() -> UvPq.unprotectWithHardware(tampered, UvPq.HW_SOFTWARE_TEST, "uvpq.wallet.v1", hw), "AUTH", "tampered blob");
+    byte[] again = UvPq.protectWithHardware(hk[0], UvPq.HW_SOFTWARE_TEST, "a", hw, "");
+    check(Arrays.equals(UvPq.unprotectWithHardware(again, UvPq.HW_SOFTWARE_TEST, "a", hw), hk[0]), "JNI usable after a thrown callback");
+
     System.out.println("UvPqTest: " + checks + " checks passed");
+  }
+
+  /** Software double for a hardware wrapping key: wrapped = nonce(12) || AES-256-GCM(key, nonce, aad, dek). */
+  static final class SoftHw implements UvPqHwCallback {
+    final javax.crypto.spec.SecretKeySpec key;
+    boolean refuse = false;
+    boolean returnNull = false;
+
+    SoftHw() {
+      byte[] k = new byte[32];
+      new java.security.SecureRandom().nextBytes(k);
+      key = new javax.crypto.spec.SecretKeySpec(k, "AES");
+    }
+
+    public byte[] wrap(byte[] dek, byte[] aad) throws Exception {
+      if (refuse) throw new IllegalStateException("locked");
+      byte[] n = new byte[12];
+      new java.security.SecureRandom().nextBytes(n);
+      javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+      c.init(javax.crypto.Cipher.ENCRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128, n));
+      c.updateAAD(aad);
+      byte[] ct = c.doFinal(dek);
+      byte[] out = new byte[12 + ct.length];
+      System.arraycopy(n, 0, out, 0, 12);
+      System.arraycopy(ct, 0, out, 12, ct.length);
+      return out;
+    }
+
+    public byte[] unwrap(byte[] wrapped, byte[] aad) throws Exception {
+      if (refuse) throw new IllegalStateException("locked");
+      if (returnNull) return null;
+      javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+      c.init(javax.crypto.Cipher.DECRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128, wrapped, 0, 12));
+      c.updateAAD(aad);
+      return c.doFinal(wrapped, 12, wrapped.length - 12);
+    }
   }
 }
