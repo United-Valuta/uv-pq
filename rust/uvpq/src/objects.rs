@@ -197,6 +197,38 @@ pub fn verify(signer: &PublicKey, expected_context: &str, message: &[u8], sig_ob
     verify_internal(signer, expected_context, message, sig_object, policy)
 }
 
+/// Verify many signatures over the SAME `(context, message)` by different signers, e.g. the votes of a
+/// consensus round. Returns one bool per item, in order; a malformed signature object or a wrong signer is
+/// `false` (never an error). Errors only for a reserved context. Uses all CPU cores for larger batches
+/// (ML-DSA has no algebraic batch speed-up; the gain is parallelism and one call per certificate).
+/// Quorum rules (distinct signers, threshold) stay with the caller.
+pub fn verify_many(context: &str, message: &[u8], items: &[(&PublicKey, &[u8])], policy: &Policy) -> Result<Vec<bool>, Error> {
+    if is_reserved(context) {
+        return Err(Error::Context);
+    }
+    let one = |(pk, sig): &(&PublicKey, &[u8])| matches!(verify_internal(pk, context, message, sig, policy), Ok(true));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(items.len());
+        if threads > 1 && items.len() >= 4 {
+            let chunk = items.len().div_ceil(threads);
+            let mut out = vec![false; items.len()];
+            let one = &one;
+            std::thread::scope(|sc| {
+                for (o, it) in out.chunks_mut(chunk).zip(items.chunks(chunk)) {
+                    sc.spawn(move || {
+                        for (d, x) in o.iter_mut().zip(it) {
+                            *d = one(x);
+                        }
+                    });
+                }
+            });
+            return Ok(out);
+        }
+    }
+    Ok(items.iter().map(one).collect())
+}
+
 pub(crate) fn verify_internal(signer: &PublicKey, expected_context: &str, message: &[u8], sig_object: &[u8], policy: &Policy) -> Result<bool, Error> {
     let s = parse_signature(sig_object, policy)?;
     if signer.kind != KIND::SIG_PUBLIC_KEY {

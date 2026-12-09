@@ -60,6 +60,9 @@ jobs:
           for s in 11 12 13; do
             UVPQ_AFUZZ_ITERS=30000 UVPQ_AFUZZ_SEED=$s cargo test --release --locked --test fuzz_adaptive -- --nocapture
           done
+      - name: Vote-certificate measurement for UVN (0x0102, n = 4/7/10)
+        working-directory: rust
+        run: UVPQ_BENCH_REPS=7 cargo test --release --locked --test vote_cert_bench -- --nocapture
       - name: Fuzz (3 seeds x 20k)
         working-directory: rust
         run: |
