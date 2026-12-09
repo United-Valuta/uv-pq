@@ -17,6 +17,7 @@
 //! - The decisions UV-PQ itself takes on results (X25519 low-order refusal, AEAD tag accept/reject) are
 //!   public outcomes and are not part of this check.
 
+use slh_dsa::{Sha2_128s, SigningKey as SlhSk};
 use std::hint::black_box;
 use std::mem::size_of_val;
 
@@ -185,6 +186,20 @@ fn run_all() {
     Hkdf::<Sha512>::new(Some(b"salt"), &ikm).expand(b"UVPQ-v2-PAYLOAD\0", &mut okm).unwrap();
     public(&okm);
     check("HKDF-SHA-512", okm == reference);
+
+    // SLH-DSA-SHA2-128s signing (PQ half of suite 0x0103, release/root signing). Only sk_seed is tainted:
+    // sk_prf feeds R = PRF_msg(sk_prf, opt_rand, M), which is PUBLISHED in the signature and selects the
+    // FORS/hypertree indices, so tainting it would report the (public) tree walk. What this checks is that the
+    // WOTS+/FORS secret values derived from sk_seed never steer a branch or a memory address.
+    let (sk_seed, sk_prf, pk_seed) = (det_bytes::<16>(14), det_bytes::<16>(15), det_bytes::<16>(16));
+    let slh = SlhSk::<Sha2_128s>::slh_keygen_internal(&sk_seed, &sk_prf, &pk_seed);
+    let vkr: &slh_dsa::VerifyingKey<Sha2_128s> = slh.as_ref();
+    let vk = Vec::from(&vkr.to_bytes()[..]);
+    let reference = Vec::from(&slh.try_sign_with_context(b"uv-pq ct check", b"UVPQ-SIG-SLHDSA128S-ED25519", None).unwrap());
+    secret_except(&slh, &[&sk_prf[..], &vk[..16], &vk[16..]]);
+    let sig = Vec::from(&slh.try_sign_with_context(b"uv-pq ct check", b"UVPQ-SIG-SLHDSA128S-ED25519", None).unwrap());
+    public(&sig[..]);
+    check("SLH-DSA-SHA2-128s sign (sk_seed tainted)", sig == reference);
 }
 
 /// Negative control: branches on a secret byte. memcheck MUST report this.
