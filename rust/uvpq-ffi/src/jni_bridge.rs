@@ -453,3 +453,18 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_unprotectHw<'l>(
     });
     finish(&mut env, r)
 }
+
+/// `UvPq.verifyMany`: framed lists in, one byte per item out (see `uvpq_verify_many`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_verifyMany<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, ctx: JString<'l>, msg: JByteArray<'l>, publics: JByteArray<'l>, sigs: JByteArray<'l>,
+) -> jbyteArray {
+    let r = (|| {
+        let c = string(&mut env, &ctx)?;
+        let m = bytes(&mut env, &msg)?;
+        let pk = bytes(&mut env, &publics)?;
+        let sg = bytes(&mut env, &sigs)?;
+        out_call(|o| unsafe { crate::ext::uvpq_verify_many(p(&c), c.len(), p(&m), m.len(), p(&pk), pk.len(), p(&sg), sg.len(), o) })
+    })();
+    finish(&mut env, r)
+}

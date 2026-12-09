@@ -265,6 +265,58 @@ export function mlkem1024p384Decapsulate(ct: Uint8Array, sk: Uint8Array): Buffer
   return ss;
 }
 
+// ---- 0x0003 pure ML-KEM-1024 (CNSA 2.0 end state) ----------------------------
+// Secret = 32-byte seed; (d || z) = SHAKE256(seed, 64) as in the hybrid suites; shared secret = the FIPS 203
+// shared secret unchanged (the envelope KDF binds suite id and context). No classical component.
+
+export const MLKEM1024 = {
+  id: 0x0003,
+  secretKeyBytes: 32,
+  publicKeyBytes: 1568,
+  ciphertextBytes: 1568,
+} as const;
+
+function expandMlkem1024(sk: Uint8Array): { mlkem: nc.KeyObject; pk: Buffer } {
+  if (sk.length !== MLKEM1024.secretKeyBytes) throw new UvPqError('KEY', 'ML-KEM-1024 secret key must be 32 bytes');
+  const e = shake256(sk, 64);
+  try {
+    const mlkem = seedPrivate(OID.MLKEM1024, e);
+    return { mlkem, pk: exportRawPublic(mlkem, MLKEM1024.publicKeyBytes) };
+  } finally {
+    wipe(e);
+  }
+}
+
+export function mlkem1024KeyPairDerand(sk: Uint8Array): KemKeyPair {
+  return { secretKey: Buffer.from(sk), publicKey: expandMlkem1024(sk).pk };
+}
+
+export function mlkem1024Generate(): KemKeyPair {
+  const seed = randomBytes(32);
+  try {
+    return mlkem1024KeyPairDerand(seed);
+  } finally {
+    wipe(seed);
+  }
+}
+
+export function mlkem1024Encapsulate(pk: Uint8Array): { sharedSecret: Buffer; ciphertext: Buffer } {
+  if (pk.length !== MLKEM1024.publicKeyBytes) throw new UvPqError('KEY', 'ML-KEM-1024 public key must be 1568 bytes');
+  let pub: nc.KeyObject;
+  try {
+    pub = rawPublic(OID.MLKEM1024, pk); // OpenSSL runs the FIPS 203 encapsulation-key check
+  } catch {
+    throw new UvPqError('KEY', 'invalid ML-KEM-1024 public key');
+  }
+  const { sharedKey, ciphertext } = nc.encapsulate(pub);
+  return { sharedSecret: Buffer.from(sharedKey), ciphertext: Buffer.from(ciphertext) };
+}
+
+export function mlkem1024Decapsulate(ct: Uint8Array, sk: Uint8Array): Buffer {
+  if (ct.length !== MLKEM1024.ciphertextBytes) throw new UvPqError('KEM', 'ML-KEM-1024 ciphertext must be 1568 bytes');
+  return Buffer.from(nc.decapsulate(expandMlkem1024(sk).mlkem, ct)); // implicit rejection per FIPS 203
+}
+
 // ---- suite dispatch ----------------------------------------------------------
 
 export interface KemImpl {
@@ -287,6 +339,11 @@ const KEM_IMPLS: ReadonlyMap<number, KemImpl> = new Map<number, KemImpl>([
     id: 0x0002, secretKeyBytes: MLKEM1024_P384.secretKeyBytes, publicKeyBytes: MLKEM1024_P384.publicKeyBytes,
     ciphertextBytes: MLKEM1024_P384.ciphertextBytes, keyPairDerand: mlkem1024p384KeyPairDerand, generate: mlkem1024p384Generate,
     encapsulate: mlkem1024p384Encapsulate, decapsulate: mlkem1024p384Decapsulate,
+  }],
+  [0x0003, {
+    id: 0x0003, secretKeyBytes: MLKEM1024.secretKeyBytes, publicKeyBytes: MLKEM1024.publicKeyBytes,
+    ciphertextBytes: MLKEM1024.ciphertextBytes, keyPairDerand: mlkem1024KeyPairDerand, generate: mlkem1024Generate,
+    encapsulate: mlkem1024Encapsulate, decapsulate: mlkem1024Decapsulate,
   }],
 ]);
 

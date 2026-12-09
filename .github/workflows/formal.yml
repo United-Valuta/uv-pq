@@ -1,3 +1,4 @@
+# Copy to .github/workflows/formal.yml in the public uv-pq repo (R-09, 2026-12-08).
 name: formal
 on:
   push:

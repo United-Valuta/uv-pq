@@ -1,0 +1,26 @@
+# Copy to .github/workflows/kani.yml in the public uv-pq repo (toward preview.10, 2026-12-09).
+# Kani (model-checking/kani, AWS, Apache-2.0/MIT) bounded model checking of the harnesses in rust/uvpq/src
+# (`#[cfg(kani)] mod proofs`). What is and is not proved: formal/KANI.md.
+name: kani
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  kani:
+    name: Kani proofs (STREAM framing, KDF separation, X-Wing combiner layout, decoder panic-freedom)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { working-directory: rust/uvpq } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install --locked kani-verifier
+      - run: cargo kani setup
+      - run: cargo kani --harness chunk_nonce_injective
+      - run: cargo kani --harness stream_framing
+      - run: cargo kani --harness kdf_labels_separated
+      - run: cargo kani --harness stanza_binding_injective
+      - run: cargo kani --harness xwing_combine_preimage_matches_draft
+      - run: cargo kani --harness xwing_length_checks_do_not_panic
+      - run: cargo kani --harness reader_is_panic_free_and_bounded

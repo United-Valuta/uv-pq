@@ -27,4 +27,5 @@ final class UvPqNative {
   static native byte[] unprotectPassphrase(byte[] blob, String passphrase);
   static native byte[] protectHw(byte[] secret, String label, int platform, String alias, UvPqHwCallback cb);
   static native byte[] unprotectHw(byte[] blob, int platform, String alias, UvPqHwCallback cb);
+  static native byte[] verifyMany(String context, byte[] message, byte[] framedPublics, byte[] framedSignatures);
 }

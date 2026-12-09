@@ -1,0 +1,33 @@
+# Copy to .github/workflows/acvp-demo.yml in the public uv-pq repo (2026-12-09). assurance-lab/README.md §ACVP.
+# Runs UV-PQ against live vector sets from the free NIST ACVTS DEMO server. Demo results are a sandbox check, not a
+# CAVP certificate (production ACVTS is only for accredited labs). Without credentials the job is SKIPPED and the
+# lab report shows NOT_CONFIGURED, never PASS.
+#
+# Needs (Founder decision, not configured): NIST demo credentials requested by e-mail from the CAVP (see the
+# "How to access ACVTS" page), a CSR whose private key stays in GitHub environment secrets, and the TOTP seed.
+# Secrets (environment `acvp-demo`): ACVP_DEMO_CERT_PEM, ACVP_DEMO_KEY_PEM, ACVP_DEMO_TOTP_SEED. Never in the repo.
+name: acvp-demo
+on:
+  workflow_dispatch:
+  schedule: [{ cron: '23 4 * * 1' }]
+permissions: { contents: read }
+jobs:
+  acvp-demo:
+    name: NIST ACVTS demo vector sets (ML-KEM, ML-DSA, SLH-DSA, AES-GCM, SHA-2/3, HKDF)
+    runs-on: ubuntu-latest
+    environment: acvp-demo
+    if: ${{ vars.ACVP_DEMO_CONFIGURED == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the UV-PQ ACVP module wrapper
+        working-directory: rust
+        run: cargo build --release --locked -p uvpq --features acvp-wrapper --bin uvpq-acvp-wrapper
+      - name: Fetch vector sets from demo, answer them, upload, read verdicts
+        env:
+          ACVP_DEMO_CERT_PEM: ${{ secrets.ACVP_DEMO_CERT_PEM }}
+          ACVP_DEMO_KEY_PEM: ${{ secrets.ACVP_DEMO_KEY_PEM }}
+          ACVP_DEMO_TOTP_SEED: ${{ secrets.ACVP_DEMO_TOTP_SEED }}
+        run: bash assurance-lab/acvp-demo.sh run

@@ -1,0 +1,47 @@
+# UV-PQ side channels: every secret path and how it is checked
+
+Status 2026-12-09. "Checked" means a CI job exists for it; the jobs added on 2026-12-09 have not yet run
+(nothing is pushed), so their results are **not yet known**. Software timing only: power, EM and fault
+attacks on the device are out of scope (THREAT_MODEL.md) and no check here addresses them.
+
+## Constant time (Valgrind taint, ctgrind method; `rust/ct-valgrind`, `ct-valgrind.yml`)
+
+| Secret path | Where in UV-PQ | Check | Gate |
+|---|---|---|---|
+| ML-KEM-768 / 1024 decapsulation, incl. implicit rejection | X-Wing, ML-KEM-1024+P-384, pure ML-KEM-1024 | taint on expanded key (rho declassified) | yes |
+| X25519 | X-Wing classical half | taint on scalar | yes |
+| P-384 ECDH | ML-KEM-1024+P-384 classical half | taint on scalar | yes |
+| Ed25519 signing | every hybrid signature suite | taint on signing key | yes |
+| AES-256-GCM encryption | payload, stanza wrap, KEK protection | taint on key and plaintext | yes |
+| AES-256-GCM decryption, valid and forged tag | open, stanza unwrap, KEK unprotect | taint on key (added 2026-12-09) | yes |
+| HKDF-SHA-512 | payload key, KEK, commitment | taint on IKM | yes |
+| SHA3-256 over shared secrets | X-Wing / ML-KEM-1024+P-384 combiners | taint on input (added 2026-12-09) | yes |
+| Equality on secrets (`subtle`) | key-commitment check (`primitives::ct_eq`) | taint on both sides (added 2026-12-09) | yes |
+| Portable AES / POLYVAL (no AES-NI / PMULL) | WASM and older CPUs | same run with `aes_backend="soft"` | yes |
+| Compiler variation | all of the above | opt-levels 3, 2, 1, s; x86-64 and arm64 | yes |
+| ML-DSA-65 signing | PQ half of 0x0101 (0x0102 is the same code) | taint on expanded key (added 2026-12-09) | **no**: the FIPS 204 rejection checks branch on secret-derived values by design; the log is kept, any report outside those checks is a finding |
+| SLH-DSA signing | 0x0103 / 0x0104, release roots | taint on sk_seed | **no**: public tree roots derive from sk_seed (method limit, see `slh()`) |
+| Argon2id | passphrase protection | none | Argon2id's second half uses data-dependent addressing by design (RFC 9106); the passphrase protector is for at-rest keys, not for online oracles |
+| Key generation from seeds | all suites | none | derives public values from the seed; outside-in taint cannot separate them |
+| Negative control | | a deliberate leak must be reported | yes |
+
+Also: `ci` runs a dudect-style timing test (informational, noisy on shared runners).
+
+## Known backend issues tracked (docs/PQ_RESEARCH_2026-12-09.md)
+
+- RustCrypto **ml-kem 0.3.5 and 0.3.7** fix timing leaks found on Cortex-M3 and RV32I targets. UV-PQ pins
+  0.3.4. UV-PQ does not build for those targets; whether the same code paths matter on WASM is **unknown**.
+  The upgrade is prepared as an open item (it needs a lockfile refresh and a full lab run in CI).
+- KyberSlash-class (secret-dependent division) is covered by the ML-KEM taint run above on the targets UV-PQ
+  ships (x86-64, arm64); it is not evidence for other targets.
+
+## Zeroization (`rust/uvpq/tests/zeroize_heap.rs`, runs in `ci`)
+
+A test-only global allocator inspects every heap block freed while the check is armed. The test decodes
+secret keys, opens a vector envelope, seals and opens a signed envelope, signs, protects and unprotects a key,
+drops everything, and requires that **no freed heap block still contains any of the three seeds**
+(ML-KEM seed, ML-DSA xi, Ed25519 seed). A positive control (a plain `Vec` dropped without zeroizing) must be
+caught, which proves the inspector works.
+
+Not covered: stack copies and registers, memory paged to disk, core dumps, other processes. Secret key
+objects are `Zeroizing`; that removes heap copies on drop, nothing more.

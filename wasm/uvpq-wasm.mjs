@@ -226,6 +226,17 @@ export class UvPqWasm {
     }, true);
   }
 
+  /** One (context, message), many signers: one boolean per [public, signature] pair. Malformed or foreign = false;
+   *  a reserved context or unequal lengths throw. Quorum rules stay with the caller. */
+  verifyMany(context, message, items) {
+    return this.#run((put, raw) => {
+      const out = raw(8);
+      this.#check(this.x.uvpq_verify_many(...put(enc.encode(context)), ...put(message), ...put(frame(items.map((i) => i[0]))),
+        ...put(frame(items.map((i) => i[1]))), out), out);
+      return Array.from(this.#take(out), (b) => b === 1);
+    }, false);
+  }
+
   /** true only if BOTH the PQ and the Ed25519 signature verify; malformed input throws. */
   verify(pub, context, message, signature) {
     return this.#run((put) => this.#check(this.x.uvpq_verify(...put(pub), ...put(enc.encode(context)), ...put(message), ...put(signature))) === 1, false);

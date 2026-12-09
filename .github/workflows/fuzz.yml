@@ -1,0 +1,64 @@
+# Copy to .github/workflows/fuzz.yml in the public uv-pq repo (2026-12-09).
+# 1. cargo-fuzz (libFuzzer + ASan) over every public decoding/opening API, seeded from rust/fuzz/corpus.
+# 2. Differential fuzzing: RustCrypto ml-kem / ml-dsa (UV-PQ's backends) vs libcrux (formally verified
+#    arithmetic) on fuzzer-chosen seeds, randomness, contexts and mutated ciphertexts/signatures.
+# 3. Wycheproof for the classical half and the symmetric layer (AES-256-GCM, HKDF, X25519, Ed25519,
+#    ECDH P-384); the PQ files run in conformance.yml. Pinned commit, cloned, not vendored.
+# Fails on any crash, sanitizer report, disagreement or Wycheproof mismatch. Throwaway test keys only.
+name: fuzz
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *' # nightly, longer budget
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  WYCHEPROOF_COMMIT: c0cfeee0654850a5f407628a00381e6e685227cd # C2SP/wycheproof main, 2026-11-29 (Apache-2.0)
+jobs:
+  cargo-fuzz:
+    name: cargo-fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [open_envelope, verify_signature, decode_keys, unprotect_key, kem_raw, diff_mlkem, diff_mldsa]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz (60 s on push/PR, 15 min nightly)
+        working-directory: rust/fuzz
+        run: |
+          secs=60; [ "${{ github.event_name }}" = schedule ] && secs=900
+          mkdir -p "$RUNNER_TEMP/corpus" && cp -r corpus/${{ matrix.target }}/. "$RUNNER_TEMP/corpus/"
+          cargo fuzz run ${{ matrix.target }} "$RUNNER_TEMP/corpus" -- -max_total_time=$secs -rss_limit_mb=4096
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: crash-${{ matrix.target }}, path: rust/fuzz/artifacts, if-no-files-found: ignore }
+
+  corpus-fresh:
+    name: Seed corpus matches the vectors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rm -rf rust/fuzz/corpus && python3 -I tools/make-fuzz-corpus.py && git diff --exit-code --stat -- rust/fuzz/corpus && test -z "$(git status --porcelain rust/fuzz/corpus)"
+
+  wycheproof-classic:
+    name: Wycheproof AES-256-GCM / HKDF / X25519 / Ed25519 / ECDH P-384
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Fetch C2SP/wycheproof at the pinned commit
+        run: |
+          git init -q "$RUNNER_TEMP/wycheproof" && cd "$RUNNER_TEMP/wycheproof"
+          git fetch -q --depth 1 https://github.com/C2SP/wycheproof "$WYCHEPROOF_COMMIT" && git checkout -q FETCH_HEAD
+      - name: Run vectors
+        working-directory: rust
+        run: |
+          echo "Wycheproof C2SP/wycheproof@$WYCHEPROOF_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --release --locked -p uvpq --example wycheproof_classic -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"

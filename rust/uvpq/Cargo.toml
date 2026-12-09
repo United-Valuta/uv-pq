@@ -4,7 +4,23 @@ version = "0.1.0-preview.9"
 edition = "2024"
 license = "Apache-2.0"
 description = "United Valuta PQ (UV-PQ v1): hybrid post-quantum KEM, signatures, envelopes and key rotation. Built on NIST FIPS 203/204/205 (RustCrypto); not yet externally audited."
+repository = "https://github.com/United-Valuta/uv-pq"
+homepage = "https://unitedvaluta.com/postquantum"
+readme = "../README.md"
+keywords = ["post-quantum", "ml-kem", "ml-dsa", "x-wing", "hybrid"]
+categories = ["cryptography"]
+rust-version = "1.85"
+# Release-ready, NOT published: flip to true only after the Founder's "ja" (RELEASE.md).
 publish = false
+
+[features]
+# NIST ACVTS demo wrapper (assurance-lab); not part of the library API.
+acvp-wrapper = []
+
+[[bin]]
+name = "uvpq-acvp-wrapper"
+path = "src/bin/uvpq-acvp-wrapper.rs"
+required-features = ["acvp-wrapper"]
 
 [dependencies]
 ml-kem = "=0.3.4"

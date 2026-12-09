@@ -6,11 +6,12 @@
 //
 // The PQ component additionally uses the FIPS 204/205 context string = suite
 // name. A signature is valid only if BOTH components verify (AND, no OR).
+// Pure PQ suites (ed25519 = false, e.g. 0x0105 ML-DSA-87) have no Ed25519 part: same M', PQ only.
 
 import * as nc from 'node:crypto';
 import { UvPqError, Writer, utf8 } from './encoding.ts';
 import type { SigParams } from './suites.ts';
-import { SIG_PARAMS } from './suites.ts';
+import { SIG_PARAMS, edKeyBytes, edSigBytes } from './suites.ts';
 import { slhComputeRoot } from './slhroot.ts';
 import { OID, curvePrivate, exportRawPublic, exportRawSlhPrivate, rawPrivate, rawPublic, seedPrivate, sha512, randomBytes } from './primitives.ts';
 
@@ -25,8 +26,8 @@ function params(suite: number): SigParams {
 
 export interface SigKeyPair {
   suite: number;
-  secretKey: Buffer; // pqSecret || ed25519 seed
-  publicKey: Buffer; // pqPublic || ed25519 public
+  secretKey: Buffer; // pqSecret || ed25519 seed (pure PQ: pqSecret only)
+  publicKey: Buffer; // pqPublic || ed25519 public (pure PQ: pqPublic only)
 }
 
 function pqPrivate(p: SigParams, sec: Uint8Array): nc.KeyObject {
@@ -39,7 +40,7 @@ function pqPrivate(p: SigParams, sec: Uint8Array): nc.KeyObject {
 // `checkRoot` is false only for keys sigGenerate() just produced through OpenSSL.
 export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array, checkRoot = true): SigKeyPair {
   const p = params(suite);
-  if (secretKey.length !== p.pqSecretBytes + 32) throw new UvPqError('KEY', `${p.name} secret key length`);
+  if (secretKey.length !== p.pqSecretBytes + edKeyBytes(p)) throw new UvPqError('KEY', `${p.name} secret key length`);
   if (checkRoot && p.pqType.startsWith('slh-dsa')) {
     const sk = secretKey.subarray(0, p.pqSecretBytes);
     if (!nc.timingSafeEqual(slhComputeRoot(p.pqType, sk), sk.subarray((3 * p.pqSecretBytes) / 4))) {
@@ -47,12 +48,9 @@ export function sigKeyPairFromSecret(suite: number, secretKey: Uint8Array, check
     }
   }
   const pq = pqPrivate(p, secretKey.subarray(0, p.pqSecretBytes));
-  const ed = curvePrivate(OID.Ed25519, secretKey.subarray(p.pqSecretBytes));
-  return {
-    suite,
-    secretKey: Buffer.from(secretKey),
-    publicKey: Buffer.concat([exportRawPublic(pq, p.pqPublicKeyBytes), exportRawPublic(ed, 32)]),
-  };
+  const parts = [exportRawPublic(pq, p.pqPublicKeyBytes)];
+  if (p.ed25519) parts.push(exportRawPublic(curvePrivate(OID.Ed25519, secretKey.subarray(p.pqSecretBytes)), 32));
+  return { suite, secretKey: Buffer.from(secretKey), publicKey: Buffer.concat(parts) };
 }
 
 export function sigGenerate(suite: number): SigKeyPair {
@@ -64,7 +62,7 @@ export function sigGenerate(suite: number): SigKeyPair {
   } else {
     pqSecret = randomBytes(32); // ML-DSA seed xi (FIPS 204 KeyGen_internal input)
   }
-  return sigKeyPairFromSecret(suite, Buffer.concat([pqSecret, randomBytes(32)]), false);
+  return sigKeyPairFromSecret(suite, p.ed25519 ? Buffer.concat([pqSecret, randomBytes(32)]) : pqSecret, false);
 }
 
 export function messageRepresentative(suite: number, context: Uint8Array, message: Uint8Array): Buffer {
@@ -75,11 +73,11 @@ export function messageRepresentative(suite: number, context: Uint8Array, messag
 export function sigSign(kp: { suite: number; secretKey: Uint8Array }, context: Uint8Array, message: Uint8Array): Buffer {
   const p = params(kp.suite);
   const mp = messageRepresentative(kp.suite, context, message);
+  if (kp.secretKey.length !== p.pqSecretBytes + edKeyBytes(p)) throw new UvPqError('KEY', `${p.name} secret key length`);
   const pq = pqPrivate(p, kp.secretKey.subarray(0, p.pqSecretBytes));
-  const ed = curvePrivate(OID.Ed25519, kp.secretKey.subarray(p.pqSecretBytes));
   const pqSig = nc.sign(null, mp, { key: pq, context: utf8(p.name) });
-  const edSig = nc.sign(null, mp, ed);
-  if (pqSig.length !== p.pqSignatureBytes || edSig.length !== ED25519_SIG_BYTES) {
+  const edSig = p.ed25519 ? nc.sign(null, mp, curvePrivate(OID.Ed25519, kp.secretKey.subarray(p.pqSecretBytes))) : Buffer.alloc(0);
+  if (pqSig.length !== p.pqSignatureBytes || edSig.length !== edSigBytes(p)) {
     throw new UvPqError('BACKEND', 'unexpected signature size');
   }
   return Buffer.concat([pqSig, edSig]);
@@ -87,22 +85,24 @@ export function sigSign(kp: { suite: number; secretKey: Uint8Array }, context: U
 
 export function sigVerify(suite: number, publicKey: Uint8Array, context: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   const p = params(suite);
-  if (publicKey.length !== p.pqPublicKeyBytes + 32) return false;
-  if (signature.length !== p.pqSignatureBytes + ED25519_SIG_BYTES) return false;
+  if (publicKey.length !== p.pqPublicKeyBytes + edKeyBytes(p)) return false;
+  if (signature.length !== p.pqSignatureBytes + edSigBytes(p)) return false;
   const mp = messageRepresentative(suite, context, message);
   let pqOk = false;
-  let edOk = false;
+  let edOk = !p.ed25519; // pure PQ: no classical component to check
   try {
     const pq = rawPublic(p.pqOid, publicKey.subarray(0, p.pqPublicKeyBytes));
     pqOk = nc.verify(null, mp, { key: pq, context: utf8(p.name) }, signature.subarray(0, p.pqSignatureBytes));
   } catch {
     pqOk = false;
   }
-  try {
-    const ed = rawPublic(OID.Ed25519, publicKey.subarray(p.pqPublicKeyBytes));
-    edOk = nc.verify(null, mp, ed, signature.subarray(p.pqSignatureBytes));
-  } catch {
-    edOk = false;
+  if (p.ed25519) {
+    try {
+      const ed = rawPublic(OID.Ed25519, publicKey.subarray(p.pqPublicKeyBytes));
+      edOk = nc.verify(null, mp, ed, signature.subarray(p.pqSignatureBytes));
+    } catch {
+      edOk = false;
+    }
   }
   return pqOk && edOk;
 }

@@ -60,8 +60,18 @@ fn x25519(sk: &StaticSecret, peer: &[u8]) -> Result<[u8; 32], Error> {
     Ok(ss.to_bytes())
 }
 
+/// The X-Wing combiner input (draft-connolly-cfrg-xwing-kem-11 §5.3): ss_M || ss_X || ct_X || pk_X || XWingLabel.
+/// Separate from the hash so its layout can be proved against the draft (Kani, formal/KANI.md).
+fn combine_preimage(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut v = Zeroizing::new(Vec::with_capacity(ss_m.len() + ss_x.len() + ct_x.len() + pk_x.len() + LABEL.len()));
+    for part in [ss_m, ss_x, ct_x, pk_x, &LABEL[..]] {
+        v.extend_from_slice(part);
+    }
+    v
+}
+
 fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
-    sha3_256(&[ss_m, ss_x, ct_x, pk_x, &LABEL])
+    sha3_256(&[&combine_preimage(ss_m, ss_x, ct_x, pk_x)[..]])
 }
 
 fn mlkem_ek(pk_m: &[u8]) -> Result<EncapsulationKey768, Error> {
@@ -110,4 +120,40 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     let ss = combine(&ss_m, &ss_x, ct_x, &x.pk_x);
     ss_x.zeroize();
     Ok(Zeroizing::new(ss))
+}
+
+/// Kani proofs (formal/KANI.md). Compiled only under `cargo kani`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The combiner input is exactly ss_M || ss_X || ct_X || pk_X || XWingLabel (draft-11 §5.3), 134 bytes, with
+    /// XWingLabel = 0x5c2e2f2f5e5c ("\.//^\"), for all 32-byte inputs. SHA3-256 itself is covered by KATs.
+    #[kani::proof]
+    fn xwing_combine_preimage_matches_draft() {
+        let (a, b, c, d): ([u8; 32], [u8; 32], [u8; 32], [u8; 32]) = (kani::any(), kani::any(), kani::any(), kani::any());
+        let p = combine_preimage(&a, &b, &c, &d);
+        assert_eq!(p.len(), 134);
+        assert_eq!(&p[0..32], &a[..]);
+        assert_eq!(&p[32..64], &b[..]);
+        assert_eq!(&p[64..96], &c[..]);
+        assert_eq!(&p[96..128], &d[..]);
+        assert_eq!(&p[128..], &[0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c]);
+    }
+
+    /// Decapsulation input checks never panic: any ciphertext length other than 1120 is a KEM error, and any
+    /// peer length other than 32 is refused by the X25519 wrapper.
+    #[kani::proof]
+    fn xwing_length_checks_do_not_panic() {
+        let n: usize = kani::any();
+        kani::assume(n <= 2048);
+        if n != CIPHERTEXT_BYTES {
+            let ct = vec![0u8; n];
+            assert!(matches!(decapsulate(&ct, &[0u8; 32]), Err(Error::Kem(_))));
+        }
+        let m: usize = kani::any();
+        kani::assume(m <= 64 && m != 32);
+        let sk = StaticSecret::from([1u8; 32]);
+        assert!(x25519(&sk, &vec![9u8; m]).is_err());
+    }
 }

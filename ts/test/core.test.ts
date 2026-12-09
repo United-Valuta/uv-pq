@@ -118,8 +118,11 @@ test('envelope: downgrade/agility guards fail closed', () => {
   assert.equal(code(() => uv.open(env, { context: 'c', keys: [a], policy: strict })), 'POLICY');
   const k = Buffer.from(env);
   const stanzaKem = 8 + 2 + 1 + 1 + 32 + 32 + 2; // v2 core: ... salt (32) | commitment (32)
-  k.writeUInt16BE(0x0003, stanzaKem); // unassigned KEM suite id
+  k.writeUInt16BE(0x00ff, stanzaKem); // unassigned KEM suite id
   assert.equal(code(() => uv.open(k, { context: 'c', keys: [a] })), 'SUITE');
+  const pure = Buffer.from(env);
+  pure.writeUInt16BE(uv.KemSuite.MLKEM1024, stanzaKem); // assigned since preview.10 but opt-in: refused by DEFAULT_POLICY
+  assert.equal(code(() => uv.open(pure, { context: 'c', keys: [a] })), 'POLICY');
   const m = Buffer.from(env);
   m.writeUInt16BE(uv.KemSuite.MLKEM1024_P384, stanzaKem); // known suite, X-Wing-sized ciphertext
   assert.equal(code(() => uv.open(m, { context: 'c', keys: [a] })), 'DECODE');

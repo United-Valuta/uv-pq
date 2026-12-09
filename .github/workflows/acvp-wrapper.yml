@@ -1,0 +1,27 @@
+# Copy to .github/workflows/acvp-wrapper.yml in the public uv-pq repo (2026-12-09). assurance-lab/README.md §ACVP.
+# The UV-PQ ACVP module wrapper without any NIST access: its unit tests (answers checked against the OpenSSL-made
+# known answers), and BoringSSL acvptool's offline `-regcap`, which drives the wrapper's getConfig exactly as a
+# real session would. No credentials, no server.
+name: acvp-wrapper
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  wrapper:
+    name: ACVP module wrapper (tests + acvptool -regcap, offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Wrapper tests
+        working-directory: rust
+        run: cargo test --release --locked -p uvpq --features acvp-wrapper --bin uvpq-acvp-wrapper
+      - name: Build wrapper
+        working-directory: rust
+        run: cargo build --release --locked -p uvpq --features acvp-wrapper --bin uvpq-acvp-wrapper
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - name: Build acvptool and register capabilities offline
+        run: bash assurance-lab/acvp-demo.sh regcap

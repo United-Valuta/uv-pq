@@ -7,7 +7,11 @@
 //! (negative control, proves the harness detects leaks).
 //!
 //! What is covered: ML-KEM-768 and ML-KEM-1024 decapsulation (expanded key tainted, the public seed rho
-//! declassified), X25519, P-384 ECDH, Ed25519 signing, AES-256-GCM encryption, HKDF-SHA-512.
+//! declassified), X25519, P-384 ECDH, Ed25519 signing, AES-256-GCM encryption AND decryption (valid and
+//! forged tag: the tag comparison must not branch on the key or plaintext), HKDF-SHA-512, SHA3-256 (the
+//! X-Wing and ML-KEM-1024+P-384 combiners hash both shared secrets) and the `subtle` equality UV-PQ uses
+//! for key-commitment checks. `uvpq-ct-valgrind mldsa` runs ML-DSA-65 signing (informational, see below).
+//! The full map of secret paths and how each is covered: SIDE_CHANNELS.md.
 //! What is NOT covered here and why:
 //! - ML-DSA signing: the FIPS 204 rejection loop branches on secret-dependent values by design (how many
 //!   attempts were needed). Checking it needs declassification hooks inside the ml-dsa crate.
@@ -27,6 +31,8 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use hkdf::Hkdf;
 use ml_kem::{Decapsulate, DecapsulationKey1024, DecapsulationKey768, KeyExport, Seed, B32};
 use sha2::Sha512;
+use sha3::{Digest as _, Sha3_256};
+use subtle::ConstantTimeEq;
 use x25519_dalek::{PublicKey as XPub, StaticSecret};
 
 unsafe extern "C" {
@@ -187,6 +193,42 @@ fn run_all() {
     public(&okm);
     check("HKDF-SHA-512", okm == reference);
 
+    // AES-256-GCM decryption, valid and forged tag (stanza unwrap, payload open, KEK unprotect)
+    let key = det_bytes::<32>(17);
+    let pt = det_bytes::<64>(18);
+    let good = Aes256Gcm::new((&key).into()).encrypt((&nonce).into(), Payload { msg: &pt, aad: b"aad" }).unwrap();
+    let mut forged = good.clone();
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    secret(&key);
+    let c = Aes256Gcm::new((&key).into());
+    let opened = c.decrypt((&nonce).into(), Payload { msg: &good, aad: b"aad" });
+    let refused = c.decrypt((&nonce).into(), Payload { msg: &forged, aad: b"aad" });
+    let (ok_open, ok_refuse) = (opened.is_ok(), refused.is_err());
+    public(&ok_open);
+    public(&ok_refuse);
+    let opened = opened.unwrap_or_default();
+    public(&opened[..]);
+    check("AES-256-GCM decrypt (valid + forged tag)", ok_open && ok_refuse && opened == pt);
+
+    // SHA3-256 over secret input (X-Wing combiner: ss_M || ss_X || ct_X || pk_X || label)
+    let ss = det_bytes::<64>(19);
+    let reference: [u8; 32] = Sha3_256::digest(&ss).into();
+    secret(&ss);
+    let got: [u8; 32] = Sha3_256::digest(&ss).into();
+    public(&got);
+    check("SHA3-256 (combiner)", got == reference);
+
+    // Constant-time equality (subtle), as uvpq::primitives::ct_eq
+    let a = det_bytes::<32>(20);
+    let mut b = a;
+    b[31] ^= 0x80;
+    secret(&a);
+    secret(&b);
+    let eq = bool::from(a[..].ct_eq(&b[..]));
+    public(&eq);
+    check("subtle ct_eq", !eq);
+
 }
 
 /// SLH-DSA-SHA2-128s signing, sk_seed tainted (NOT in the default run; `uvpq-ct-valgrind slh`).
@@ -211,6 +253,25 @@ fn slh() {
     check("SLH-DSA-SHA2-128s sign (sk_seed tainted)", sig == reference);
 }
 
+/// ML-DSA-65 signing, expanded signing key tainted (NOT in the default run; `uvpq-ct-valgrind mldsa`).
+/// Expected: memcheck reports the FIPS 204 rejection test (norm checks on z, r0, ct0 and the hint count),
+/// which branches on secret-derived values BY DESIGN; FIPS 204 treats the number of attempts as allowed to
+/// leak. What the run is for: any report OUTSIDE the rejection checks (NTT, decomposition, hint making,
+/// sampling, packing) is a real finding. The workflow keeps the log as an artifact; it does not gate.
+fn mldsa() {
+    use ml_dsa::{ExpandedSigningKey, MlDsa65};
+    let xi = ml_dsa::B32::from(det_bytes::<32>(21));
+    let sk = ExpandedSigningKey::<MlDsa65>::from_seed(&xi);
+    let vk = sk.verifying_key().encode();
+    let rnd = ml_dsa::B32::from(det_bytes::<32>(22));
+    let msg: [&[u8]; 3] = [&[0u8, 0u8], b"", b"uv-pq ct check"];
+    let reference = sk.sign_internal(&msg, &rnd).encode().to_vec();
+    secret_except(&sk, &[&vk[..32]]);
+    let sig = sk.sign_internal(&msg, &rnd).encode().to_vec();
+    public(&sig[..]);
+    check("ML-DSA-65 sign (expanded key tainted, informational)", sig == reference);
+}
+
 /// Negative control: branches on a secret byte. memcheck MUST report this.
 fn leak() {
     let s = det_bytes::<32>(13);
@@ -231,6 +292,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("leak") => leak(),
         Some("slh") => slh(),
+        Some("mldsa") => mldsa(),
         _ => run_all(),
     }
 }

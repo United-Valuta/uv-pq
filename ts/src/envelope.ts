@@ -18,7 +18,7 @@
 
 import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
-import { AeadSuite, DEFAULT_POLICY, Kind, KemSuite, MAGIC, requireAead, requireKem } from './suites.ts';
+import { ALL_SUITES, AeadSuite, DEFAULT_POLICY, Kind, KemSuite, MAGIC, requireAead, requireKem } from './suites.ts';
 import { aesGcmOpen, aesGcmSeal, ctEqual, hkdf, randomBytes, sha3_256, wipe } from './primitives.ts';
 import { kemImpl } from './kem.ts';
 import type { PublicKey, SecretKey } from './objects.ts';
@@ -212,7 +212,7 @@ export function prepareSeal(opts: SealOptions): PreparedSeal {
   const flags = opts.signer ? FLAG_SIGNED : 0;
   const dek = randomBytes(32);
   const core = encodeCore(version, AeadSuite.AES256GCM, flags, opts.context, randomBytes(32), dek);
-  const stanzas = opts.recipients.map((r) => wrapFor(core, r, dek, DEFAULT_POLICY));
+  const stanzas = opts.recipients.map((r) => wrapFor(core, r, dek, ALL_SUITES));
   const w = new Writer().raw(core.bytes);
   encodeStanzas(w, stanzas);
   return { core, header: w.done(), dek, context: opts.context, signer: opts.signer };

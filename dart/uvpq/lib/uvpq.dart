@@ -89,6 +89,8 @@ typedef _SignN = Int32 Function(_P, Size, _P, Size, _P, Size, Pointer<_Buf>);
 typedef _SignD = int Function(_P, int, _P, int, _P, int, Pointer<_Buf>);
 typedef _VerifyN = Int32 Function(_P, Size, _P, Size, _P, Size, _P, Size);
 typedef _VerifyD = int Function(_P, int, _P, int, _P, int, _P, int);
+typedef _VerifyManyN = Int32 Function(_P, Size, _P, Size, _P, Size, _P, Size, Pointer<_Buf>);
+typedef _VerifyManyD = int Function(_P, int, _P, int, _P, int, _P, int, Pointer<_Buf>);
 typedef _ProtKekN = Int32 Function(_P, Size, _P, _P, Size, Pointer<_Buf>);
 typedef _ProtKekD = int Function(_P, int, _P, _P, int, Pointer<_Buf>);
 typedef _ProtPassN = Int32 Function(_P, Size, _P, Size, Uint32, Uint32, Uint32, _P, Size, Pointer<_Buf>);
@@ -125,6 +127,7 @@ class UvPq {
         _rewrap = l.lookupFunction<_RewrapN, _RewrapD>('uvpq_rewrap'),
         _sign = l.lookupFunction<_SignN, _SignD>('uvpq_sign'),
         _verify = l.lookupFunction<_VerifyN, _VerifyD>('uvpq_verify'),
+        _verifyMany = l.lookupFunction<_VerifyManyN, _VerifyManyD>('uvpq_verify_many'),
         _protKek = l.lookupFunction<_ProtKekN, _ProtKekD>('uvpq_protect_kek'),
         _protPass = l.lookupFunction<_ProtPassN, _ProtPassD>('uvpq_protect_passphrase'),
         _unKek = l.lookupFunction<_UnKekN, _UnKekD>('uvpq_unprotect_kek'),
@@ -155,6 +158,7 @@ class UvPq {
   final _RewrapD _rewrap;
   final _SignD _sign;
   final _VerifyD _verify;
+  final _VerifyManyD _verifyMany;
   final _ProtKekD _protKek;
   final _ProtPassD _protPass;
   final _UnKekD _unKek;
@@ -264,6 +268,19 @@ class UvPq {
         if (r < 0) throw UvPqException(r);
         return r == 1;
       });
+
+  /// One (context, message), many signers: one bool per (public, signature) pair, in order.
+  /// A malformed or foreign signature is false; only a reserved context or unequal lengths throw.
+  /// Quorum rules (distinct signers, threshold) stay with the caller.
+  List<bool> verifyMany(String context, Uint8List message, List<Uint8List> publics, List<Uint8List> signatures) {
+    if (publics.length != signatures.length) throw UvPqException(-2); // UVPQ_ERR_DECODE
+    final fp = frame(publics), fs = frame(signatures);
+    final r = _call((a, out) {
+      final ctx = _utf8(context);
+      return _verifyMany(a.p(ctx), ctx.length, a.p(message), message.length, a.p(fp), fp.length, a.p(fs), fs.length, out);
+    });
+    return [for (final v in r) v == 1];
+  }
 
   Uint8List protectWithKek(Uint8List secret, Uint8List kek32, {String label = ''}) {
     if (kek32.length != 32) throw UvPqException(-13);

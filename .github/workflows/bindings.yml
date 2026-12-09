@@ -1,0 +1,44 @@
+# Copy to .github/workflows/bindings.yml in the public uv-pq repo (2026-12-09). bindings/README.md.
+# Python (ctypes), Go (cgo) and Swift (SwiftPM, Linux) over the same C ABI as Dart and the JVM, checked against the
+# same vectors (vectors/uvpq-v1-vectors.json, X-Wing draft-11, HPKE-PQ-05). The library is built once from source.
+name: bindings
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  bindings:
+    name: Python / Go / Swift bindings against the shared vectors
+    runs-on: ubuntu-latest
+    env:
+      LIBDIR: ${{ github.workspace }}/rust/target/release
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the C ABI library
+        working-directory: rust
+        run: cargo build --release --locked -p uvpq-ffi
+      - name: Python
+        working-directory: python
+        env:
+          UVPQ_LIB: ${{ github.workspace }}/rust/target/release/libuvpq_ffi.so
+          UVPQ_REQUIRE_LIB: "1"
+        run: python3 -I -m unittest discover -s tests -v
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - name: Go
+        working-directory: go
+        env:
+          CGO_ENABLED: "1"
+          CGO_CFLAGS: -I${{ github.workspace }}/rust/uvpq-ffi/include
+          CGO_LDFLAGS: -L${{ github.workspace }}/rust/target/release -luvpq_ffi
+          LD_LIBRARY_PATH: ${{ github.workspace }}/rust/target/release
+        run: go vet ./... && go test -v ./...
+      - name: Swift header matches the C ABI header
+        run: cmp rust/uvpq-ffi/include/uvpq.h swift/Sources/CUvPq/include/uvpq.h
+      - name: Swift (Linux)
+        working-directory: swift
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/rust/target/release
+        run: swift test -Xlinker -L"$LIBDIR" -Xlinker -luvpq_ffi

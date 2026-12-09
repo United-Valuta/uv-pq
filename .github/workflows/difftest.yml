@@ -1,3 +1,4 @@
+# Copy to .github/workflows/difftest.yml in the public uv-pq repo (R-08a, 2026-12-08).
 name: difftest-awslc
 on:
   push:

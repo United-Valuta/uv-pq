@@ -6,10 +6,10 @@
 import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict, utf8 } from './encoding.ts';
 import type { Policy } from './suites.ts';
 import type { ProfileId } from './suites.ts';
-import { DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, profileSuites, requireKem, requireSig } from './suites.ts';
+import { ALL_SUITES, DEFAULT_POLICY, Kind, KemSuite, MAGIC, SIG_PARAMS, VERSION, edKeyBytes, edSigBytes, profileSuites, requireKem, requireSig } from './suites.ts';
 import { sha3_256 } from './primitives.ts';
 import { kemImpl } from './kem.ts';
-import { ED25519_SIG_BYTES, sigGenerate, sigKeyPairFromSecret, sigSign, sigVerify } from './sig.ts';
+import { sigGenerate, sigKeyPairFromSecret, sigSign, sigVerify } from './sig.ts';
 
 export interface Header {
   kind: number;
@@ -56,7 +56,7 @@ function pubSize(kind: number, suite: number): number {
     return kemImpl(suite).publicKeyBytes;
   } else {
     const p = SIG_PARAMS.get(suite);
-    if (p) return p.pqPublicKeyBytes + 32;
+    if (p) return p.pqPublicKeyBytes + edKeyBytes(p);
   }
   throw new UvPqError('SUITE', `unknown suite 0x${suite.toString(16)}`);
 }
@@ -70,7 +70,7 @@ function mkPublic(kind: PublicKey['kind'], suite: number, key: Buffer): PublicKe
  * suite silently; pass KemSuite.MLKEM1024_P384, or use generateKemKeyForProfile(), for long-lived data.
  */
 export function generateKemKey(suite: number = KemSuite.XWING): SecretKey {
-  requireKem(DEFAULT_POLICY, suite);
+  requireKem(ALL_SUITES, suite);
   const kp = kemImpl(suite).generate();
   return { kind: Kind.KemSecretKey, suite, key: kp.secretKey, publicKey: mkPublic(Kind.KemPublicKey, suite, kp.publicKey) };
 }
@@ -90,7 +90,7 @@ export function generateSigKeyForProfile(profile: ProfileId, opts: { root?: bool
 }
 
 export function generateSigKey(suite: number): SecretKey {
-  requireSig(DEFAULT_POLICY, suite);
+  requireSig(ALL_SUITES, suite);
   const kp = sigGenerate(suite);
   return { kind: Kind.SigSecretKey, suite, key: kp.secretKey, publicKey: mkPublic(Kind.SigPublicKey, suite, kp.publicKey) };
 }
@@ -183,7 +183,7 @@ export function parseSignature(buf: Uint8Array, policy: Policy = DEFAULT_POLICY)
   const context = decodeUtf8Strict(ctxRaw);
   const signature = r.bytes();
   r.end();
-  if (signature.length !== p.pqSignatureBytes + ED25519_SIG_BYTES) throw new UvPqError('DECODE', 'signature length');
+  if (signature.length !== p.pqSignatureBytes + edSigBytes(p)) throw new UvPqError('DECODE', 'signature length');
   return { suite: h.suite, kid, context, contextBytes: Buffer.from(ctxRaw), signature };
 }
 
@@ -195,6 +195,23 @@ export function parseSignature(buf: Uint8Array, policy: Policy = DEFAULT_POLICY)
 export function verify(signer: PublicKey, expectedContext: string, message: Uint8Array, sigObject: Uint8Array, policy: Policy = DEFAULT_POLICY): boolean {
   if (isReserved(expectedContext)) throw new UvPqError('CONTEXT', 'context is reserved for the library');
   return verifyInternal(signer, expectedContext, message, sigObject, policy);
+}
+
+/**
+ * Verify many signatures over the SAME (context, message) by different signers, e.g. the votes of a consensus
+ * round. One boolean per item, in order; a malformed signature object or a wrong signer is `false`, never an
+ * exception. Throws only for a reserved context. Same contract as Rust `uvpq::objects::verify_many`
+ * (sequential here). Quorum rules (distinct signers, threshold) stay with the caller.
+ */
+export function verifyMany(context: string, message: Uint8Array, items: ReadonlyArray<readonly [PublicKey, Uint8Array]>, policy: Policy = DEFAULT_POLICY): boolean[] {
+  if (isReserved(context)) throw new UvPqError('CONTEXT', 'context is reserved for the library');
+  return items.map(([pk, sig]) => {
+    try {
+      return verifyInternal(pk, context, message, sig, policy);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** @internal */

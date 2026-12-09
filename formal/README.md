@@ -96,3 +96,8 @@ Limits, stated plainly:
 - Not modelled: replay of an identical envelope within one context (an application concern:
   UV-PQ has no replay cache), key states (§7.3), side channels and implementation bugs.
 - This is UV's own model, not an external audit or certification.
+
+## Code-level proofs (Kani)
+The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
+(STREAM framing, KDF label separation, stanza binding, X-Wing combiner layout, decoder panic-freedom) are in
+`KANI.md`; status: written, not yet run in CI.

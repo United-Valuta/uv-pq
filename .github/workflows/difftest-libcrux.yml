@@ -1,3 +1,4 @@
+# Copy to .github/workflows/difftest-libcrux.yml in the public uv-pq repo (2026-12-09).
 name: difftest-libcrux
 on:
   push:

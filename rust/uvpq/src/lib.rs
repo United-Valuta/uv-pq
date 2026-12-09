@@ -12,11 +12,13 @@ pub mod envelope;
 pub mod kem;
 pub mod kem_suite;
 pub mod keys;
+pub mod mlkem1024;
 pub mod mlkem1024_p384;
 pub mod objects;
 pub mod primitives;
 pub mod provenance;
 pub mod release;
+pub mod selftest;
 pub mod sig;
 pub mod suites;
 
@@ -28,7 +30,7 @@ pub use objects::{
     decode_public_key, decode_secret_key, encode_public_key, encode_secret_key, generate_kem_key, generate_kem_key_for, generate_kem_key_suite,
     generate_sig_key, generate_sig_key_for, key_id, PublicKey, SecretKey,
 };
-pub use suites::{Policy, Profile, AEAD_AES256GCM, KEM_MLKEM1024_P384, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519};
+pub use suites::{Policy, Profile, AEAD_AES256GCM, KEM_MLKEM1024, KEM_MLKEM1024_P384, KEM_XWING, KIND, SIG_MLDSA65_ED25519, SIG_MLDSA87, SIG_MLDSA87_ED25519, SIG_SLHDSA128S_ED25519, SIG_SLHDSA256S_ED25519};
 
 /// Error codes are identical to the TypeScript reference (`UvPqError.code`).
 #[derive(Debug, Clone, PartialEq, Eq)]

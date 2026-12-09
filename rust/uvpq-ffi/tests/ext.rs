@@ -148,3 +148,73 @@ fn hardware_wrap_through_the_abi_fails_closed() {
     let kb = take(kb);
     assert_eq!(unsafe { uvpq_unprotect_hw(kb.as_ptr(), kb.len(), &cb, &mut o) }, key_err);
 }
+
+fn frame(items: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in items {
+        out.extend_from_slice(&(i.len() as u32).to_be_bytes());
+        out.extend_from_slice(i);
+    }
+    out
+}
+
+#[test]
+fn verify_many_through_the_abi() {
+    let keys: Vec<(Vec<u8>, Vec<u8>)> = (0..5).map(|_| sig_key()).collect();
+    let (ctx, vote) = (b"uvn/vote/abi", [7u8; 72]);
+    let sigs: Vec<Vec<u8>> = keys
+        .iter()
+        .map(|(sk, _)| {
+            let mut s = empty();
+            assert_eq!(unsafe { uvpq_sign(sk.as_ptr(), sk.len(), ctx.as_ptr(), ctx.len(), vote.as_ptr(), vote.len(), &mut s) }, UVPQ_OK);
+            take(s)
+        })
+        .collect();
+    let run = |pks: &[&[u8]], ss: &[&[u8]], c: &[u8]| -> (i32, Vec<u8>) {
+        let (fp, fs) = (frame(pks), frame(ss));
+        let mut o = empty();
+        let rc = unsafe { uvpq_verify_many(c.as_ptr(), c.len(), vote.as_ptr(), vote.len(), fp.as_ptr(), fp.len(), fs.as_ptr(), fs.len(), &mut o) };
+        (rc, if rc == UVPQ_OK { take(o) } else { Vec::new() })
+    };
+    let pks: Vec<&[u8]> = keys.iter().map(|(_, p)| p.as_slice()).collect();
+    let ss: Vec<&[u8]> = sigs.iter().map(|s| s.as_slice()).collect();
+    assert_eq!(run(&pks, &ss, ctx), (UVPQ_OK, vec![1, 1, 1, 1, 1]));
+    let mut flipped = sigs[4].clone();
+    *flipped.last_mut().unwrap() ^= 1;
+    let garbage = [1u8, 2, 3];
+    let bad: Vec<&[u8]> = vec![sigs[1].as_slice(), &garbage[..], sigs[2].as_slice(), sigs[3].as_slice(), flipped.as_slice()];
+    let mut bad_pks = pks.clone();
+    bad_pks[3] = &garbage[..]; // malformed public key is 0, not an error
+    assert_eq!(run(&bad_pks, &bad, ctx), (UVPQ_OK, vec![0, 0, 1, 0, 0]));
+    assert_eq!(run(&pks, &ss[..4], ctx).0, err_code(&uvpq::Error::Decode("")));
+    assert!(run(&pks, &ss, b"uvpq-seal/x").0 < 0);
+    assert_eq!(run(&[], &[], ctx), (UVPQ_OK, vec![]));
+}
+
+#[test]
+fn pure_pq_through_the_abi() {
+    // Pure ML-DSA-87 (0x0105): generated and signed like any key, accepted by uvpq_verify_cnsa2 only.
+    let (mut s, mut p) = (empty(), empty());
+    assert_eq!(unsafe { uvpq_sig_generate(0x0105, &mut s, &mut p) }, UVPQ_OK);
+    let (sk, pk) = (take(s), take(p));
+    let (ctx, msg) = (b"uv-pure/abi", b"m");
+    let mut o = empty();
+    assert_eq!(unsafe { uvpq_sign(sk.as_ptr(), sk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), &mut o) }, UVPQ_OK);
+    let sig = take(o);
+    let cnsa = unsafe { uvpq_verify_cnsa2(pk.as_ptr(), pk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), sig.as_ptr(), sig.len()) };
+    assert_eq!(cnsa, 1);
+    let dflt = unsafe { uvpq_verify(pk.as_ptr(), pk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), sig.as_ptr(), sig.len()) };
+    assert_eq!(dflt, err_code(&uvpq::Error::Policy(0x0105)), "default policy refuses pure signatures");
+    // A hybrid signature is refused under the CNSA 2.0 policy.
+    let (hsk, hpk) = sig_key();
+    let mut ho = empty();
+    assert_eq!(unsafe { uvpq_sign(hsk.as_ptr(), hsk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), &mut ho) }, UVPQ_OK);
+    let hsig = take(ho);
+    let r = unsafe { uvpq_verify_cnsa2(hpk.as_ptr(), hpk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), hsig.as_ptr(), hsig.len()) };
+    assert_eq!(r, err_code(&uvpq::Error::Policy(0x0101)));
+    // Pure ML-KEM-1024 (0x0003) keys can be generated through the ABI.
+    let (mut ks, mut kp) = (empty(), empty());
+    assert_eq!(unsafe { uvpq_kem_generate_suite(0x0003, &mut ks, &mut kp) }, UVPQ_OK);
+    assert_eq!(take(kp).len(), 8 + 4 + 1568);
+    let _ = take(ks);
+}

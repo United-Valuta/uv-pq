@@ -1,3 +1,4 @@
+# Copy to .github/workflows/reproducible.yml in the public uv-pq repo (2026-12-09).
 # Two independent builds (runner images Ubuntu 24.04 / 22.04, different checkout paths) must produce bit-for-bit
 # identical artefacts: WASM and the static C library on the bare runners (host-independent), the shared C library
 # inside the pinned rust:1.100.1-slim image (its linker and C runtime are part of the declared build).

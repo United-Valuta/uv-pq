@@ -122,6 +122,17 @@ public final class UvPq {
     return UvPqNative.verify(pub, context, message, signature) == 1;
   }
 
+  /**
+   * One (context, message), many signers: one boolean per (public, signature) pair, in order. A malformed or
+   * foreign signature is false; a reserved context or unequal array lengths throw. Quorum rules stay with the caller.
+   */
+  public static boolean[] verifyMany(String context, byte[] message, byte[][] publics, byte[][] signatures) {
+    byte[] r = UvPqNative.verifyMany(context, message, frame(Arrays.asList(publics)), frame(Arrays.asList(signatures)));
+    boolean[] ok = new boolean[r.length];
+    for (int i = 0; i < r.length; i++) ok[i] = r[i] == 1;
+    return ok;
+  }
+
   public static byte[] protectWithKek(byte[] secret, byte[] kek32, String label) { return UvPqNative.protectKek(secret, kek32, label); }
 
   public static byte[] unprotectWithKek(byte[] blob, byte[] kek32) { return UvPqNative.unprotectKek(blob, kek32); }

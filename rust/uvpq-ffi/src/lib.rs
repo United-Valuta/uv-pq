@@ -125,7 +125,9 @@ fn secret_obj(b: &[u8]) -> Result<objects::SecretKey, Error> {
     if kind != KIND::KEM_SECRET_KEY && kind != KIND::SIG_SECRET_KEY {
         return Err(Error::Decode("not a secret key object"));
     }
-    objects::decode_secret_key(b, kind, &Policy::default())
+    // Key objects are the caller's own choice of suite (hybrid or pure); what is ACCEPTED (signatures,
+    // envelopes) is still decided by the policy of the verify/open call.
+    objects::decode_secret_key(b, kind, &Policy::all_suites())
 }
 
 fn public_obj(b: &[u8]) -> Result<objects::PublicKey, Error> {
@@ -133,11 +135,16 @@ fn public_obj(b: &[u8]) -> Result<objects::PublicKey, Error> {
     if kind != KIND::KEM_PUBLIC_KEY && kind != KIND::SIG_PUBLIC_KEY {
         return Err(Error::Decode("not a public key object"));
     }
-    objects::decode_public_key(b, kind, &Policy::default())
+    objects::decode_public_key(b, kind, &Policy::all_suites())
 }
 
+/// Every C ABI call runs here: power-on self-tests first (once per process; a failure is permanent and refuses
+/// every service, FIPS 140-3 readiness, SELF_TESTS.md), then the call itself with panics turned into an error code.
 fn guard(f: impl FnOnce() -> Result<i32, i32>) -> i32 {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        uvpq::selftest::ensure().c()?;
+        f()
+    })) {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => e,
         Err(_) => UVPQ_ERR_PANIC,
@@ -154,6 +161,16 @@ impl<T> Code<T> for Result<T, Error> {
 }
 
 /// NUL-terminated version/status string (static; do not free).
+/// Run the power-on self-tests again, on demand (FIPS 140-3 readiness, SELF_TESTS.md). UVPQ_OK, or
+/// UVPQ_ERR_BACKEND when a known-answer test fails. Every other call already runs them once per process.
+#[unsafe(no_mangle)]
+pub extern "C" fn uvpq_selftest() -> i32 {
+    guard(|| {
+        uvpq::selftest::run().c()?;
+        Ok(UVPQ_OK)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn uvpq_version() -> *const std::ffi::c_char {
     // Version comes from Cargo.toml so the string cannot drift from the crate version.
@@ -671,6 +688,26 @@ pub unsafe extern "C" fn uvpq_verify_cat5(
         let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
         let ctx = utf8(unsafe { input(context, context_len) }?)?;
         let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::cat5()).c()?;
+        Ok(ok as i32)
+    })
+}
+
+/// As `uvpq_verify`, under the CNSA 2.0 pure-PQ policy (SPEC §3.2): only suite 0x0105 (pure ML-DSA-87)
+/// is accepted; hybrid signatures are refused with UVPQ_ERR_POLICY.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_verify_cnsa2(
+    public: *const u8, public_len: usize,
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    guard(|| {
+        let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::cnsa2()).c()?;
         Ok(ok as i32)
     })
 }

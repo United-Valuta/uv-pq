@@ -225,3 +225,47 @@ pub unsafe extern "C" fn uvpq_unprotect_hw(blob: *const u8, blob_len: usize, cb:
         unprotect(b, &Protector::Hardware(&hw), out)
     })
 }
+
+// ---- batch verify -----------------------------------------------------------------------------
+
+/// Verify one (context, message) against many signers (`uvpq::objects::verify_many`). `publics` and `signatures`
+/// are framed lists (u32 big-endian length || object) of equal length, at most 1024 entries. Writes one byte per
+/// item to `out` (1 = valid, 0 = not valid; a malformed signature or public key is 0). Returns UVPQ_OK, or an error
+/// for a reserved context, unequal list lengths or bad framing.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out` valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_verify_many(
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    publics: *const u8, publics_len: usize,
+    signatures: *const u8, signatures_len: usize,
+    out: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let msg = unsafe { input(message, message_len) }?;
+        let pks = super::framed(unsafe { input(publics, publics_len) }?)?;
+        let sigs = super::framed(unsafe { input(signatures, signatures_len) }?)?;
+        if pks.len() != sigs.len() {
+            return Err(super::err_code(&uvpq::Error::Decode("publics and signatures differ in length")));
+        }
+        let decoded: Vec<Option<uvpq::objects::PublicKey>> = pks.iter().map(|b| public_obj(b).ok()).collect();
+        let mut result = vec![0u8; pks.len()];
+        let mut items = Vec::new();
+        let mut index = Vec::new();
+        for (i, (pk, sig)) in decoded.iter().zip(&sigs).enumerate() {
+            if let Some(pk) = pk {
+                items.push((pk, *sig));
+                index.push(i);
+            }
+        }
+        let ok = uvpq::objects::verify_many(ctx, msg, &items, &Policy::default()).c()?;
+        for (i, v) in index.into_iter().zip(ok) {
+            result[i] = v as u8;
+        }
+        give(out, result)?;
+        Ok(UVPQ_OK)
+    })
+}

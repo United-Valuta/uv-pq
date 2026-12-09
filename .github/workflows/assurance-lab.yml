@@ -1,0 +1,47 @@
+# Copy to .github/workflows/assurance-lab.yml in the public uv-pq repo (2026-12-09). assurance-lab/README.md.
+# UV-PQ Assurance Lab: collects the result of every lab workflow at one commit into a public report
+# (ASSURANCE_REPORT.md, report.json, index.html), with a Sigstore provenance attestation. Self-tested; never "validated".
+# The public page (job `pages`) is OFF until the repository variable UVPQ_LAB_PAGES is 'on' and GitHub Pages is set
+# to "GitHub Actions" (both are a Founder decision: it publishes).
+name: assurance-lab
+on:
+  workflow_dispatch:
+  schedule: [{ cron: '41 6 * * *' }]
+  workflow_run:
+    workflows: [ci, conformance, difftest-awslc, difftest-libcrux, ct-valgrind, formal, kani, reproducible, supply-chain, acvp-wrapper, acvp-demo, bindings, fuzz]
+    types: [completed]
+permissions: { contents: read, actions: read, id-token: write, attestations: write }
+concurrency: { group: assurance-lab, cancel-in-progress: true }
+jobs:
+  report:
+    name: Assurance Lab report (self-tested, not a validation)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Collect runs at this commit
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          gh run list --commit "$SHA" --limit 200 --json workflowName,conclusion,status,headSha,url,createdAt > runs.json
+      - env: { UVPQ_LAB_CONFIGURED: "${{ vars.ACVP_DEMO_CONFIGURED == 'true' && 'acvp-demo' || '' }}" }
+        run: mkdir -p out && node ts/tools/assurance-report.ts runs.json "$SHA" out/ASSURANCE_REPORT.md && cat out/ASSURANCE_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: 'out/*' }
+      - uses: actions/upload-artifact@v4
+        with: { name: assurance-report, path: out/ }
+      - if: vars.UVPQ_LAB_PAGES == 'on' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with: { path: out/ }
+  pages:
+    name: Publish the public report page (off unless UVPQ_LAB_PAGES == 'on')
+    if: vars.UVPQ_LAB_PAGES == 'on' && github.ref == 'refs/heads/main'
+    needs: report
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

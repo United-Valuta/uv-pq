@@ -45,10 +45,12 @@ from an audited, maintained implementation (§10).
 |---|---|---|---|---|
 | KEM | `0x0001` | `UVPQ-KEM-XWING` | X-Wing = ML-KEM-768 (FIPS 203) + X25519, SHA3-256 combiner (draft-connolly-cfrg-xwing-kem-11) | v1 default |
 | KEM | `0x0002` | `UVPQ-KEM-MLKEM1024-P384` | MLKEM1024-P384 = ML-KEM-1024 (FIPS 203, category 5) + P-384 (SP 800-186), CG framework, SHA3-256 C2PRI combiner (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3) | v1 since 0.1.0-preview.3, `LONG_LIVED` profile (pk 1665 B, ct 1665 B) |
+| KEM | `0x0003` | `UVPQ-KEM-MLKEM1024` | pure ML-KEM-1024 (FIPS 203, category 5), no classical component | opt-in since 0.1.0-preview.10 (draft), CNSA 2.0 end state (§3.2); not in the default policy (pk 1568 B, ct 1568 B) |
 | SIG | `0x0101` | `UVPQ-SIG-MLDSA65-ED25519` | ML-DSA-65 (FIPS 204) + Ed25519 | v1 default |
 | SIG | `0x0102` | `UVPQ-SIG-MLDSA87-ED25519` | ML-DSA-87 + Ed25519 | v1, high assurance |
 | SIG | `0x0103` | `UVPQ-SIG-SLHDSA128S-ED25519` | SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519 | v1, roots / release signing |
 | SIG | `0x0104` | `UVPQ-SIG-SLHDSA256S-ED25519` | SLH-DSA-SHA2-256s (FIPS 205, pure, category 5) + Ed25519 | v1, long-lived roots of trust (pk 64+32 B, sig 29 792+64 B, slow to sign) |
+| SIG | `0x0105` | `UVPQ-SIG-MLDSA87` | pure ML-DSA-87 (FIPS 204, category 5), no Ed25519 | opt-in since 0.1.0-preview.10 (draft), CNSA 2.0 end state (§3.2); not in the default policy (pk 2592 B, sig 4627 B) |
 | AEAD | `0x0201` | `UVPQ-AEAD-AES256GCM-STREAM64K` | AES-256-GCM, STREAM, 64 KiB | v1 default |
 | AEAD | `0x0202` | reserved | XChaCha20-Poly1305 STREAM | refused until native backends ship it |
 
@@ -65,6 +67,28 @@ label or test vectors exists anywhere), so it was corrected before any object co
 `0x0002` is MLKEM1024-P384 (§5.1.2). No object with the old meaning was ever accepted, so §11
 ("ids are never reused") is not broken.
 
+### 3.0 Pure PQ suites (draft 2026-12-09)
+
+`0x0003` and `0x0105` drop the classical component. They exist for deployments that must reach the CNSA 2.0
+end state (NSA CNSA 2.0: ML-KEM-1024, ML-DSA-87, AES-256, SHA-384/512) or otherwise must not depend on a
+classical algorithm. **Hybrid stays the UV default**: the default policy does not list them, so an object made
+with a pure suite is refused (`POLICY`) unless the reader opts in.
+
+- `0x0003`: secret = 32-byte seed; `(d || z) = SHAKE256(seed, 64)` (as in the hybrid suites); public key = the
+  FIPS 203 encapsulation key; ciphertext and shared secret are the FIPS 203 values unchanged (the envelope KDF
+  binds suite id and context, §6). Implicit rejection per FIPS 203.
+- `0x0105`: secret = ML-DSA ξ (32 B), public = ML-DSA-87 pk, signature = the ML-DSA-87 signature of the same
+  message representative `M'` as §5.2 with context = suite name `UVPQ-SIG-MLDSA87`. No Ed25519 part.
+- **CNSA 2.0 policy** (`CNSA2_POLICY` / `Policy::cnsa2()`): KEM {`0x0003`}, SIG {`0x0105`}, AEAD {`0x0201`};
+  hybrid and classical suites are refused. Profile `PURE_PQ` / `Profile::PurePq` = `0x0003` + `0x0105`.
+- Key generation and sealing to a recipient accept every implemented suite (the caller chooses); decoding,
+  opening and verifying always use the reader's policy. C ABI: keys via `uvpq_kem_generate_suite` /
+  `uvpq_sig_generate`, verification via `uvpq_verify_cnsa2`; opening a `0x0003` envelope through the C ABI is
+  not available yet.
+- Trade-off: without the classical component, a break of ML-KEM or ML-DSA is not backed up by X25519/P-384/
+  Ed25519 (threat A4). Choosing these algorithms is not a claim of CNSA 2.0 or FIPS 140-3 compliance of a
+  product; that needs a validated module and the deployment's own assessment.
+
 ### 3.1 Profiles
 
 A profile names a whole choice of suites for a purpose, so callers choose *what a key is for*
@@ -76,6 +100,7 @@ suite silently.
 | Profile | KEM | SIG | Roots of trust | Use for |
 |---|---|---|---|---|
 | `LONG_LIVED` | `0x0002` MLKEM1024-P384 | `0x0102` ML-DSA-87 + Ed25519 | `0x0104` SLH-DSA-SHA2-256s + Ed25519 (option) | data at rest, backups, mail store, cloud objects, rotation statements, identity/authority keys |
+| `PURE_PQ` | `0x0003` ML-KEM-1024 | `0x0105` ML-DSA-87 | `0x0105` | deployments that must drop the classical component (CNSA 2.0 end state); read with the CNSA 2.0 policy |
 | `INTERACTIVE` | `0x0001` X-Wing | `0x0101` ML-DSA-65 + Ed25519 | (use `LONG_LIVED`) | sessions, chat messages, tokens, short-lived and size-sensitive data |
 
 Data that must stay confidential for a long time is the part exposed to harvest-now-decrypt-later,
@@ -202,6 +227,17 @@ both runs are byte-identical (R-05; Rust core since 2026-12-08, doubling SLH-DSA
 time). The TypeScript reference signs through OpenSSL via `node:crypto`, which does not
 expose `opt_rand`; it relies on verify-after-sign and on SLH-DSA being used only for rare,
 offline root and release signatures (§11 ceremony).
+
+### 5.2.2 Verifying many signatures (draft 2026-12-09, API only)
+
+`verify_many(context, message, [(public, signature)...])` checks one (context, message)
+against many signers and returns one boolean per item, in order. It is exactly `verify` per
+item: no new format, no aggregation, no shortcut. A malformed public key or signature, or a
+signature by another key, yields `false` for that item; the call fails only for a reserved
+context or, in the C ABI, unequal list lengths or bad framing. Implementations MAY verify
+items in parallel. Distinct-signer and threshold (quorum) rules belong to the caller.
+C ABI: `uvpq_verify_many` takes framed lists (u32 big-endian length || object) and returns
+one byte per item (1 valid, 0 not valid).
 
 ### 5.3 IETF composite export (RFC 10073)
 
@@ -421,6 +457,8 @@ UV-PQ does not replace TLS. For connections the profile is:
 TLS 1.3 with `X25519MLKEM768` (IANA group 0x11EC) preferred, `X25519` fallback
 only where a client cannot do the hybrid; certificate chains on ECDSA P-384 or RSA
 until PQ/composite WebPKI certificates are deployable. This section defines the profile only; the rollout status of individual UV services is not part of this specification.
+
+Refinement (2026-12-09, `TLS_INTEGRATION.md`, `ts/src/tls.ts`): mode `prefer` offers `X25519MLKEM768`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, then `X25519`, `secp384r1`; mode `require` offers the three hybrid groups only (links controlled on both ends). Optional channel binding: a UV-PQ signature (context `uvpq-tls/channel-binding/v1`) over role byte (1 = client, 2 = server) || the 32-byte TLS 1.3 exporter with label `EXPORTER-uvpq-channel-binding-v1` and an empty context (RFC 8446 §7.5).
 
 ## 10. Implementations and provenance
 | Implementation | Primitives from | Status |

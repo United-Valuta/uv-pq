@@ -74,6 +74,18 @@ Pick the suite by purpose:
 
 Restrict verifiers: `uv.verify(pub, ctx, msg, sig, { kem: [], aead: [], sig: [uv.SigSuite.SLHDSA128S_ED25519] })`.
 
+### 2a. Pure PQ (CNSA 2.0 end state, opt-in; toward preview.10)
+Hybrid is the default and stays the default. Use pure suites only where a rule requires dropping the classical part.
+```ts
+const kem = uv.generateKemKeyForProfile(uv.Profile.PURE_PQ);   // 0x0003 ML-KEM-1024
+const sig = uv.generateSigKeyForProfile(uv.Profile.PURE_PQ);   // 0x0105 ML-DSA-87
+const env = uv.seal(data, { context: 'uv-x/doc', recipients: [kem.publicKey], signer: sig });
+uv.open(env, { context: 'uv-x/doc', keys: [kem], signers: [sig.publicKey], policy: uv.CNSA2_POLICY });
+```
+Readers must pass `CNSA2_POLICY` (Rust `Policy::cnsa2()`, C `uvpq_verify_cnsa2`); the default policy refuses
+pure objects with `POLICY`, and `CNSA2_POLICY` refuses hybrid ones. Without the classical component a break of
+ML-KEM/ML-DSA has no fallback. Using these algorithms is not a CNSA 2.0 or FIPS 140-3 compliance claim.
+
 ## 3. Rotate keys
 
 ```ts
@@ -97,6 +109,28 @@ const { key } = uv.unprotectSecretKey(blob, { kek }, uv.Kind.KemSecretKey);
 ```
 Never put secret keys, KEKs or passphrases in source, logs, or environment files committed to git.
 
+### 4a. Hardware-wrapped keys on phones (toward preview.10, SPEC §8 method 3)
+A secret key is sealed under a random DEK; a key that never leaves the phone's secure hardware (Android StrongBox
+or TEE Keystore, Apple Secure Enclave) wraps that DEK. A copied blob is useless without that device's hardware key.
+```ts
+const hw: uv.HardwareWrap = {
+  platform: uv.HwPlatform.AndroidStrongBox, alias: 'uv.wallet.v1',
+  wrap: (dek, aad) => keystoreAesGcmEncrypt(dek, aad),     // MUST authenticate aad; throw on any failure
+  unwrap: (wrapped, aad) => keystoreAesGcmDecrypt(wrapped, aad),
+};
+const blob = uv.protectSecretKey(key, { hardware: hw }, 'device');
+const { key: again } = uv.unprotectSecretKey(blob, { hardware: hw }, uv.Kind.SigSecretKey);
+```
+- Fails closed: a locked device, missing user authentication, an invalidated key, another alias or platform, or a
+  callback that throws or returns the wrong size all give `KEY`. There is no software fallback.
+- Protect checks that the hardware can unwrap what it just wrapped before it returns the blob.
+- The platform byte is what the app claims; it is not attestation. Check Keystore `securityLevel` (see
+  `platform/android/UvPqHardwareWrap.kt`) before you choose `AndroidStrongBox`.
+- Android from Kotlin: `UvPq.protectWithHardware(secret, UvPq.HW_ANDROID_STRONGBOX, alias, callback, label)` with a
+  `UvPqHwCallback`; the callback runs synchronously on the calling thread (call it from a background thread).
+  C/Swift: `uvpq_protect_hw` / `uvpq_unprotect_hw` with `uvpq_hw_callbacks`.
+- Status: tested with software doubles in CI; not yet run on a real phone.
+
 ## 5. Errors
 Everything throws `UvPqError` with a stable `code`: `DECODE`, `VERSION`, `SUITE`,
 `POLICY`, `CONTEXT`, `NO_KEY`, `AUTH`, `TRUNCATED`, `UNSIGNED`, `SIGNER_UNKNOWN`,
@@ -116,13 +150,49 @@ node tools/ct-check.ts         # indicative timing check
 | Node/server | `ts/` (OpenSSL 3.5) | 26 tests |
 | Rust (server, desktop, wallet core) | `rust/uvpq` | 6 tests incl. X-Wing KAT, liboqs, vectors, 60k-round fuzzer |
 | Flutter / Dart (app, UVChat) | `dart/uvpq` over `uvpq_ffi` | 5 tests, opens TS-made vectors |
-| Android / Kotlin / Java | `jvm/` (`com.unitedvaluta.pq.UvPq`) over `uvpq_ffi --features jni` | 37 checks on JDK 21 |
+| Android / Kotlin / Java | `jvm/` (`com.unitedvaluta.pq.UvPq`) over `uvpq_ffi --features jni` | 67 checks on JDK 21 (incl. hardware wrap via `UvPqHwCallback`) |
 | Browser / Web Workers | `wasm/uvpq-wasm.mjs` + `uvpq_ffi.wasm` | 4 tests in Node incl. two-way interop with `ts/` |
-| iOS / Swift, C, C++ | `rust/uvpq-ffi/include/uvpq.h` (staticlib) | C ABI shared with Dart; no Swift wrapper yet |
+| iOS / Swift, C, C++ | `swift/` (SwiftPM) over `rust/uvpq-ffi/include/uvpq.h` | Swift wrapper tested in CI on Linux; Apple builds need a Mac |
+| Python, Go | `python/uvpq`, `go/uvpq` over the C ABI | tests written, run in CI (`bindings`) |
 
 Every implementation must pass the vector files in `uv-pq/vectors/` (X-Wing, MLKEM1024-P384, liboqs cross-check, UV-PQ v1).
 Android arm64, armv7 and x86_64 libraries are built with NDK 27; the arm64 and armv7 builds ran on a
 Galaxy A54. iOS needs Xcode (macOS). The code has no platform-specific parts besides the OS random source.
+
+## Provenance statements (toward preview.10, SPEC §7.4)
+Signed records that say who did what, for AI agents and for published content. Not wired into any product yet.
+
+**AI tool calls** — the tool router (not the model) signs each call; each statement links to the previous one:
+```ts
+let prev = uv.GENESIS;
+const log: Buffer[] = [];
+for (const [seq, call] of calls.entries()) {
+  const s = uv.signToolCall(routerKey, uv.toolCall('uv-agent/support', sessionId, BigInt(seq), call.tool,
+    call.input, call.output, BigInt(Date.now()), prev));
+  log.push(s);
+  prev = uv.link(s);
+}
+uv.verifyToolCall(routerKey.publicKey, log[0], input0, output0); // throws AUTH if input/output differ
+uv.verifyToolCallChain(routerKey.publicKey, log);                  // throws DECODE on a gap, reorder or splice
+```
+**Media / site manifests** — sign what you publish; anyone with the public key can check the bytes they received:
+```ts
+const m = uv.signMedia(publisherKey, uv.mediaManifest('text/html', html, 'United Valuta', BigInt(Date.now()), assertionsJson));
+uv.verifyMedia(publisherKey.publicKey, m, htmlAsReceived); // throws AUTH if one byte differs
+```
+Contexts `uvpq-provenance/tool-call` and `uvpq-provenance/media` are reserved: `sign` / `verify` refuse them, so a
+key that also signs tokens cannot be tricked into producing a provenance statement. A statement proves which key
+signed; it does not prove the content is true. Rust: `uvpq::provenance`; C: `uvpq_provenance_*`.
+
+## Many signatures in one call (toward preview.10)
+For consensus votes or multi-party approvals: one (context, message), many signers.
+```ts
+const ok: boolean[] = uv.verifyMany('uvn/vote/<chain-id>', voteBytes, votes.map((v) => [v.publicKey, v.signature]));
+```
+One boolean per item; a malformed signature or a signature by someone else is `false`; only a reserved context
+throws. Distinct signers and the threshold are your rules, not the library's. Rust `uvpq::objects::verify_many`
+(parallel across cores), C `uvpq_verify_many` (framed lists, one byte per item), Dart `uv.verifyMany`, JVM `UvPq.verifyMany`, WASM
+`uv.verifyMany`.
 
 ## Release and update signing (preview.8, root quorum and native verifier preview.9)
 

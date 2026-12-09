@@ -1,0 +1,4 @@
+module CUvPq {
+    header "uvpq.h"
+    export *
+}

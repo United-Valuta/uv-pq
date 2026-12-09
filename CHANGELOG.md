@@ -1,5 +1,109 @@
 # Changelog
 
+## Unreleased (toward 0.1.0-preview.10)
+Not tagged. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
+unchanged; everything below is additive.
+- **Bindings: Python (ctypes), Go (cgo), Swift (SwiftPM)** over the C ABI, tested against the same vectors as Dart/JVM
+  (`bindings/README.md`, CI `bindings`). Written; the Python pure tests run locally, the library tests run only in CI.
+- **Fuzzing**: cargo-fuzz targets per API (envelope, signature, key decoders, protected keys, raw KEM) with a seed corpus
+  generated from the shared vectors (`tools/make-fuzz-corpus.py`), RustCrypto-vs-libcrux differential targets for
+  ML-KEM-768/1024 and ML-DSA-65/87, Wycheproof for AES-256-GCM / HKDF / X25519 / Ed25519 / ECDH P-384 (CI `fuzz`).
+- **Side channels**: constant-time run extended (AES-GCM decrypt incl. forged tag, SHA3-256 combiner input, `subtle`
+  equality; ML-DSA-65 signing informational); heap zeroization test with positive control; `SIDE_CHANNELS.md`.
+- **Hardware keys**: Swift bridge over `uvpq_hw_callbacks`; why the classical half cannot sit in StrongBox / Secure
+  Enclave as specified (`platform/README.md`).
+- **Performance**: measured-only harness (`perf.rs`, libcrux backend timings, CI `bench`); `PERFORMANCE.md`. No numbers yet.
+- **Crypto agility**: `CRYPTO_AGILITY_RUNBOOK.md`, executed by `ts/test/agility.test.ts` (2/2 pass).
+- **KEM ciphertext byte sweep** for all KEM suites (`ts/test/kem-sweep.test.ts` 3/3 pass; Rust in CI).
+- **Research round 2026-12-09**: `docs/PQ_RESEARCH_2026-12-09.md` (sources dated), threat-model residuals.
+- All Rust/Go/Swift additions above are written but not yet compiled or run (no local toolchain; CI after a push).
+- **TLS integration** (`TLS_INTEGRATION.md`, `ts/src/tls.ts`, `ts/tools/uvpq-tls-check.ts`): `prefer` / `require`
+  profiles over node:tls (OpenSSL 3.5 hybrid groups), negotiated-group check, optional channel binding (UV-PQ
+  signature over the TLS 1.3 exporter). `ts/test/tls.test.ts` 7/7 on real loopback handshakes.
+- **KMS integration** (`KMS_INTEGRATION.md`, `ts/src/kms.ts`): `UVPQKMS` v1 container (random KEK + existing
+  KEK-protected key; KEK wrapped by a symmetric KMS key), adapters for AWS KMS, Google Cloud KMS, Vault transit,
+  Azure Key Vault (A256KW only); RSA/EC wrapping refused. `ts/test/kms.test.ts` 7/7 with stand-ins, no real KMS.
+- **Adoption docs**: `ADOPTION_GUIDE.md`, `docs/INTEGRATE.md` (snippets run by `ts/test/doc-snippets.test.ts`),
+  `DESIGN_RATIONALE.md`, `API_STABILITY.md`; Assurance Lab report also as `report.json` + static `index.html`,
+  public Pages job off until `UVPQ_LAB_PAGES` = on.
+- API: added (TS) `pqTlsServerOptions`, `pqTlsClientOptions`, `pqTlsGroups`, `pqTlsInfo`, `assertPqTls`, `checkPqTls`,
+  `signTlsBinding`, `verifyTlsBinding`, `PQ_TLS_HYBRID_GROUPS`, `PQ_TLS_CLASSICAL_FALLBACK`, `TLS_BINDING_CONTEXT`,
+  `kmsProtectSecretKey`, `kmsUnprotectSecretKey`, `kmsRewrapSecretKey`, `kmsContainerInfo`, `awsKms`, `gcpKms`,
+  `vaultTransit`, `azureKeyVault`, types `PqTlsInfo`, `PqTlsMode`, `TlsRole`, `KmsWrap`; new error code `TLS`.
+  No removals. API surface now snapshotted (`api/`).
+- **ACVP module wrapper** (`uvpq-acvp-wrapper`, feature `acvp-wrapper`, not part of the library API): speaks
+  BoringSSL acvptool's subprocess protocol for SHA2-512, SHA3-256, SHAKE-256 (incl. Monte Carlo), AES-256-GCM,
+  HKDF-SHA-512, ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA verify, Ed25519 and ECDH P-384; refuses to answer if the
+  power-on self-tests fail; tests check its answers against the OpenSSL-made known answers. CI: `acvp-wrapper`
+  (tests + offline `acvptool -regcap`); `assurance-lab/acvp-demo.sh run` does a full NIST demo session once
+  credentials exist. Written, not yet compiled (no local build; CI after push).
+- **UV-PQ Assurance Lab** (`assurance-lab/`): one public, attested report per commit over all lab workflows
+  (`ts/tools/assurance-report.ts`, tested: PASS only for a green run at the same commit, NOT_RUN / NOT_CONFIGURED
+  never upgraded); NIST ACVTS demo job prepared but NOT_CONFIGURED (credentials + module wrapper open). Self-tested,
+  not a validation. `VALIDATION_ROUTES.md`: an official FIPS 140-3 validation needs an independent NVLAP lab; free
+  external audit routes checked (nothing sent).
+- **Packages release-ready, not published.** Complete metadata for npm (`publishConfig.provenance`), crates
+  (`uvpq`, `uvpq-ffi`), pub and a new Maven POM (`com.unitedvaluta:uvpq`); `ts/tools/check-release.ts` (+ test)
+  enforces one version, complete metadata, no forbidden claims and the publish guards; `publish/workflows/release.yml`
+  (manual, dry run by default) builds all packages, writes CycloneDX SBOMs and a Sigstore build-provenance
+  attestation; real publishing needs the Founder's approval of a protected environment. `RELEASE.md`.
+- **Code-level proofs (Kani), written, not yet run.** Seven harnesses on the real Rust functions
+  (`formal/KANI.md`): STREAM nonce injectivity; STREAM framing (round trip, truncation, extension, reordering) for
+  every length up to 4 chunks + 1 over an ideal AEAD; HKDF label separation; stanza AAD / key-wrap info
+  injectivity; X-Wing combiner input = draft-11 layout; X-Wing length checks panic-free; strict decoder panic-free
+  and bounded. CI job `publish/workflows/kani.yml`. Refactors for the proofs (behaviour unchanged, covered by the
+  existing vectors): `record_ok` shared by both STREAM readers, `combine_preimage` in X-Wing.
+- **FIPS 140-3 readiness (not a validation).** Power-on known-answer self-tests for every algorithm (SHA3-256,
+  SHA-512, SHAKE256, HKDF-SHA-512, AES-256-GCM, ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s/256s, Ed25519,
+  X25519, P-384), run once per process before any C ABI call with a permanent error state on failure
+  (`uvpq::selftest`, `uvpq_selftest()`); known answers computed by OpenSSL 3.5, checked against RustCrypto; a test
+  proves every one of the 51 records is checked. Pairwise consistency tests on key generation (SLH-DSA excepted,
+  documented). `SELF_TESTS.md` and a draft security policy (concept,
+  not published: boundary, algorithms,
+  non-approved parts, SSPs, gaps: integrity test, signing CASTs, DRBG). No lab engaged; UV-PQ is not validated.
+- **Pure PQ suites (SPEC §3.0), opt-in.** KEM `0x0003` pure ML-KEM-1024 and SIG `0x0105` pure ML-DSA-87, no
+  classical component: the CNSA 2.0 end state. Not in the default policy (hybrid stays the default); readers opt in
+  with `CNSA2_POLICY` / `Policy::cnsa2()` / C `uvpq_verify_cnsa2`; profile `PURE_PQ` / `Profile::PurePq`. TS
+  (tested), Rust and C ABI (CI), cross-language vector `vectors/uvpq-pure-pq-vectors.json` (TS writes, Rust reads).
+  Opening a `0x0003` envelope through the C ABI is not available yet. Test ids for "unknown KEM suite" moved from
+  `0x0003` to `0x00ff`.
+- **Hardware-wrapped secret keys (SPEC §8 method 3).** A secret key object is sealed under a random DEK that a
+  non-exportable hardware key wraps (Android StrongBox/TEE Keystore, Apple Secure Enclave). The blob binds the
+  platform byte and key alias; the wrap is self-checked at protect time; every host error fails closed (`KEY`), with
+  no fallback to software. Rust `Protector::Hardware(&dyn HardwareWrap)`, TypeScript `{ hardware: HardwareWrap }`,
+  C ABI `uvpq_protect_hw` / `uvpq_unprotect_hw` with `uvpq_hw_callbacks`, JNI `UvPq.protectWithHardware` /
+  `unprotectWithHardware` with `UvPqHwCallback` (synchronous JVM callback). Reference host code in `platform/`.
+  Cross-language vector `vectors/uvpq-hwwrap-vectors.json` (TS writes, Rust opens). Tested with software doubles
+  only; **no run on a real phone yet**.
+- **Provenance statements (SPEC §7.4).** Signed AI tool-call statements in a SHA-512 hash chain (agent, session,
+  sequence, tool, hashes of input and output, time, previous link) and signed media / site manifests (media type,
+  size, content hash, publisher, time, assertions). Reserved contexts `uvpq-provenance/*`. Rust `uvpq::provenance`,
+  TypeScript (byte-identical, vectors `vectors/uvpq-provenance-vectors.json`), C ABI `uvpq_provenance_*`.
+  Not wired into any product.
+- **`verify_many` / `verifyMany`.** Verify one (context, message) against many signers, e.g. consensus votes; one
+  boolean per item, a malformed or swapped signature is `false`, a reserved context is an error. Rust runs batches
+  in parallel across cores; TypeScript is sequential. C ABI `uvpq_verify_many` (framed lists, one byte per item;
+  a malformed public key is 0), Dart `verifyMany`, JVM/Android `UvPq.verifyMany` (JNI), WASM `verifyMany`. SPEC §5.2.2
+  (API only; no format change). Quorum rules stay with the caller.
+- **Formal:** ProVerif model of provenance statements (`formal/provenance.pvl`): accepted tool calls, two-step
+  chains and media manifests were really issued; the sanity scenarios (no context separation, leaked key) fail as
+  they must. 21 scenarios in CI.
+- **Fuzzing:** adaptive structure-aware fuzzer (`tests/fuzz_adaptive.rs`): grammar-aware length fields, format
+  dictionary, cross-type splicing, error-novelty feedback; 8 targets including hardware-protected keys and
+  provenance statements; 0 accepted mutants in 3 x 30 000 iterations per CI run.
+- **Differential oracle:** libcrux (hax/F*-verified arithmetic) compared byte for byte with the RustCrypto backend
+  for ML-KEM and ML-DSA (`rust/difftest-libcrux`). libcrux is a test oracle, not the production backend.
+- **Reproducible builds** in CI: WASM, static library and shared library byte-identical across two builders.
+- **Constant-time taint check:** coverage and gaps documented in `rust/ct-valgrind/Cargo.toml`. ML-DSA and SLH-DSA
+  signing are not covered by this method (it cannot tell public intermediate values from secrets); an SLH-DSA
+  reproducer is kept (`uvpq-ct-valgrind slh`). This is a method limit, not a found leak.
+- **Measurements:** vote certificate for suite `0x0102` (`tests/vote_cert_bench.rs`, CI): n = 10 signatures =
+  47 340 bytes, `verify_many` 2.49 ms on a 4-core CI runner (runner numbers, not production hardware).
+- Docs: `DEVELOPER_GUIDE.md` sections for hardware-wrapped keys, provenance and verifyMany (snippets kept working by
+  `ts/test/guide-snippets.test.ts`); `THREAT_MODEL.md` A10 (storage thief) and A11 (forged agent/publisher records);
+  `platform/README.md`.
+- Supply chain: serde 1.0.229 (yanked serde_core) → 1.0.230.
+
 ## 0.1.0-preview.9 — 2026-12-08
 - **Release signing: k-of-n root set** (no single person can certify a release key). Verifiers pin a root set
   `{version, k, roots: [0x0104 keys]}` (2-of-3 recommended; `k = 1, n = 1` still works for LAB). A release key is

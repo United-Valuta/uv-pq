@@ -1,3 +1,4 @@
+# Copy to .github/workflows/ct-valgrind.yml in the public uv-pq repo (R-07b, 2026-12-09).
 name: ct-valgrind
 on:
   push:
@@ -48,3 +49,11 @@ jobs:
             echo "harness did NOT detect the deliberate leak"; exit 1
           fi
           echo "deliberate leak detected, as required"
+      - name: ML-DSA-65 signing (informational, does not gate; rejection checks are expected, anything else is a finding)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        continue-on-error: true
+        shell: bash
+        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind mldsa 2>&1 | tee memcheck-mldsa.txt; exit ${PIPESTATUS[0]}
+      - if: always() && matrix.opt == '3' && matrix.backend == 'default'
+        uses: actions/upload-artifact@v4
+        with: { name: memcheck-${{ matrix.os }}, path: rust/ct-valgrind/memcheck*.txt, if-no-files-found: ignore }

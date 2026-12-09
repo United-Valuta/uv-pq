@@ -59,6 +59,10 @@ test('WASM <-> TS interop: envelopes, signatures, protected keys (all suites)', 
     // signatures both ways
     assert.ok(ts.verify(wPubTs, 'uv-web/sig', msg, uv.sign(w.secret, 'uv-web/sig', msg)));
     assert.ok(uv.verify(ts.encodePublicKey(tsSig.publicKey), 'uv-web/sig', msg, ts.sign(tsSig, 'uv-web/sig', msg)));
+    // verifyMany: WASM over WASM- and TS-made signatures, compared with TS verifyMany
+    const items = [[w.public, uv.sign(w.secret, 'uvn/vote/web', msg)], [ts.encodePublicKey(tsSig.publicKey), ts.sign(tsSig, 'uvn/vote/web', msg)], [w.public, new Uint8Array(3)]];
+    assert.deepEqual(uv.verifyMany('uvn/vote/web', msg, items), [true, true, false]);
+    assert.deepEqual(ts.verifyMany('uvn/vote/web', msg, [[wPubTs, items[0][1]], [tsSig.publicKey, items[1][1]]]), [true, true]);
     // rewrap in WASM, open in TS
     const moved = uv.rewrap(env, [wKem.secret], { removeKids: [uv.keyId(wKem.public)] });
     assert.ok(eq(ts.open(moved, { context: 'uv-web/file', keys: [tsKem], signers: [wPubTs] }).plaintext, big));
@@ -85,7 +89,7 @@ test('KEM suite 0x0002 (MLKEM1024-P384): WASM <-> TS both ways', () => {
   const env2 = ts.seal(msg, { context: 'uv-web/backup', recipients: [wPubTs] });
   assert.ok(eq(uv.open(env2, 'uv-web/backup', [w.secret]).plaintext, msg), 'WASM opens TS 0x0002 envelope');
   assert.ok(eq(uv.publicKey(ts.encodeSecretKey(t)), ts.encodePublicKey(t.publicKey)), 'WASM rebuilds TS 0x0002 public key');
-  assert.throws(() => uv.generateKemKey(0x0003), { code: 'SUITE' });
+  assert.throws(() => uv.generateKemKey(0x00ff), { code: 'SUITE' });
 });
 
 test('raw KEM: X-Wing draft-11 + HPKE-PQ-05 vectors, roundtrip vs TS, implicit rejection, refusals', () => {

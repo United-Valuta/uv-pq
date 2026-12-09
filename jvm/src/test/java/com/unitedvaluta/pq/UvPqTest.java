@@ -61,7 +61,7 @@ public final class UvPqTest {
     check(longLived[1].length == 8 + 4 + 1665, "0x0002 public object size");
     byte[] ll = UvPq.seal(msg, "uv-jvm/backup", List.of(longLived[1]), null);
     check(Arrays.equals(UvPq.open(ll, "uv-jvm/backup", List.of(longLived[0]), List.of(), false).plaintext, msg), "0x0002 open");
-    throwsCode(() -> UvPq.generateKemKey(0x0003), "SUITE", "unknown KEM suite");
+    throwsCode(() -> UvPq.generateKemKey(0x00ff), "SUITE", "unknown KEM suite");
 
     // 2. round trips with all suites
     byte[][] alice = UvPq.generateKemKey(), bob = UvPq.generateKemKey(), carol = UvPq.generateKemKey();
@@ -116,6 +116,16 @@ public final class UvPqTest {
     throwsCode(() -> UvPq.kemGenerateRaw(0x0101), "SUITE", "signature suite is not a KEM");
     throwsCode(() -> UvPq.kemPublicFromSeed(UvPq.KEM_XWING, new byte[31]), "KEY", "seed must be 32 bytes");
     throwsCode(() -> UvPq.kemEncapsulate(UvPq.KEM_XWING, new byte[1215]), "KEM", "public key length");
+
+    // verifyMany through JNI
+    byte[][][] vk = { UvPq.generateSigKey(0x0102), UvPq.generateSigKey(0x0102), UvPq.generateSigKey(0x0102) };
+    byte[] vote = "vote".getBytes(StandardCharsets.UTF_8);
+    byte[][] vpub = { vk[0][1], vk[1][1], vk[2][1] };
+    byte[][] vsig = { UvPq.sign(vk[0][0], "uvn/vote/jvm", vote), UvPq.sign(vk[1][0], "uvn/vote/jvm", vote), UvPq.sign(vk[2][0], "uvn/vote/jvm", vote) };
+    check(Arrays.equals(UvPq.verifyMany("uvn/vote/jvm", vote, vpub, vsig), new boolean[] { true, true, true }), "verifyMany all valid");
+    check(Arrays.equals(UvPq.verifyMany("uvn/vote/jvm", vote, vpub, new byte[][] { vsig[1], new byte[3], vsig[2] }), new boolean[] { false, false, true }), "verifyMany per item");
+    check(UvPq.verifyMany("uvn/vote/jvm", vote, new byte[0][], new byte[0][]).length == 0, "verifyMany empty");
+    throwsCode(() -> UvPq.verifyMany("uvn/vote/jvm", vote, vpub, new byte[][] { vsig[0] }), "DECODE", "verifyMany unequal lengths");
 
     // SPEC 8 method 3 through JNI with a software "hardware" key (javax.crypto AES-GCM); device run is separate.
     SoftHw hw = new SoftHw();

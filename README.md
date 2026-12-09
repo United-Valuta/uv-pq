@@ -24,6 +24,14 @@ cd ../rust && cargo build --release        # Rust core + C ABI (uvpq, uvpq-ffi)
 | [SPEC.md](SPEC.md) | wire format, suites, derivations, downgrade rules |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | adversaries, mitigations, residual risk |
 | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | how to use it (encrypt, sign, rotate, store keys) |
+| [ADOPTION_GUIDE.md](ADOPTION_GUIDE.md) | moving a company to post-quantum, step by step |
+| [docs/INTEGRATE.md](docs/INTEGRATE.md) | the same four tasks in Node, Rust, C, Python, Go, Swift, Kotlin/Java, Dart, browser |
+| [TLS_INTEGRATION.md](TLS_INTEGRATION.md) | hybrid TLS profile, server configs, endpoint check, PQ channel binding |
+| [KMS_INTEGRATION.md](KMS_INTEGRATION.md) | UV-PQ keys under AWS KMS, Google Cloud KMS, Vault, Azure Key Vault |
+| [CRYPTO_AGILITY_RUNBOOK.md](CRYPTO_AGILITY_RUNBOOK.md) | profile switch and key rotation, tested |
+| [DESIGN_RATIONALE.md](DESIGN_RATIONALE.md) | why it is built this way, alternatives, costs |
+| [API_STABILITY.md](API_STABILITY.md) | what is fixed, what can change, error codes |
+| [assurance-lab/README.md](assurance-lab/README.md) | public per-commit test report (self-tested, not a validation) |
 | [PROVENANCE.md](PROVENANCE.md) | which audited libraries, which versions |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability |
 | [challenge/RULES.md](challenge/RULES.md) | public "Break UV-PQ" challenge (round 1 open) |

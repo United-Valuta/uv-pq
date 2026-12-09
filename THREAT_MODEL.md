@@ -1,6 +1,6 @@
 # UV-PQ v1 — Threat model
 
-Status: draft, 2026-12-07. Built on NIST FIPS 203/204/205; not yet externally audited.
+Status: draft, 2026-12-07; updated 2026-12-09 (toward preview.10: A10, A11, A8 evidence). Built on NIST FIPS 203/204/205; not yet externally audited.
 
 ## Assets
 1. Confidentiality of stored and transmitted content (messages, mail, files, backups, cloud objects).
@@ -20,6 +20,8 @@ Status: draft, 2026-12-07. Built on NIST FIPS 203/204/205; not yet externally au
 | A7 | Malformed-input attacker | crafts objects to crash, exhaust memory, or confuse parsers | yes |
 | A8 | Local side-channel observer (timing) | measures operation timing remotely or locally | partly: relies on OpenSSL/liboqs constant-time code |
 | A9 | Endpoint compromise (malware, root, physical seizure of unlocked device) | reads memory/keys | out of scope for crypto; handled by platform hardening docs |
+| A10 | Storage thief | copies a protected key blob from a phone backup, app data or a cloud sync | yes (method 3) |
+| A11 | Manipulated or impersonated AI agent / publisher | forges or edits a record of what an agent did, or a published page/file | yes (provenance statements), as far as signatures reach |
 
 ## Mitigations (mapping)
 - **A1**: every key exchange includes ML-KEM (FIPS 203). Stored data moves to new keys via `rewrap` without re-encryption; archives are envelope-encrypted to PQ keys. TLS profile prefers X25519MLKEM768.
@@ -29,9 +31,22 @@ Status: draft, 2026-12-07. Built on NIST FIPS 203/204/205; not yet externally au
 - **A5**: signed seal binds the signature to the envelope core (incl. random salt and, in envelope v2, the key commitment), so content cannot be re-sent under a new envelope without the signature failing; recipient-set binding is application-level (documented). Envelope v2 (default since 0.1.0-preview.4) is key-committing: a malicious sender cannot make one envelope open to different plaintexts for different recipients (attack-lab F-01); legacy v1 envelopes remain readable and do not have this property (SPEC §6).
 - **A6**: one suite id per role, bound into KDF info and signatures; strict Policy allow-list; unknown suite/version/flags fail; no in-object negotiation; Argon2 cost floor in protected keys.
 - **A7**: strict decoders (length caps, no trailing bytes, fixed sizes per suite), fuzzed (`ts/test/fuzz.ts`); only `UvPqError` escapes.
-- **A8**: all secret-dependent arithmetic is in OpenSSL 3.5 / liboqs; UV-PQ code compares secrets with `timingSafeEqual` only and never branches on secret data except AEAD success/failure (public outcome). ML-KEM implicit rejection is kept. See `ts/tools/ct-check.ts` (indicative only).
+- **A8**: in TypeScript, all secret-dependent arithmetic is in OpenSSL 3.5 / liboqs; UV-PQ code compares secrets with `timingSafeEqual` only and never branches on secret data except AEAD success/failure (public outcome). ML-KEM implicit rejection is kept. See `ts/tools/ct-check.ts` (indicative only). Rust backend: a Valgrind taint check in CI (`rust/ct-valgrind`) covers ML-KEM decapsulation incl. implicit rejection, X25519, P-384, Ed25519, AES-GCM and HKDF; ML-DSA and SLH-DSA signing are NOT covered by that method (it cannot tell public intermediate values from secrets) — a method limit, not a found leak. Since 2026-12-09 the run also covers AES-GCM decryption (valid and forged tag), SHA3-256 over the combiner input and `subtle` equality, and logs ML-DSA-65 signing informationally (SIDE_CHANNELS.md); those additions have not run yet. A8 is software timing only.
+- **A10**: SPEC §8 method 3 seals the key under a DEK that a non-exportable hardware key (StrongBox/TEE/Secure Enclave) wraps; the blob binds platform and alias, and every hardware failure fails closed with no software fallback. A copied blob is useless off the device. Limits: the platform byte is the app's claim, not attestation; on an unlocked, compromised device (A9) the attacker can ask the hardware to unwrap. Not yet run on a real phone.
+- **A11**: tool-call statements are signed by the tool router (not by the model), bind hashes of the exact input and output, and form a hash chain (gaps, reordering and splicing are detected); media manifests bind the content hash. Reserved contexts stop a key that also signs tokens from being used to forge statements. ProVerif model `formal/provenance.pvl`. Limits: a signature proves which key signed, not that the content is true; a router whose key is stolen can sign anything.
 
 ## Residual risks / non-goals
+- **Physical side channels (power, EM, acoustic) and faults (glitching, laser, Rowhammer) on the device**: out of scope for
+  UV-PQ as a software library; named here because published work targets ML-DSA and SLH-DSA this way
+  (docs/PQ_RESEARCH_2026-12-09.md). Nothing in UV-PQ claims resistance. Mitigation, where it matters, is hardware:
+  keys that never leave a secure element, which today does not offer ML-DSA (platform/README.md).
+- **Verify-after-sign is not a fault countermeasure in general**: it catches faults that produce an invalid
+  signature. A fault that still yields a VALID signature and leaks key material through it (e.g. SLH-DSA tree
+  grafting) passes verify-after-sign; Rust counters that case for SLH-DSA by signing twice with the same
+  randomness and comparing, the TS reference (OpenSSL) cannot.
+- **Backend versions with known timing fixes on other targets**: RustCrypto ml-kem 0.3.5 / 0.3.7 fix timing on
+  Cortex-M3 / RV32I. UV-PQ pins 0.3.4 and ships no such build; the upgrade is prepared (needs a lockfile refresh
+  with a Rust toolchain and a full lab run). Do not build the core for those targets before it lands.
 - **Not externally audited.** Required before any claim beyond "built on FIPS 203/204/205".
 - JavaScript cannot reliably wipe memory (GC copies); `wipe()` is best-effort. Native backends (Rust) should use `zeroize`.
 - No forward secrecy inside a single envelope (it is a one-shot KEM to a static key). Messaging FS/PCS comes from UVSM's ratchet, not from envelopes.
@@ -39,3 +54,4 @@ Status: draft, 2026-12-07. Built on NIST FIPS 203/204/205; not yet externally au
 - Key distribution/authenticity (which public key belongs to whom) is outside UV-PQ: KT, pinning, or PKI must supply it.
 - WebPKI certificates cannot be made PQ today by UV alone; the connection layer depends on browsers/CAs.
 - Quantum attacks on symmetric primitives (Grover) are covered by 256-bit keys.
+- Hardware wrap (A10) depends on the phone's secure hardware and its vendor; UV-PQ cannot verify that hardware from inside the app beyond what the platform reports.

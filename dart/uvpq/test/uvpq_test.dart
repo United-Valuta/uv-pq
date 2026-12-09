@@ -72,7 +72,7 @@ void main() {
     expect(eq(uv.open(env, 'uv-dart/backup', [x.secret]).plaintext, b('backup')), isTrue);
     final moved = uv.rewrap(env, [x.secret], removeKids: [uv.keyId(x.public)]);
     expect(eq(uv.open(moved, 'uv-dart/backup', [l.secret]).plaintext, b('backup')), isTrue);
-    expect(() => uv.generateKemKey(0x0003), throwsA(isA<UvPqException>().having((e) => e.code, 'code', 'SUITE')));
+    expect(() => uv.generateKemKey(0x00ff), throwsA(isA<UvPqException>().having((e) => e.code, 'code', 'SUITE')));
   });
 
   test('raw KEM: X-Wing draft-11, HPKE-PQ-05 vectors, roundtrip, implicit rejection, refusals', () {
@@ -114,6 +114,18 @@ void main() {
       expect(uv.verify(s.public, 'uv-dart/sig', b('message'), t), isFalse);
     }
     expect(() => uv.verify(s.public, 'uv-dart/sig', b('message'), Uint8List(10)), throwsA(isA<UvPqException>()));
+  });
+
+  test('verifyMany: one bool per signer, malformed is false', () {
+    final ks = [for (var i = 0; i < 3; i++) uv.generateSigKey(SigSuite.mlDsa87Ed25519)];
+    final vote = b('vote');
+    final sigs = [for (final k in ks) uv.sign(k.secret, 'uvn/vote/dart', vote)];
+    final pubs = [for (final k in ks) k.public];
+    expect(uv.verifyMany('uvn/vote/dart', vote, pubs, sigs), [true, true, true]);
+    expect(uv.verifyMany('uvn/vote/dart', vote, pubs, [sigs[1], Uint8List(3), sigs[2]]), [false, false, true]);
+    expect(uv.verifyMany('uvn/vote/other', vote, pubs, sigs), [false, false, false]);
+    expect(() => uv.verifyMany('uvn/vote/dart', vote, pubs, sigs.sublist(1)), throwsA(isA<UvPqException>()));
+    expect(uv.verifyMany('uvn/vote/dart', vote, const [], const []), isEmpty);
   });
 
   test('protected secret keys: KEK and passphrase', () {

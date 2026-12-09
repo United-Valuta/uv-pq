@@ -32,6 +32,11 @@ export const KemSuite = {
    * + P-384, CG framework, SHA3-256 C2PRI combiner. For long-lived data (Profile.LONG_LIVED).
    */
   MLKEM1024_P384: 0x0002,
+  /**
+   * Pure ML-KEM-1024 (FIPS 203, category 5), no classical component: the CNSA 2.0 end state.
+   * Opt-in only (`CNSA2_POLICY`, Profile.PURE_PQ); NOT in DEFAULT_POLICY. Hybrid stays the default.
+   */
+  MLKEM1024: 0x0003,
 } as const;
 
 /** Signature suites (hybrid: BOTH component signatures must verify). */
@@ -44,6 +49,8 @@ export const SigSuite = {
   SLHDSA128S_ED25519: 0x0103,
   /** SLH-DSA-SHA2-256s (FIPS 205, pure, category 5) + Ed25519. Roots of trust that must outlive everything else. */
   SLHDSA256S_ED25519: 0x0104,
+  /** Pure ML-DSA-87 (FIPS 204, category 5), no Ed25519: CNSA 2.0 end state. Opt-in only, NOT in DEFAULT_POLICY. */
+  MLDSA87: 0x0105,
 } as const;
 
 /** AEAD suites for payloads and key wrapping. */
@@ -65,30 +72,42 @@ export interface SigParams {
   readonly pqSignatureBytes: number;
   /** PKCS#8/SPKI OID (dotted) of the PQ component */
   readonly pqOid: string;
+  /** true = hybrid (PQ AND Ed25519); false = pure PQ suite (no classical component). */
+  readonly ed25519: boolean;
 }
+
+/** Bytes of the classical (Ed25519) part of a key or seed: 32 for hybrid suites, 0 for pure PQ. */
+export const edKeyBytes = (p: SigParams): number => (p.ed25519 ? 32 : 0);
+/** Bytes of the classical (Ed25519) signature part: 64 for hybrid suites, 0 for pure PQ. */
+export const edSigBytes = (p: SigParams): number => (p.ed25519 ? 64 : 0);
 
 export const SIG_PARAMS: ReadonlyMap<number, SigParams> = new Map<number, SigParams>([
   [SigSuite.MLDSA65_ED25519, {
     id: SigSuite.MLDSA65_ED25519, name: 'UVPQ-SIG-MLDSA65-ED25519', pqType: 'ml-dsa-65',
-    pqPublicKeyBytes: 1952, pqSecretBytes: 32, pqSignatureBytes: 3309, pqOid: '2.16.840.1.101.3.4.3.18',
+    pqPublicKeyBytes: 1952, pqSecretBytes: 32, pqSignatureBytes: 3309, pqOid: '2.16.840.1.101.3.4.3.18', ed25519: true,
   }],
   [SigSuite.MLDSA87_ED25519, {
     id: SigSuite.MLDSA87_ED25519, name: 'UVPQ-SIG-MLDSA87-ED25519', pqType: 'ml-dsa-87',
-    pqPublicKeyBytes: 2592, pqSecretBytes: 32, pqSignatureBytes: 4627, pqOid: '2.16.840.1.101.3.4.3.19',
+    pqPublicKeyBytes: 2592, pqSecretBytes: 32, pqSignatureBytes: 4627, pqOid: '2.16.840.1.101.3.4.3.19', ed25519: true,
   }],
   [SigSuite.SLHDSA128S_ED25519, {
     id: SigSuite.SLHDSA128S_ED25519, name: 'UVPQ-SIG-SLHDSA128S-ED25519', pqType: 'slh-dsa-sha2-128s',
-    pqPublicKeyBytes: 32, pqSecretBytes: 64, pqSignatureBytes: 7856, pqOid: '2.16.840.1.101.3.4.3.20',
+    pqPublicKeyBytes: 32, pqSecretBytes: 64, pqSignatureBytes: 7856, pqOid: '2.16.840.1.101.3.4.3.20', ed25519: true,
   }],
   [SigSuite.SLHDSA256S_ED25519, {
     id: SigSuite.SLHDSA256S_ED25519, name: 'UVPQ-SIG-SLHDSA256S-ED25519', pqType: 'slh-dsa-sha2-256s',
-    pqPublicKeyBytes: 64, pqSecretBytes: 128, pqSignatureBytes: 29792, pqOid: '2.16.840.1.101.3.4.3.24',
+    pqPublicKeyBytes: 64, pqSecretBytes: 128, pqSignatureBytes: 29792, pqOid: '2.16.840.1.101.3.4.3.24', ed25519: true,
+  }],
+  [SigSuite.MLDSA87, {
+    id: SigSuite.MLDSA87, name: 'UVPQ-SIG-MLDSA87', pqType: 'ml-dsa-87',
+    pqPublicKeyBytes: 2592, pqSecretBytes: 32, pqSignatureBytes: 4627, pqOid: '2.16.840.1.101.3.4.3.19', ed25519: false,
   }],
 ]);
 
 export const KEM_NAMES: ReadonlyMap<number, string> = new Map([
   [KemSuite.XWING, 'UVPQ-KEM-XWING'],
   [KemSuite.MLKEM1024_P384, 'UVPQ-KEM-MLKEM1024-P384'],
+  [KemSuite.MLKEM1024, 'UVPQ-KEM-MLKEM1024'],
 ]);
 export const AEAD_NAMES: ReadonlyMap<number, string> = new Map([[AeadSuite.AES256GCM, 'UVPQ-AEAD-AES256GCM-STREAM64K']]);
 
@@ -123,6 +142,28 @@ export const CAT5_POLICY: Policy = Object.freeze({
 });
 
 /**
+ * CNSA 2.0 end-state policy (pure PQ): only ML-KEM-1024 (0x0003), ML-DSA-87 (0x0105) and AES-256-GCM.
+ * Everything hybrid or classical is refused with POLICY. Opt-in for deployments that must drop the classical
+ * component; hybrid (DEFAULT_POLICY) stays the UV default. Selecting the CNSA 2.0 algorithms is not a claim of
+ * CNSA 2.0 or FIPS 140-3 compliance of a product.
+ */
+export const CNSA2_POLICY: Policy = Object.freeze({
+  kem: Object.freeze([KemSuite.MLKEM1024]),
+  sig: Object.freeze([SigSuite.MLDSA87]),
+  aead: Object.freeze([AeadSuite.AES256GCM]),
+});
+
+/**
+ * @internal Every suite this library implements (hybrid and pure). Used only where the CALLER chooses the suite
+ * (key generation, sealing to a recipient's key); decoding and verifying always use the caller's Policy.
+ */
+export const ALL_SUITES: Policy = Object.freeze({
+  kem: Object.freeze([...DEFAULT_POLICY.kem, KemSuite.MLKEM1024]),
+  sig: Object.freeze([...DEFAULT_POLICY.sig, SigSuite.MLDSA87]),
+  aead: Object.freeze([AeadSuite.AES256GCM]),
+});
+
+/**
  * Profiles name a whole choice of suites for a purpose, so callers pick "what is this key for"
  * instead of algorithms. Existing function defaults are unchanged (X-Wing / caller-chosen
  * signature suite); profiles are opt-in. See SPEC.md §3.1 and DEVELOPER_GUIDE.md.
@@ -136,6 +177,8 @@ export const CAT5_POLICY: Policy = Object.freeze({
 export const Profile = {
   INTERACTIVE: 'interactive',
   LONG_LIVED: 'long-lived',
+  /** Pure PQ, CNSA 2.0 end state: ML-KEM-1024 (0x0003) + ML-DSA-87 (0x0105). Opt-in; verify with CNSA2_POLICY. */
+  PURE_PQ: 'pure-pq',
 } as const;
 export type ProfileId = (typeof Profile)[keyof typeof Profile];
 
@@ -149,6 +192,7 @@ export interface ProfileSuites {
 export const PROFILE_SUITES: Readonly<Record<ProfileId, ProfileSuites>> = Object.freeze({
   [Profile.INTERACTIVE]: Object.freeze({ kem: KemSuite.XWING, sig: SigSuite.MLDSA65_ED25519, rootSig: SigSuite.MLDSA65_ED25519 }),
   [Profile.LONG_LIVED]: Object.freeze({ kem: KemSuite.MLKEM1024_P384, sig: SigSuite.MLDSA87_ED25519, rootSig: SigSuite.SLHDSA256S_ED25519 }),
+  [Profile.PURE_PQ]: Object.freeze({ kem: KemSuite.MLKEM1024, sig: SigSuite.MLDSA87, rootSig: SigSuite.MLDSA87 }),
 });
 
 export function profileSuites(profile: ProfileId): ProfileSuites {

@@ -103,7 +103,7 @@ fn profiles_and_suite_0002_objects() {
     assert_eq!(back.public_key.key, lk.public_key.key);
     let only_xwing = Policy { kem: vec![uvpq::KEM_XWING], ..Policy::default() };
     assert_eq!(objects::decode_public_key(&pub_obj, KIND::KEM_PUBLIC_KEY, &only_xwing).err().unwrap().code(), "POLICY");
-    assert_eq!(objects::generate_kem_key_suite(0x0003).err().unwrap().code(), "SUITE");
+    assert_eq!(objects::generate_kem_key_suite(0x00ff).err().unwrap().code(), "SUITE");
     let xk = objects::generate_kem_key();
     let env = uvpq::seal(b"backup", &uvpq::SealOptions { context: "uv-backup/archive", recipients: &[lk.public_key.clone(), xk.public_key.clone()], signer: None }).unwrap();
     assert_eq!(recipients(&env, &p).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), vec![0x0002, 0x0001]);

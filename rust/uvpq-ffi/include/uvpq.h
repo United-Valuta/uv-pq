@@ -51,6 +51,12 @@ typedef struct uvpq_buf {
 #define UVPQ_SIG_SLHDSA128S_ED25519 0x0103
 
 const char *uvpq_version(void);
+
+/* Power-on self-tests (FIPS 140-3 readiness, SELF_TESTS.md): every call below runs known-answer tests for
+ * SHA3-256, SHA-512, SHAKE256, HKDF-SHA-512, AES-256-GCM, ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHA2-128s/256s,
+ * Ed25519, X25519 and P-384 once per process before doing anything; if one fails, every call returns
+ * UVPQ_ERR_BACKEND from then on. uvpq_selftest() repeats them on demand. Not a FIPS 140-3 validated module. */
+int32_t uvpq_selftest(void);
 void uvpq_buf_free(uvpq_buf *buf);
 
 int32_t uvpq_kem_generate(uvpq_buf *out_secret, uvpq_buf *out_public); /* X-Wing (0x0001) */
@@ -163,6 +169,15 @@ int32_t uvpq_verify_cat5(const uint8_t *pub, size_t pub_len,
                          const uint8_t *message, size_t message_len,
                          const uint8_t *signature, size_t signature_len);
 
+/* As uvpq_verify, under the CNSA 2.0 pure-PQ policy (SPEC.md §3.2): only suite 0x0105 (pure ML-DSA-87);
+ * hybrid signatures return UVPQ_ERR_POLICY. Pure keys (KEM 0x0003, SIG 0x0105) are generated with
+ * uvpq_kem_generate_suite / uvpq_sig_generate and sealed to / signed with like any other key; opening a
+ * pure-KEM envelope through the C ABI is not available yet (default policy refuses 0x0003). */
+int32_t uvpq_verify_cnsa2(const uint8_t *pub, size_t pub_len,
+                          const uint8_t *context, size_t context_len,
+                          const uint8_t *message, size_t message_len,
+                          const uint8_t *signature, size_t signature_len);
+
 /* ---- Provenance statements (SPEC.md §7.4, draft 2026-12-09) ---------------------------------
  * Tool call: prev64 = uvpq_provenance_link(previous signed statement), or 64 zero bytes for seq 0.
  * Verify functions return UVPQ_OK when valid; UVPQ_ERR_AUTH when input/output/content differ;
@@ -207,6 +222,15 @@ typedef struct {
 int32_t uvpq_protect_hw(const uint8_t *secret, size_t secret_len, const uvpq_hw_callbacks *cb,
                         const uint8_t *label, size_t label_len, uvpq_buf *out);
 int32_t uvpq_unprotect_hw(const uint8_t *blob, size_t blob_len, const uvpq_hw_callbacks *cb, uvpq_buf *out);
+
+/* Verify one (context, message) against many signers. publics and signatures are framed lists
+ * (u32 big-endian length || object) of equal length, at most 1024 entries. out = one byte per item
+ * (1 valid, 0 not valid; malformed entries are 0). Errors only for a reserved context, unequal lengths
+ * or bad framing. Quorum rules (distinct signers, threshold) stay with the caller. */
+int32_t uvpq_verify_many(const uint8_t *context, size_t context_len,
+                         const uint8_t *message, size_t message_len,
+                         const uint8_t *publics, size_t publics_len,
+                         const uint8_t *signatures, size_t signatures_len, uvpq_buf *out);
 
 #ifdef __cplusplus
 }

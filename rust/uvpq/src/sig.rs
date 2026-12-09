@@ -1,5 +1,6 @@
 //! Hybrid signatures (SPEC.md §5.2): PQ (ML-DSA FIPS 204 / SLH-DSA FIPS 205) AND Ed25519 over
 //! M' = "UVPQ-v1-SIG\0" || u16 suite || short(ctx) || SHA-512(M); PQ context = suite name.
+//! Pure PQ suites (`SigParams::ed25519 == false`, 0x0105) sign the same M' with the PQ component only.
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, MlDsa87, MlDsaParams, Signature as DsaSig, VerifyingKey as DsaVk};
@@ -79,7 +80,7 @@ fn slh_sign<P: ParameterSet>(sec: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8
     Ok(Vec::from(&s))
 }
 
-fn slh_verify<P: ParameterSet>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+pub(crate) fn slh_verify<P: ParameterSet>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     match (SlhVk::<P>::try_from(pk), SlhSig::<P>::try_from(sig)) {
         (Ok(vk), Ok(s)) => vk.try_verify_with_context(mp, ctx, &s).is_ok(),
         _ => false,
@@ -95,35 +96,39 @@ fn pq_public(p: &SigParams, sec: &[u8]) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// secret = pqSecret || ed25519 seed  ->  public = pqPublic || ed25519 public
+/// secret = pqSecret || ed25519 seed  ->  public = pqPublic || ed25519 public (pure PQ: no Ed25519 part)
 pub fn public_from_secret(suite: u16, secret: &[u8]) -> Result<Vec<u8>, Error> {
     let p = params(suite)?;
-    if secret.len() != p.pq_secret_bytes + 32 {
+    if secret.len() != p.pq_secret_bytes + p.ed_key_bytes() {
         return Err(Error::Key("signature secret key length"));
     }
     let (pq, ed) = secret.split_at(p.pq_secret_bytes);
     let mut out = pq_public(&p, pq)?;
-    let ed = EdSk::from_bytes(ed.try_into().unwrap());
-    out.extend_from_slice(&ed.verifying_key().to_bytes());
+    if p.ed25519 {
+        let ed = EdSk::from_bytes(ed.try_into().map_err(|_| Error::Key("Ed25519 seed length"))?);
+        out.extend_from_slice(&ed.verifying_key().to_bytes());
+    }
     Ok(out)
 }
 
 pub fn generate(suite: u16) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), Error> {
     let p = params(suite)?;
-    let mut secret = Zeroizing::new(Vec::with_capacity(p.pq_secret_bytes + 32));
+    let mut secret = Zeroizing::new(Vec::with_capacity(p.pq_secret_bytes + p.ed_key_bytes()));
     match p.pq {
         PqSig::SlhDsaSha2_128s => secret.extend_from_slice(&slh_generate::<Sha2_128s>(16)),
         PqSig::SlhDsaSha2_256s => secret.extend_from_slice(&slh_generate::<Sha2_256s>(32)),
         _ => secret.extend_from_slice(&*Zeroizing::new(random::<32>())),
     }
-    secret.extend_from_slice(&*Zeroizing::new(random::<32>()));
+    if p.ed25519 {
+        secret.extend_from_slice(&*Zeroizing::new(random::<32>()));
+    }
     let public = public_from_secret(suite, &secret)?;
     Ok((secret, public))
 }
 
 pub fn sign(suite: u16, secret: &[u8], ctx: &[u8], msg: &[u8]) -> Result<Vec<u8>, Error> {
     let p = params(suite)?;
-    if secret.len() != p.pq_secret_bytes + 32 {
+    if secret.len() != p.pq_secret_bytes + p.ed_key_bytes() {
         return Err(Error::Key("signature secret key length"));
     }
     let mp = message_representative(suite, ctx, msg)?;
@@ -135,18 +140,20 @@ pub fn sign(suite: u16, secret: &[u8], ctx: &[u8], msg: &[u8]) -> Result<Vec<u8>
         PqSig::SlhDsaSha2_128s => slh_sign::<Sha2_128s>(pq, &mp, name)?,
         PqSig::SlhDsaSha2_256s => slh_sign::<Sha2_256s>(pq, &mp, name)?,
     };
-    let ed = EdSk::from_bytes(ed.try_into().unwrap());
-    out.extend_from_slice(&ed.sign(&mp).to_bytes());
-    if out.len() != p.pq_signature_bytes + ED25519_SIG_BYTES {
+    if p.ed25519 {
+        let ed = EdSk::from_bytes(ed.try_into().map_err(|_| Error::Key("Ed25519 seed length"))?);
+        out.extend_from_slice(&ed.sign(&mp).to_bytes());
+    }
+    if out.len() != p.pq_signature_bytes + p.ed_sig_bytes() {
         return Err(Error::Backend("unexpected signature size"));
     }
     Ok(out)
 }
 
-/// Valid iff BOTH components verify. Ed25519 uses strict verification.
+/// Valid iff BOTH components verify (pure PQ suites: the PQ component). Ed25519 uses strict verification.
 pub fn verify(suite: u16, public: &[u8], ctx: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     let Ok(p) = params(suite) else { return false };
-    if public.len() != p.pq_public_key_bytes + 32 || sig.len() != p.pq_signature_bytes + ED25519_SIG_BYTES {
+    if public.len() != p.pq_public_key_bytes + p.ed_key_bytes() || sig.len() != p.pq_signature_bytes + p.ed_sig_bytes() {
         return false;
     }
     let Ok(mp) = message_representative(suite, ctx, msg) else { return false };
@@ -159,8 +166,12 @@ pub fn verify(suite: u16, public: &[u8], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         PqSig::SlhDsaSha2_128s => slh_verify::<Sha2_128s>(pq_pk, &mp, name, pq_sig),
         PqSig::SlhDsaSha2_256s => slh_verify::<Sha2_256s>(pq_pk, &mp, name, pq_sig),
     };
-    let ed_ok = match EdVk::from_bytes(ed_pk.try_into().unwrap()) {
-        Ok(vk) => vk.verify_strict(&mp, &ed25519_dalek::Signature::from_bytes(ed_sig.try_into().unwrap())).is_ok(),
+    if !p.ed25519 {
+        return pq_ok;
+    }
+    let (Ok(ed_pk), Ok(ed_sig)) = (<[u8; 32]>::try_from(ed_pk), <[u8; 64]>::try_from(ed_sig)) else { return false };
+    let ed_ok = match EdVk::from_bytes(&ed_pk) {
+        Ok(vk) => vk.verify_strict(&mp, &ed25519_dalek::Signature::from_bytes(&ed_sig)).is_ok(),
         Err(_) => false,
     };
     pq_ok & ed_ok

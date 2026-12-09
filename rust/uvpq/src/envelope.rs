@@ -119,6 +119,12 @@ fn unwrap_with(core: &Core, s: &Stanza, key: &SecretKey) -> Result<Option<Zeroiz
     }
 }
 
+/// STREAM record rule shared by the in-memory and the streaming reader: every record except the last carries a
+/// full chunk. Proved together with `chunk_nonce` in `proofs` (Kani, formal/KANI.md).
+fn record_ok(last: bool, pt_len: usize) -> bool {
+    last || pt_len == CHUNK
+}
+
 fn chunk_nonce(i: u32, last: bool) -> [u8; 12] {
     let mut n = [0u8; 12];
     n[7..11].copy_from_slice(&i.to_be_bytes());
@@ -175,7 +181,8 @@ fn prepare(o: &SealOptions<'_>, version: u8) -> Result<Prepared, Error> {
     if o.recipients.is_empty() || o.recipients.len() > MAX_RECIPIENTS {
         return Err(Error::Encode("recipient count"));
     }
-    let policy = Policy::default();
+    // The sender chooses the recipients' suites; the recipient's policy decides on open.
+    let policy = Policy::all_suites();
     let flags = if o.signer.is_some() { FLAG_SIGNED } else { 0 };
     let dek = Zeroizing::new(random::<32>());
     let core = encode_core(version, flags, o.context.as_bytes(), &random::<32>(), &dek)?;
@@ -390,7 +397,7 @@ fn decrypt_payload(p: &Parsed<'_>, key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>,
         let ct = r.bytes_max(CHUNK + 16)?;
         let last = r.remaining() == 0;
         let pt = aes_gcm_open(key, &chunk_nonce(i, last), &[], ct)?;
-        if !last && pt.len() != CHUNK {
+        if !record_ok(last, pt.len()) {
             return Err(Error::Decode("short non-final chunk"));
         }
         out.extend_from_slice(&pt);
@@ -557,7 +564,7 @@ pub fn open_stream<R: Read, W: Write>(input: R, mut output: W, o: &OpenOptions<'
     loop {
         let last = rec.1;
         let pt = Zeroizing::new(aes_gcm_open(&pk, &chunk_nonce(i, last), &[], &rec.0)?);
-        if !last && pt.len() != CHUNK {
+        if !record_ok(last, pt.len()) {
             return Err(Error::Decode("short non-final chunk"));
         }
         put(&mut output, &pt)?;
@@ -636,5 +643,126 @@ mod stream_tests {
                 assert!(out == mem, "size {size}, pieces <= {max}");
             }
         }
+    }
+}
+
+/// Kani proofs (formal/KANI.md). Compiled only under `cargo kani`; normal builds never see this module.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The STREAM nonce is injective in (index, last) and its first 7 bytes are zero: no two records of one
+    /// envelope ever share a nonce, and "final" is part of the nonce.
+    #[kani::proof]
+    fn chunk_nonce_injective() {
+        let (i, j): (u32, u32) = (kani::any(), kani::any());
+        let (a, b): (bool, bool) = (kani::any(), kani::any());
+        let (n, m) = (chunk_nonce(i, a), chunk_nonce(j, b));
+        assert_eq!(n == m, i == j && a == b);
+        assert!(n[..7].iter().all(|&x| x == 0));
+        assert_eq!(u32::from_be_bytes([n[7], n[8], n[9], n[10]]), i);
+        assert_eq!(n[11], a as u8);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct Rec {
+        nonce: [u8; 12],
+        size: usize,
+    }
+
+    /// Mirror of `write_payload`'s control flow over sizes (same CHUNK, same lookahead rule, same nonces).
+    fn writer_plan(len: usize) -> Vec<Rec> {
+        let mut out = Vec::new();
+        let mut remaining = len;
+        let mut n = remaining.min(CHUNK);
+        remaining -= n;
+        let mut i: u32 = 0;
+        loop {
+            let (last, m) = if n < CHUNK {
+                (true, 0)
+            } else {
+                let m = remaining.min(CHUNK);
+                remaining -= m;
+                (m == 0, m)
+            };
+            out.push(Rec { nonce: chunk_nonce(i, last), size: n });
+            if last {
+                return out;
+            }
+            n = m;
+            i += 1;
+        }
+    }
+
+    /// Reader over an ideal AEAD (a record authenticates iff it was sealed under the expected nonce), with the
+    /// real `chunk_nonce` and `record_ok`, as in `decrypt_payload`. Returns the plaintext length if accepted.
+    fn reader(recs: &[Rec]) -> Option<usize> {
+        if recs.is_empty() {
+            return None;
+        }
+        let mut total = 0;
+        for (p, r) in recs.iter().enumerate() {
+            let last = p == recs.len() - 1;
+            if r.nonce != chunk_nonce(p as u32, last) || r.size > CHUNK || !record_ok(last, r.size) {
+                return None;
+            }
+            total += r.size;
+        }
+        Some(total)
+    }
+
+    /// Round trip, truncation, extension and reordering, for every plaintext length up to 4 chunks + 1.
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn stream_framing() {
+        let len: usize = kani::any();
+        kani::assume(len <= 4 * CHUNK + 1);
+        let plan = writer_plan(len);
+        assert_eq!(reader(&plan), Some(len), "what the writer writes, the reader accepts with the same length");
+        // No kani::assume below: an assumption would prune the short-plaintext paths for the later checks too.
+        let cut: usize = kani::any();
+        if cut >= 1 && cut < plan.len() {
+            assert_eq!(reader(&plan[..cut]), None, "dropping trailing records is detected");
+        }
+        let mut longer = plan.clone();
+        longer.push(Rec { nonce: chunk_nonce(plan.len() as u32, kani::any()), size: kani::any() });
+        assert_eq!(reader(&longer), None, "appending a record is detected");
+        let (x, y): (usize, usize) = (kani::any(), kani::any());
+        if x < y && y < plan.len() {
+            let mut swapped = plan.clone();
+            swapped.swap(x, y);
+            assert_eq!(reader(&swapped), None, "reordering records is detected");
+        }
+    }
+
+    /// KDF domain separation: the v1/v2 wrap, payload and commitment labels are pairwise distinct and none is a
+    /// prefix of another, so HKDF outputs for different purposes or versions never share an info string prefix.
+    #[kani::proof]
+    fn kdf_labels_separated() {
+        let labels: [&[u8]; 5] = [wrap_info(ENVELOPE_V1), wrap_info(ENVELOPE_V2), payload_info(ENVELOPE_V1), payload_info(ENVELOPE_V2), COMMIT_INFO];
+        for a in 0..labels.len() {
+            for b in 0..labels.len() {
+                if a != b {
+                    assert!(!labels[b].starts_with(labels[a]));
+                }
+            }
+        }
+    }
+
+    /// The stanza AAD and the key-wrap HKDF info are injective in (core hash, suite, kid): a KEK derived for one
+    /// recipient stanza is never the KEK of another stanza (given the same shared secret).
+    #[kani::proof]
+    fn stanza_binding_injective() {
+        let (h1, h2): ([u8; 32], [u8; 32]) = (kani::any(), kani::any());
+        let (s1, s2): (u16, u16) = (kani::any(), kani::any());
+        let (k1, k2): ([u8; 16], [u8; 16]) = (kani::any(), kani::any());
+        let (a1, a2) = (stanza_aad(&h1, s1, &k1), stanza_aad(&h2, s2, &k2));
+        assert_eq!(a1.len(), 50);
+        assert_eq!(a1 == a2, h1 == h2 && s1 == s2 && k1 == k2);
+        let v: u8 = kani::any();
+        kani::assume(v == ENVELOPE_V1 || v == ENVELOPE_V2);
+        let i1 = [wrap_info(v), &a1[32..]].concat();
+        let i2 = [wrap_info(v), &a2[32..]].concat();
+        assert_eq!(i1 == i2, s1 == s2 && k1 == k2);
     }
 }

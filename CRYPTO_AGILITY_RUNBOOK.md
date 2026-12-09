@@ -1,0 +1,47 @@
+# UV-PQ crypto-agility runbook: switching profiles and rotating keys
+
+Status 2026-12-09. Every step below is executed by `ts/test/agility.test.ts` (2/2 pass locally, TS reference on
+OpenSSL 3.5). The Rust core has the same objects (`issue_rotation`, `verify_rotation`, `rewrap`, `Keyring`,
+`Policy`). Which product moves when, and to which profile, is a product decision; this is the procedure.
+
+Profiles (SPEC §3): `INTERACTIVE` (X-Wing 0x0001, ML-DSA-65+Ed25519 0x0101), `LONG_LIVED` (ML-KEM-1024+P-384
+0x0002, ML-DSA-87+Ed25519 0x0102, root SLH-DSA-SHA2-256s+Ed25519 0x0104), `PURE_PQ` (ML-KEM-1024 0x0003,
+ML-DSA-87 0x0105; opt-in, CNSA 2.0 end state, verified only under `CNSA2_POLICY`).
+
+## A. Planned profile switch (reason `SuiteMigration`)
+
+| Step | Action | Must hold (tested) |
+|---|---|---|
+| 0 | Have a pinned **authority** key (long-lived root, 0x0104) that relying parties already trust. | Rotation statements from any other key are refused. |
+| 1 | Generate the new profile's keys. Issue a **rotation statement** per key: `issueRotation({authority, oldKey, newKey, newSecret (signing keys), issuedAtMs, oldKeyNotAfterMs, reason: SuiteMigration})`. Publish it. | Relying parties call `verifyRotation` against the pinned authority before trusting the new key. A changed byte fails. A signing-key rotation without the new key's proof of possession is refused when issued. |
+| 2 | Add the new key to the **keyring** as active. The old key becomes `decrypt-only` automatically. | New data is sealed only to the active key. The active key cannot be retired. |
+| 3 | **Rewrap** every stored envelope: `rewrap(env, {using: keyring.usable(kind), add: [new], remove: [oldKid]})`. Payloads are not re-encrypted. | Each object opens with the new key and gives the same plaintext; its only stanza is the new suite; the old key gets `NO_KEY`. |
+| 4 | When nothing needs the old key, **retire** it. | Retired keys are no longer offered for opening. |
+| 5 | **Narrow the verifier policy** (e.g. `CAT5_POLICY` after moving to LONG_LIVED). | Old-suite signatures and envelopes are refused (`POLICY`); new ones accepted. Archives that must stay verifiable are verified under the policy that admitted them, deliberately and separately. |
+| 6 | The same procedure moves LONG_LIVED to `PURE_PQ` (KEM 0x0003, SIG 0x0105) when that is decided. | Pure objects open/verify under `CNSA2_POLICY`; hybrids are refused there; the default (hybrid) policy refuses pure signatures. The switch is explicit on both ends, never silent. |
+
+Order matters: rewrap (3) before retire (4) before policy narrowing (5). Narrowing first locks you out of data
+that was not rewrapped yet.
+
+## B. Scheduled rotation within one profile (reason `Scheduled`)
+
+Steps 1–4 of A with the same suite. Choose `oldKeyNotAfterMs` = the overlap window your clients need to pick up
+the new key; after it the old key is history (decrypt-only / verify-only for objects dated before it).
+
+## C. Compromise (reason `Compromise`)
+
+1. Issue the rotation with `oldKeyNotAfterMs = issuedAtMs` (no overlap). Tested: the library refuses
+   `oldKeyNotAfterMs < issuedAtMs`.
+2. Rewrap (A3) immediately with the new key; retire the old key (A4).
+3. Acceptance rule in the application: a signature by the old key is accepted only for objects whose
+   **trusted** timestamp (not one the signer chose) is before `oldKeyNotAfterMs`. Tested as a rule; the
+   source of trusted time is the product's.
+4. If an attacker may have had the old KEM secret: data sealed to it before rotation must be treated as
+   exposed. Rewrapping does not undo exposure; re-encrypting under fresh data keys (open + seal) is required.
+
+## D. What a switch does not do
+
+* It does not move data the store never sees (copies held by clients, backups elsewhere): inventory them first.
+* Rewrap keeps the envelope version; moving v1 envelopes to v2 needs open + seal.
+* A new algorithm (e.g. a future HQC or FN-DSA suite) is a code change plus a new suite id, not a runbook step.
+  It enters through a release, then this runbook moves data to it.

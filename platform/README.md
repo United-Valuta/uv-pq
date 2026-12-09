@@ -1,7 +1,7 @@
 # Hardware-backed protection of UV-PQ long-lived secrets (SPEC §8 method 3)
 
 Status 2026-12-09: **core SOURCE_READY + CI-tested with a software double; platform code SOURCE_READY;
-device proof DEVICE_VERIFY_REQUIRED; C-ABI/JNI/Swift callback bridge not yet written.**
+device proof DEVICE_VERIFY_REQUIRED; C-ABI, JNI (jvm/) and Swift (swift/, 2026-12-09) callback bridges written.**
 Not certified, not externally audited.
 
 ## Why a wrap and not "PQ keys in hardware"
@@ -41,6 +41,21 @@ K = HKDF-SHA-512(DEK, "", "UVPQ-v1-PROTECT-HW\0", 32)
 
 ## Not yet done
 1. FFI bridge: C ABI done (`uvpq_protect_hw` / `uvpq_unprotect_hw` with `uvpq_hw_callbacks`, tested in
-   `rust/uvpq-ffi/tests/ext.rs`); JNI and Swift glue on top of it not yet written.
+   `rust/uvpq-ffi/tests/ext.rs`); JNI bridge in `jvm/` (`UvPq.protectWithHardware` + `UvPqHwCallback`, tested
+   with a software double); Swift bridge in `swift/` (`HardwareWrapper` protocol, `UvPq.protectWithHardware`,
+   test with a software double, written 2026-12-09, not yet run). `UvPqHardwareWrap` (Swift) matches the
+   protocol's shape; conforming it is one line in the app.
 2. Device runs on a StrongBox phone, a TEE-only phone and an iPhone; until then: DEVICE_VERIFY_REQUIRED.
 3. TypeScript reference: done, with `vectors/uvpq-hwwrap-vectors.json` opened by Rust in CI.
+
+## The classical half of the hybrids in hardware: not possible as specified
+
+Asked for 2026-12-09: keep the classical half (X25519, Ed25519, P-384) in StrongBox / Secure Enclave.
+* Apple: the Secure Enclave key types available to apps through CryptoKit are P-256 only
+  (`SecureEnclave.P256`). X25519, Ed25519 and P-384 cannot be Secure Enclave keys.
+* Android: which curves a given device's StrongBox offers was not verified here; it differs per device and
+  KeyMint version. It is not assumed to include X25519, Ed25519 or P-384.
+* So the classical half stays inside the wrapped secret key object (protected by the hardware-wrapped DEK
+  above), like the PQ half. Putting a classical half in hardware would need a new P-256-based suite whose
+  classical signature/ECDH is performed by the hardware: a new suite and policy, i.e. a
+  **FOUNDER_DECISION_REQUIRED** item, and a device proof per platform afterwards.

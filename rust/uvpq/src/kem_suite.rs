@@ -3,13 +3,14 @@
 
 use zeroize::Zeroizing;
 
-use crate::suites::{KEM_MLKEM1024_P384, KEM_XWING};
-use crate::{kem, mlkem1024_p384, Error};
+use crate::suites::{KEM_MLKEM1024, KEM_MLKEM1024_P384, KEM_XWING};
+use crate::{kem, mlkem1024, mlkem1024_p384, Error};
 
 pub fn public_key_bytes(suite: u16) -> Result<usize, Error> {
     match suite {
         KEM_XWING => Ok(kem::PUBLIC_KEY_BYTES),
         KEM_MLKEM1024_P384 => Ok(mlkem1024_p384::PUBLIC_KEY_BYTES),
+        KEM_MLKEM1024 => Ok(mlkem1024::PUBLIC_KEY_BYTES),
         _ => Err(Error::Suite(suite)),
     }
 }
@@ -18,6 +19,7 @@ pub fn ciphertext_bytes(suite: u16) -> Result<usize, Error> {
     match suite {
         KEM_XWING => Ok(kem::CIPHERTEXT_BYTES),
         KEM_MLKEM1024_P384 => Ok(mlkem1024_p384::CIPHERTEXT_BYTES),
+        KEM_MLKEM1024 => Ok(mlkem1024::CIPHERTEXT_BYTES),
         _ => Err(Error::Suite(suite)),
     }
 }
@@ -26,6 +28,7 @@ pub fn public_key(suite: u16, sk: &[u8]) -> Result<Vec<u8>, Error> {
     match suite {
         KEM_XWING => kem::public_key(sk),
         KEM_MLKEM1024_P384 => mlkem1024_p384::public_key(sk),
+        KEM_MLKEM1024 => mlkem1024::public_key(sk),
         _ => Err(Error::Suite(suite)),
     }
 }
@@ -34,6 +37,7 @@ pub fn generate(suite: u16) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     match suite {
         KEM_XWING => Ok(kem::generate()),
         KEM_MLKEM1024_P384 => Ok(mlkem1024_p384::generate()),
+        KEM_MLKEM1024 => Ok(mlkem1024::generate()),
         _ => Err(Error::Suite(suite)),
     }
 }
@@ -42,6 +46,7 @@ pub fn encapsulate(suite: u16, pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8
     match suite {
         KEM_XWING => kem::encapsulate(pk),
         KEM_MLKEM1024_P384 => mlkem1024_p384::encapsulate(pk),
+        KEM_MLKEM1024 => mlkem1024::encapsulate(pk),
         _ => Err(Error::Suite(suite)),
     }
 }
@@ -50,6 +55,7 @@ pub fn decapsulate(suite: u16, ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32
     match suite {
         KEM_XWING => kem::decapsulate(ct, sk),
         KEM_MLKEM1024_P384 => mlkem1024_p384::decapsulate(ct, sk),
+        KEM_MLKEM1024 => mlkem1024::decapsulate(ct, sk),
         _ => Err(Error::Suite(suite)),
     }
 }

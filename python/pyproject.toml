@@ -1,0 +1,15 @@
+[project]
+name = "uvpq"
+version = "0.1.0rc9"
+description = "UV-PQ: hybrid post-quantum envelopes and signatures on NIST FIPS 203/204/205 (ctypes over the UV-PQ C ABI). Not yet externally audited."
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = []
+classifiers = ["Private :: Do Not Upload"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["uvpq"]

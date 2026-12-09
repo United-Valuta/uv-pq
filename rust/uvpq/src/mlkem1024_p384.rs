@@ -27,7 +27,7 @@ const LABEL: &[u8] = b"MLKEM1024-P384";
 /// RandomScalar (concrete-hybrid-kems §3.1.1): OS2IP(seed), rejected if 0 or >= n. With
 /// Nseed = Nscalar = 48 there is no second candidate; a rejection (< 2^-192) is an error.
 /// `SecretKey::from_slice` on exactly 48 bytes performs exactly that check.
-fn random_scalar(seed: &[u8]) -> Result<P384Secret, Error> {
+pub(crate) fn random_scalar(seed: &[u8]) -> Result<P384Secret, Error> {
     if seed.len() != P384_SEED {
         return Err(Error::Key("P-384 seed must be 48 bytes"));
     }
@@ -42,7 +42,7 @@ fn element(pk: &P384Public) -> [u8; P384_ELEM] {
 }
 
 /// Decode a group element: SEC1 uncompressed only (0x04 || X || Y), on the curve, not identity.
-fn decode_element(b: &[u8]) -> Option<P384Public> {
+pub(crate) fn decode_element(b: &[u8]) -> Option<P384Public> {
     if b.len() != P384_ELEM || b[0] != 0x04 {
         return None;
     }
@@ -51,7 +51,7 @@ fn decode_element(b: &[u8]) -> Option<P384Public> {
 }
 
 /// ElementToSharedSecret(Exp(peer, k)): the 48-byte X coordinate.
-fn dh(k: &P384Secret, peer: &P384Public) -> Zeroizing<[u8; 48]> {
+pub(crate) fn dh(k: &P384Secret, peer: &P384Public) -> Zeroizing<[u8; 48]> {
     let ss = k.diffie_hellman(peer);
     let mut out = Zeroizing::new([0u8; 48]);
     out.copy_from_slice(ss.raw_secret_bytes());

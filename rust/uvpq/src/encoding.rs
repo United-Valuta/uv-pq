@@ -127,3 +127,37 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 }
+
+/// Kani proofs (formal/KANI.md). Compiled only under `cargo kani`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The strict decoder never panics and never reads past its input: on any input of up to 12 bytes, any
+    /// sequence of four reads either succeeds within bounds or returns an error, and `end()` is exact.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn reader_is_panic_free_and_bounded() {
+        let len: usize = kani::any();
+        kani::assume(len <= 12);
+        let buf: [u8; 12] = kani::any();
+        let mut r = Reader::new(&buf[..len]);
+        let mut consumed = 0usize;
+        for _ in 0..4 {
+            let before = r.remaining();
+            let op: u8 = kani::any();
+            let _ = match op % 6 {
+                0 => r.u8().is_ok(),
+                1 => r.u16().is_ok(),
+                2 => r.u32().is_ok(),
+                3 => r.short().is_ok(),
+                4 => r.bytes_max(8).is_ok(),
+                _ => r.raw(kani::any::<u8>() as usize % 16).is_ok(),
+            };
+            assert!(r.remaining() <= before);
+            consumed += before - r.remaining();
+        }
+        assert_eq!(consumed + r.remaining(), len);
+        assert_eq!(r.end().is_ok(), r.remaining() == 0);
+    }
+}

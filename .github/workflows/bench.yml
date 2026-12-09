@@ -1,0 +1,35 @@
+# Copy to .github/workflows/bench.yml in the public uv-pq repo (2026-12-09). PERFORMANCE.md.
+# Measured, never claimed: prints medians with the runner's CPU model into the job summary and keeps them
+# as an artifact. Correctness is asserted in the same run. Not a gate on speed.
+name: bench
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '29 4 * * 1' # weekly
+permissions: { contents: read }
+jobs:
+  bench:
+    name: timings (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Runner
+        run: |
+          { echo "### ${{ matrix.os }} @ ${GITHUB_SHA::12}"; echo; echo '```'; lscpu | grep -E 'Model name|Architecture|^CPU\(s\)|Flags' | cut -c1-200; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY" bench.md
+      - name: UV-PQ suites end to end
+        working-directory: rust
+        env: { UVPQ_BENCH_REPS: '25' }
+        shell: bash # -eo pipefail: a failing test fails the step despite the grep
+        run: cargo test --release --locked -p uvpq --test perf -- --nocapture --test-threads=1 2>&1 | grep -E '^\|' | tee -a "$GITHUB_STEP_SUMMARY" ../bench.md
+      - name: Backends - RustCrypto vs libcrux (AVX2/NEON where available)
+        working-directory: rust/difftest-libcrux
+        env: { UVPQ_BENCH_REPS: '300' }
+        shell: bash
+        run: cargo test --release --test bench -- --nocapture --test-threads=1 2>&1 | grep -E '^\||^reps' | tee -a "$GITHUB_STEP_SUMMARY" ../../bench.md
+      - uses: actions/upload-artifact@v4
+        with: { name: bench-${{ matrix.os }}, path: bench.md }

@@ -4,6 +4,13 @@ version = "0.1.0-preview.9"
 edition = "2024"
 license = "Apache-2.0"
 description = "C ABI (and optional JNI) for the UV-PQ v1 Rust core. Not yet externally audited."
+repository = "https://github.com/United-Valuta/uv-pq"
+homepage = "https://unitedvaluta.com/postquantum"
+readme = "../README.md"
+keywords = ["post-quantum", "ml-kem", "ml-dsa", "x-wing", "ffi"]
+categories = ["cryptography"]
+rust-version = "1.85"
+# Release-ready, NOT published: flip to true only after the Founder's "ja" (RELEASE.md).
 publish = false
 
 [lib]
@@ -14,7 +21,7 @@ default = []
 jni = ["dep:jni"]
 
 [dependencies]
-uvpq = { path = "../uvpq" }
+uvpq = { path = "../uvpq", version = "=0.1.0-preview.9" }
 zeroize = "1.9.2"
 jni = { version = "=0.21.1", optional = true, default-features = false }
 

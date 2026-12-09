@@ -67,7 +67,7 @@ fn roundtrip_both_suites_and_implicit_rejection() {
 fn refusals() {
     let mut b = empty();
     let mut ss = [0u8; 32];
-    assert_eq!(unsafe { uvpq_kem_generate_raw(0x0003, &mut b, &mut empty()) }, -4, "unknown suite");
+    assert_eq!(unsafe { uvpq_kem_generate_raw(0x00ff, &mut b, &mut empty()) }, -4, "unknown suite");
     assert_eq!(unsafe { uvpq_kem_generate_raw(0x0101, &mut b, &mut empty()) }, -4, "signature suite is not a KEM");
     let short = [0u8; 31];
     assert_eq!(unsafe { uvpq_kem_generate_derand(0x0001, short.as_ptr(), 31, &mut b) }, -13, "seed must be 32 bytes");

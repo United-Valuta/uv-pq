@@ -57,8 +57,9 @@ pub fn generate_kem_key() -> SecretKey {
 
 /// KEM key for any implemented suite allowed by the default policy.
 pub fn generate_kem_key_suite(suite: u16) -> Result<SecretKey, Error> {
-    Policy::default().require_kem(suite)?;
+    Policy::all_suites().require_kem(suite)?;
     let (sk, pk) = kem_suite::generate(suite)?;
+    crate::selftest::pct_kem(suite, &sk[..], &pk)?;
     Ok(SecretKey {
         kind: KIND::KEM_SECRET_KEY,
         suite,
@@ -79,8 +80,9 @@ pub fn generate_sig_key_for(profile: Profile, root: bool) -> SecretKey {
 }
 
 pub fn generate_sig_key(suite: u16) -> Result<SecretKey, Error> {
-    Policy::default().require_sig(suite)?;
+    Policy::all_suites().require_sig(suite)?;
     let (sk, pk) = sig::generate(suite)?;
+    crate::selftest::pct_sig(suite, &sk, &pk)?;
     Ok(SecretKey { kind: KIND::SIG_SECRET_KEY, suite, key: sk, public_key: mk_public(KIND::SIG_PUBLIC_KEY, suite, pk) })
 }
 
@@ -100,7 +102,7 @@ fn public_size(kind: u8, suite: u16) -> Result<usize, Error> {
     if kind == KIND::KEM_PUBLIC_KEY {
         return kem_suite::public_key_bytes(suite);
     } else if let Some(p) = crate::suites::sig_params(suite) {
-        return Ok(p.pq_public_key_bytes + 32);
+        return Ok(p.pq_public_key_bytes + p.ed_key_bytes());
     }
     Err(Error::Suite(suite))
 }
@@ -183,7 +185,7 @@ pub fn parse_signature<'a>(buf: &'a [u8], policy: &Policy) -> Result<ParsedSigna
     std::str::from_utf8(context).map_err(|_| Error::Decode("invalid UTF-8"))?;
     let signature = r.bytes()?;
     r.end()?;
-    if signature.len() != p.pq_signature_bytes + sig::ED25519_SIG_BYTES {
+    if signature.len() != p.pq_signature_bytes + p.ed_sig_bytes() {
         return Err(Error::Decode("signature length"));
     }
     Ok(ParsedSignature { suite, kid, context, signature })
