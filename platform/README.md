@@ -40,6 +40,7 @@ K = HKDF-SHA-512(DEK, "", "UVPQ-v1-PROTECT-HW\0", 32)
   App Attest, verified server-side where it matters. Not implemented here.
 
 ## Not yet done
-1. FFI bridge: C-ABI callbacks (`uvpq_protect_hw` with wrap/unwrap function pointers), JNI and Swift glue.
+1. FFI bridge: C ABI done (`uvpq_protect_hw` / `uvpq_unprotect_hw` with `uvpq_hw_callbacks`, tested in
+   `rust/uvpq-ffi/tests/ext.rs`); JNI and Swift glue on top of it not yet written.
 2. Device runs on a StrongBox phone, a TEE-only phone and an iPhone; until then: DEVICE_VERIFY_REQUIRED.
-3. TypeScript reference for method 3 (for vector parity).
+3. TypeScript reference: done, with `vectors/uvpq-hwwrap-vectors.json` opened by Rust in CI.
