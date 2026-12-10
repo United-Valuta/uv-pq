@@ -4,6 +4,9 @@
 # - Wycheproof (C2SP, Apache-2.0) ML-KEM / ML-DSA vectors, and NIST ACVP vectors (usnistgov/ACVP-Server,
 #   no LICENSE file, NIST software notice in its README: clone-only, never vendored) for ML-KEM,
 #   ML-DSA and SLH-DSA (SHA2-128s/256s), both fetched at pinned commits.
+# - The FrodoKEM team's full known-answer test file for FrodoKEM-1344-SHAKE (microsoft/PQCrypto-LWEKE, MIT,
+#   salted ISO/IEC 18033-2 Amd 2 variant), all entries, against the FrodoKEM half of KEM suite 0x0004.
+#   Pinned commit, sparse clone of one file, never vendored.
 # - Differential checks of raw ML-KEM / ML-DSA (not the UV-PQ envelope) against liboqs (built from
 #   a pinned tag), Go crypto/mlkem and OpenSSL 3.5 (Node 24 and, if new enough, the runner's CLI).
 # Every job fails on a mismatch. Throwaway random keys only; no secrets.
@@ -35,6 +38,7 @@ env:
   LIBOQS_COMMIT: 5a1a854b0dc9f2141bdc771c555ee60c37950183
   WYCHEPROOF_COMMIT: c0cfeee0654850a5f407628a00381e6e685227cd # C2SP/wycheproof main, 2026-11-29 (Apache-2.0)
   ACVP_COMMIT: c719d09ba78c58c8a2083f0967c23fafb2e088bc # usnistgov/ACVP-Server master, 2026-12-01 "RELEASE/v1.1.0.44"
+  LWEKE_COMMIT: e1edeb3af1fae0d5727683bd2f5465280ec2437a # microsoft/PQCrypto-LWEKE master HEAD, resolved 2026-12-10 (MIT)
 
 jobs:
   crucible:
@@ -123,6 +127,32 @@ jobs:
         run: |
           echo "NIST ACVP usnistgov/ACVP-Server@$ACVP_COMMIT (internalProjection.json per vector set)" | tee -a "$GITHUB_STEP_SUMMARY"
           "$GITHUB_WORKSPACE/rust/target/release/examples/acvp" "$RUNNER_TEMP/acvp/gen-val/json-files" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  frodokem-kat:
+    name: FrodoKEM-1344-SHAKE official KAT (all entries) vs the KEM 0x0004 FrodoKEM component (RustCrypto frodo-kem 0.1.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Fetch PQCkemKAT_43088_shake.rsp at the pinned commit (sparse, not vendored)
+        run: |
+          git init -q "$RUNNER_TEMP/lweke"
+          cd "$RUNNER_TEMP/lweke"
+          git remote add origin https://github.com/microsoft/PQCrypto-LWEKE
+          git sparse-checkout set --no-cone /FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp
+          git fetch -q --depth 1 --filter=blob:none origin "$LWEKE_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$LWEKE_COMMIT"
+          head -1 FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp
+          sha256sum FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --locked --example frodo_kat
+      - name: Run all KAT entries
+        run: |
+          echo "FrodoKEM KAT microsoft/PQCrypto-LWEKE@$LWEKE_COMMIT FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$GITHUB_WORKSPACE/rust/target/release/examples/frodo_kat" "$RUNNER_TEMP/lweke/FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp" | tee -a "$GITHUB_STEP_SUMMARY"
 
   liboqs:
     name: liboqs 0.16.0 <-> Rust core and OpenSSL 3.5 (raw ML-KEM / ML-DSA / SLH-DSA)
