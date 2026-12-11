@@ -1,0 +1,51 @@
+(* UV-PQ KEM 0x0001 (X-Wing combiner), computational model, case "post-quantum half broken" (2026-12-11).
+
+   ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
+
+   Attacker: knows everything about ML-KEM and chooses the ML-KEM shared secret freely, in the challenge and
+   in every decapsulation query. Assumptions: the classical group satisfies Gap Diffie-Hellman (CryptoVerif
+   macros DH_good_group + GDH: a prime-order group; X25519's cofactor and UV-PQ's low-order refusal are not
+   modelled); SHA3-256 is a random oracle. The constant label is omitted.
+
+   The decapsulation oracle refuses the challenge pair (ss_M*, ct_X*). A real oracle refuses the pair
+   (ct_M*, ct_X*). The step between the two is ML-KEM's ciphertext second-preimage resistance (C2PRI):
+   finding ct_M' != ct_M* with Decaps(ct_M') = ss_M* is hard even with the ML-KEM secret key, because it is a
+   property of ML-KEM's hash functions (X-Wing paper, ePrint 2024/039). That step is argued on paper, not
+   machine-checked here. *)
+
+param NH, Nd.
+
+type Z [large, bounded].
+type G [large, bounded].
+type ssm [large, fixed].
+type key [large, fixed].
+type hashkey [fixed].
+
+proba pGDH.
+proba pDistRerandom.
+expand DH_good_group(G, Z, g, exp, exp', mult).
+expand GDH(G, Z, g, exp, exp', mult, pGDH, pDistRerandom).
+expand ROM_hash_large_4(hashkey, ssm, G, G, G, key, H, hashoracle, NH).
+
+query secret k_chall.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    skx <-R Z;
+    pkx: G <- exp(g, skx);
+    return(pkx);
+    ((Ochall(ssm_c: ssm) :=
+        ex <-R Z;
+        ctx_c: G <- exp(g, ex);
+        k_chall: key <- H(hk, ssm_c, exp(pkx, ex), ctx_c, pkx);
+        return(ctx_c))
+     |
+     (foreach id <= Nd do
+        Odec(ssm_d: ssm, ctx_d: G) :=
+          find suchthat defined(ssm_c, ctx_c) && ssm_d = ssm_c && ctx_d = ctx_c then
+            yield
+          else
+            return(H(hk, ssm_d, exp(ctx_d, skx), ctx_d, pkx)))
+     |
+     run hashoracle(hk))

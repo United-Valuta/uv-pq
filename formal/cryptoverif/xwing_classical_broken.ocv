@@ -1,0 +1,52 @@
+(* UV-PQ KEM 0x0001 (X-Wing combiner), computational model, case "classical half broken" (2026-12-11).
+
+   ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
+
+   Attacker: knows everything about the classical half. It chooses ss_X, ct_X and pk_X freely, in the
+   challenge and in every decapsulation query (stronger than a real attacker, who is bound to X25519).
+   Assumptions: ML-KEM is an IND-CCA2 KEM (CryptoVerif macro IND_CCA2_KEM); SHA3-256 is a random oracle.
+   The constant label is omitted (it is the same in every query).
+   Query: the combined shared secret of the challenge is indistinguishable from random, while the attacker
+   may decapsulate every pair (ct_M, ct_X) except the challenge pair. *)
+
+param NH, Nd.
+
+type keyseed [large, fixed].
+type pkey [bounded].
+type skey [bounded].
+type ssm [large, fixed].
+type ctm [bounded].
+type encapoutput [bounded].
+type G [large, bounded].
+type key [large, fixed].
+type hashkey [fixed].
+
+proba Penc.
+proba Pkeycoll.
+proba Pctxtcoll.
+expand IND_CCA2_KEM(keyseed, pkey, skey, ssm, ctm, encapoutput, pkgen, skgen, encap, pair, decap, injbot, Penc, Pkeycoll, Pctxtcoll).
+expand ROM_hash_large_4(hashkey, ssm, G, G, G, key, H, hashoracle, NH).
+
+query secret k_chall.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    ks <-R keyseed;
+    pk <- pkgen(ks);
+    sk <- skgen(ks);
+    return(pk);
+    ((Ochall(ssx_c: G, ctx_c: G, pkx_c: G) :=
+        let pair(ssm_c: ssm, ctm_c: ctm) = encap(pk) in
+        k_chall: key <- H(hk, ssm_c, ssx_c, ctx_c, pkx_c);
+        return(ctm_c))
+     |
+     (foreach id <= Nd do
+        Odec(ctm_d: ctm, ssx_d: G, ctx_d: G, pkx_d: G) :=
+          find suchthat defined(ctm_c, ctx_c) && ctm_d = ctm_c && ctx_d = ctx_c then
+            yield
+          else
+            let injbot(ssm_d: ssm) = decap(ctm_d, sk) in
+            return(H(hk, ssm_d, ssx_d, ctx_d, pkx_d)))
+     |
+     run hashoracle(hk))
