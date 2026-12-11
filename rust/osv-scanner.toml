@@ -1,0 +1,5 @@
+# osv-scanner config for rust/Cargo.lock (2026-12-11). Same exception as rust/deny.toml (EX-005).
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0173"
+ignoreUntil = 2027-06-11
+reason = "EX-005: proc-macro-error2 is unmaintained (no vulnerability); build-time proc-macro under hax-lib, pulled by the formally verified libcrux backends; no runtime code. Re-check at every libcrux upgrade."
