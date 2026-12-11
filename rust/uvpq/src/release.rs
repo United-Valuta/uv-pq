@@ -1027,6 +1027,9 @@ pub struct VerifyArgs<'a> {
     pub product: &'a str,
     pub channel: &'a str,
     pub max_age_days: Option<f64>,
+    /// Smallest root quorum k this verifier accepts; `None` = 1. The CLI (`examples/release_verify.rs`) defaults to 2,
+    /// so a production updater refuses a root set in which one root key alone can certify release keys.
+    pub min_quorum: Option<u64>,
     /// Defaults to the system clock.
     pub now_ms: Option<i64>,
 }
@@ -1087,7 +1090,17 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
             return fail(Exit::Usage, "max-age-days must be a number >= 0");
         }
     }
+    let min_quorum = a.min_quorum.unwrap_or(1);
+    if min_quorum < 1 {
+        return fail(Exit::Usage, "min-quorum must be an integer >= 1");
+    }
     let set = apply_root_updates(parse_root_set(a.root_set)?, a.root_updates)?;
+    if set.k < min_quorum {
+        return fail(
+            Exit::Quorum,
+            format!("root set {} needs only {} of {} roots; this verifier requires at least {min_quorum}", set.version, set.k, set.roots.len()),
+        );
+    }
     let (release_key, issued_at_ms) = verify_chain(&set, a.cert)?;
     if !matches!(verify(&release_key, MANIFEST_CONTEXT, a.manifest, a.signature, &release_policy()), Ok(true)) {
         return fail(Exit::Signature, "manifest signature invalid");

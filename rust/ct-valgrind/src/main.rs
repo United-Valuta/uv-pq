@@ -10,7 +10,8 @@
 //! declassified), X25519, P-384 ECDH, Ed25519 signing, AES-256-GCM encryption AND decryption (valid and
 //! forged tag: the tag comparison must not branch on the key or plaintext), HKDF-SHA-512, SHA3-256 (the
 //! X-Wing and ML-KEM-1024+P-384 combiners hash both shared secrets) and the `subtle` equality UV-PQ uses
-//! for key-commitment checks. `uvpq-ct-valgrind mldsa` runs ML-DSA-65 signing (informational, see below).
+//! for key-commitment checks. `uvpq-ct-valgrind mldsa` runs ML-DSA-65 signing (informational, see below);
+//! `uvpq-ct-valgrind frodo` runs FrodoKEM-1344-SHAKE decapsulation (KEM 0x0004, informational, see `frodo`).
 //! The full map of secret paths and how each is covered: SIDE_CHANNELS.md.
 //! What is NOT covered here and why:
 //! - ML-DSA signing: the FIPS 204 rejection loop branches on secret-dependent values by design (how many
@@ -28,7 +29,9 @@ use std::mem::size_of_val;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::Aes256Gcm;
 use ed25519_dalek::{Signer as _, SigningKey};
+use frodo_kem::{Algorithm, Ciphertext};
 use hkdf::Hkdf;
+use rand_core::{TryCryptoRng, TryRng};
 use ml_kem::{Decapsulate, DecapsulationKey1024, DecapsulationKey768, KeyExport, Seed, B32};
 use sha2::Sha512;
 use sha3::{Digest as _, Sha3_256};
@@ -282,6 +285,75 @@ fn mldsa() {
     check("ML-DSA-65 sign (expanded key tainted, informational)", sig == reference);
 }
 
+/// Hands a fixed byte string to FrodoKEM KeyGen as its randomness (as rust/uvpq/src/frodo1344_mlkem1024_p384.rs).
+struct SeedRng<'a> {
+    buf: &'a [u8],
+    at: usize,
+}
+
+impl SeedRng<'_> {
+    fn take(&mut self, dst: &mut [u8]) {
+        let end = self.at + dst.len();
+        assert!(end <= self.buf.len(), "FrodoKEM KeyGen read more randomness than expected");
+        dst.copy_from_slice(&self.buf[self.at..end]);
+        self.at = end;
+    }
+}
+
+impl TryRng for SeedRng<'_> {
+    type Error = core::convert::Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let mut b = [0u8; 4];
+        self.take(&mut b);
+        Ok(u32::from_le_bytes(b))
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut b = [0u8; 8];
+        self.take(&mut b);
+        Ok(u64::from_le_bytes(b))
+    }
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        self.take(dst);
+        Ok(())
+    }
+}
+
+impl TryCryptoRng for SeedRng<'_> {}
+
+/// FrodoKEM-1344-SHAKE decapsulation (the FrodoKEM half of KEM suite 0x0004), valid and modified ciphertext
+/// (NOT in the default run; `uvpq-ct-valgrind frodo`, informational until a first clean CI run).
+/// Secret key layout (frodo-kem hazmat::DecryptionKeyRef, FrodoKEM spec): s (32, the implicit-rejection value)
+/// || pk = seedA || b (21 520, public) || S^T (21 504, secret) || pkh (32, = SHAKE256(pk), public). s and S^T are
+/// tainted, pk and pkh declassified. Expected: no report. Decapsulation re-encrypts and compares c' with c, then
+/// selects k' or s: both must be branch-free on the comparison result (it depends on S). A report in the
+/// comparison/selection is a finding for frodo-kem; reports in the matrix multiplication or sampling likewise.
+/// Not covered: KeyGen (derives the public b from S by design).
+fn frodo() {
+    const FRODO: Algorithm = Algorithm::FrodoKem1344Shake;
+    let randomness = det_bytes::<112>(23); // s || seedSE || z
+    let mut rng = SeedRng { buf: &randomness, at: 0 };
+    let (ek, dk) = FRODO.generate_keypair(&mut rng);
+    assert_eq!(rng.at, 112, "FrodoKEM KeyGen randomness");
+    let (ct, ss_enc) = FRODO.encapsulate(&ek, det_bytes::<32>(24), det_bytes::<64>(25)).expect("encapsulate");
+    let mut bad = ct.value().to_vec();
+    bad[5] ^= 1; // inside c1: implicit rejection path
+    let bad = Ciphertext::from_bytes(FRODO, &bad).expect("ciphertext length");
+    let (sk, pk) = (dk.value(), ek.value());
+    assert_eq!(sk.len(), 32 + pk.len() + 21_504 + 32, "FrodoKEM-1344 secret key length");
+    assert!(&sk[32..32 + pk.len()] == pk, "FrodoKEM secret key layout s || pk || S^T || pkh");
+    secret(sk);
+    public(&sk[32..32 + pk.len()]);
+    public(&sk[sk.len() - 32..]);
+    let (ss, mu) = FRODO.decapsulate(&dk, &ct).expect("decapsulate");
+    public(ss.value());
+    public(&mu[..]);
+    check("FrodoKEM-1344-SHAKE decapsulate (s, S^T tainted, informational)", ss.value() == ss_enc.value());
+    let (ss_bad, mu_bad) = FRODO.decapsulate(&dk, &bad).expect("decapsulate");
+    public(ss_bad.value());
+    public(&mu_bad[..]);
+    check("FrodoKEM-1344-SHAKE decapsulate (implicit rejection)", ss_bad.value() != ss_enc.value());
+}
+
 /// Negative control: branches on a secret byte. memcheck MUST report this.
 fn leak() {
     let s = det_bytes::<32>(13);
@@ -303,6 +375,7 @@ fn main() {
         Some("leak") => leak(),
         Some("slh") => slh(),
         Some("mldsa") => mldsa(),
+        Some("frodo") => frodo(),
         Some("aesgcm-open") => aesgcm_open(),
         _ => run_all(),
     }

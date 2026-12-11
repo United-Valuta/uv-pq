@@ -7,6 +7,7 @@
 #   rejected/accepted outcome); outside-in taint cannot separate that from a leak.
 # - SLH-DSA signing (`uvpq-ct-valgrind slh` reproduces it): hypertree roots are public but computed from sk_seed,
 #   so the WOTS+ chain lengths look tainted. Needs declassification inside the library.
+# - FrodoKEM-1344-SHAKE decapsulation (`uvpq-ct-valgrind frodo`, KEM 0x0004): informational until a first clean run.
 [package]
 name = "uvpq-ct-valgrind"
 version = "0.0.0"
@@ -28,6 +29,9 @@ slh-dsa = "=0.2.0"
 ml-dsa = "=0.1.2"
 sha3 = "=0.12.0"
 subtle = "2.6.1"
+# `frodo` mode only (KEM 0x0004's FrodoKEM half), same pins as rust/uvpq.
+frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std"] }
+rand_core = "=0.10.1"
 
 [build-dependencies]
 cc = "1"

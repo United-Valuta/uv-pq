@@ -23,6 +23,9 @@ pub const KEM_XWING: u16 = 0x0001;
 pub const KEM_MLKEM1024_P384: u16 = 0x0002;
 /// Pure ML-KEM-1024 (FIPS 203, category 5), no classical component: CNSA 2.0 end state. Opt-in only.
 pub const KEM_MLKEM1024: u16 = 0x0003;
+/// FRODO1344-MLKEM1024-P384: FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2, unstructured LWE) + suite 0x0002, UK
+/// framework of draft-irtf-cfrg-hybrid-kems-12. A second PQ anchor from different mathematics. Opt-in only.
+pub const KEM_FRODO1344_MLKEM1024_P384: u16 = 0x0004;
 pub const SIG_MLDSA65_ED25519: u16 = 0x0101;
 pub const SIG_MLDSA87_ED25519: u16 = 0x0102;
 pub const SIG_SLHDSA128S_ED25519: u16 = 0x0103;
@@ -110,8 +113,9 @@ impl Default for Policy {
 impl Policy {
     /// Category-5 policy (R-07): only ML-KEM-1024 + P-384, ML-DSA-87 + Ed25519 and
     /// SLH-DSA-SHA2-256s + Ed25519; same as `CAT5_POLICY` in the TypeScript reference.
+    /// Since 2026-12-09 it also accepts KEM 0x0004 (FrodoKEM-1344 + ML-KEM-1024 + P-384, all category 5).
     pub fn cat5() -> Self {
-        Self { kem: vec![KEM_MLKEM1024_P384], sig: vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519], aead: vec![AEAD_AES256GCM] }
+        Self { kem: vec![KEM_MLKEM1024_P384, KEM_FRODO1344_MLKEM1024_P384], sig: vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519], aead: vec![AEAD_AES256GCM] }
     }
     /// CNSA 2.0 end-state policy (pure PQ): only ML-KEM-1024 (0x0003), ML-DSA-87 (0x0105) and AES-256-GCM;
     /// hybrid and classical suites are refused. Opt-in; the default stays hybrid. Same as `CNSA2_POLICY` in TS.
@@ -119,16 +123,23 @@ impl Policy {
     pub fn cnsa2() -> Self {
         Self { kem: vec![KEM_MLKEM1024], sig: vec![SIG_MLDSA87], aead: vec![AEAD_AES256GCM] }
     }
+    /// Diverse-mathematics policy: only KEM 0x0004 (FrodoKEM-1344 + ML-KEM-1024 + P-384), signatures
+    /// ML-DSA-87 + Ed25519 (0x0102) and the hash-based SLH-DSA-SHA2-256s + Ed25519 (0x0104), AES-256-GCM.
+    /// For data that must stay confidential even if module lattices (ML-KEM) fall. Rust only: the TS reference names suite `0x0004` but refuses it (SPEC §3.3), so there is no TS policy constant.
+    pub fn diverse_pq() -> Self {
+        Self { kem: vec![KEM_FRODO1344_MLKEM1024_P384], sig: vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519], aead: vec![AEAD_AES256GCM] }
+    }
     /// Every suite this library implements (hybrid and pure). Only for places where the CALLER chooses the
     /// suite (key generation, sealing to a recipient's key); decoding and verifying use the caller's policy.
     pub fn all_suites() -> Self {
         let mut p = Self::default();
         p.kem.push(KEM_MLKEM1024);
+        p.kem.push(KEM_FRODO1344_MLKEM1024_P384);
         p.sig.push(SIG_MLDSA87);
         p
     }
     pub fn require_kem(&self, id: u16) -> Result<(), Error> {
-        if id != KEM_XWING && id != KEM_MLKEM1024_P384 && id != KEM_MLKEM1024 {
+        if id != KEM_XWING && id != KEM_MLKEM1024_P384 && id != KEM_MLKEM1024 && id != KEM_FRODO1344_MLKEM1024_P384 {
             return Err(Error::Suite(id));
         }
         if !self.kem.contains(&id) {
@@ -168,6 +179,9 @@ pub enum Profile {
     LongLived,
     /// Pure PQ, CNSA 2.0 end state: KEM 0x0003 ML-KEM-1024, SIG 0x0105 ML-DSA-87. Verify with `Policy::cnsa2()`.
     PurePq,
+    /// Diverse mathematics for long-lived confidentiality: KEM 0x0004 (FrodoKEM-1344 + ML-KEM-1024 + P-384),
+    /// SIG 0x0102, roots 0x0104 (hash-based SLH-DSA). Verify with `Policy::diverse_pq()`. Large keys (23 KB).
+    DiversePq,
 }
 
 impl Profile {
@@ -176,6 +190,7 @@ impl Profile {
             Profile::Interactive => KEM_XWING,
             Profile::LongLived => KEM_MLKEM1024_P384,
             Profile::PurePq => KEM_MLKEM1024,
+            Profile::DiversePq => KEM_FRODO1344_MLKEM1024_P384,
         }
     }
     pub const fn sig_suite(self) -> u16 {
@@ -183,6 +198,7 @@ impl Profile {
             Profile::Interactive => SIG_MLDSA65_ED25519,
             Profile::LongLived => SIG_MLDSA87_ED25519,
             Profile::PurePq => SIG_MLDSA87,
+            Profile::DiversePq => SIG_MLDSA87_ED25519,
         }
     }
     /// Signature suite for roots of trust under this profile (roots belong in `LongLived`).
@@ -191,6 +207,7 @@ impl Profile {
             Profile::Interactive => SIG_MLDSA65_ED25519,
             Profile::LongLived => SIG_SLHDSA256S_ED25519,
             Profile::PurePq => SIG_MLDSA87,
+            Profile::DiversePq => SIG_SLHDSA256S_ED25519,
         }
     }
 }

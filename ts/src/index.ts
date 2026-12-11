@@ -28,10 +28,13 @@ export {
 } from './composite.ts';
 export type { CompositeAlgorithm, CompositeKeyPair } from './composite.ts';
 export {
-  GENESIS, MEDIA_CONTEXT, TOOL_CALL_CONTEXT, link, mediaManifest, signMedia, signToolCall, toolCall, verifyMedia, verifyToolCall, verifyToolCallChain,
+  CHECKPOINT_CONTEXT, GENESIS, MEDIA_CONTEXT, TOOL_CALL_CONTEXT, checkpointsConsistent, link, mediaManifest, signCheckpoint, signMedia, signToolCall, toolCall,
+  verifyCheckpoint, verifyCheckpointChain, verifyMedia, verifyToolCall, verifyToolCallChain,
+  WALLET_INTENT_CONTEXT, WALLET_INTENT_MAX_WINDOW_MS, intentPayloadHash, signWalletIntent, verifyWalletIntent,
 } from './provenance.ts';
-export type { MediaManifest, ToolCall } from './provenance.ts';
+export type { LogCheckpoint, MediaManifest, ToolCall, WalletIntent, WalletIntentExpect } from './provenance.ts';
 export {
+  PQ_TLS_CIPHERSUITES,
   PQ_TLS_CLASSICAL_FALLBACK, PQ_TLS_HYBRID_GROUPS, TLS_BINDING_CONTEXT, assertPqTls, checkPqTls, pqTlsClientOptions, pqTlsGroups, pqTlsInfo,
   pqTlsServerOptions, signTlsBinding, verifyTlsBinding,
 } from './tls.ts';

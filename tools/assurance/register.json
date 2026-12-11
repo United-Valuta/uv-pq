@@ -1,0 +1,383 @@
+{
+  "version": "2026.12.2",
+  "asOf": "2026-12-10",
+  "note": "Security-assumption register of the United Valuta Cryptography Assurance Lab. Facts only; every value cites a source id from sources.json. Speculation lives in feed/entries.json with label SPECULATIVE, never here. 'category' is the NIST security category CLAIMED by the official specification, not a UV measurement.",
+  "families": [
+    {
+      "id": "fam-ml-kem",
+      "name": "ML-KEM (FIPS 203)",
+      "kind": "KEM",
+      "assumption": "Module Learning With Errors (MLWE) over the ring Z_q[X]/(X^256+1), q = 3329: structured (module) lattice.",
+      "standardisation": {
+        "status": "FINAL",
+        "document": "FIPS 203",
+        "date": "2024-08-13",
+        "src": "src-fips203"
+      },
+      "uvUse": "IN_USE: X-Wing 0x0001 (ML-KEM-768), 0x0002 / 0x0003 / 0x0004 (ML-KEM-1024)",
+      "watch": "Structured-lattice quantum algorithm (CIRG statement 1, 2026-11-30): far above 2^1000 quantum operations against ML-KEM-512, no classical improvement, expected to be improved. Trend signal, not a break.",
+      "watchSrc": [
+        "src-cirg-1"
+      ]
+    },
+    {
+      "id": "fam-ml-dsa",
+      "name": "ML-DSA (FIPS 204)",
+      "kind": "SIG",
+      "assumption": "MLWE (key recovery) and Module-SIS / SelfTargetMSIS (forgery) over Z_q[X]/(X^256+1), q = 8380417; Fiat-Shamir with aborts.",
+      "standardisation": {
+        "status": "FINAL",
+        "document": "FIPS 204",
+        "date": "2024-08-13",
+        "src": "src-fips204"
+      },
+      "uvUse": "IN_USE: 0x0101 (ML-DSA-65 + Ed25519), 0x0102 (ML-DSA-87 + Ed25519), 0x0105 (ML-DSA-87 pure)",
+      "watch": "Same structured-lattice signal as ML-KEM. Practical 2026 results are physical side channels on implementations (ePrint 2026/1904, 2026/056), not the assumption.",
+      "watchSrc": [
+        "src-cirg-1",
+        "src-eprint-2026-1904",
+        "src-eprint-2026-056"
+      ]
+    },
+    {
+      "id": "fam-fn-dsa",
+      "name": "FN-DSA (Falcon, future FIPS 206)",
+      "kind": "SIG",
+      "assumption": "NTRU lattices (short integer solution over NTRU modules), GPV hash-and-sign with fast Fourier sampling: structured lattice.",
+      "standardisation": {
+        "status": "NO_DRAFT",
+        "document": "FIPS 206 (planned)",
+        "date": "2026-09-28",
+        "src": "src-fips206-plan",
+        "detail": "No Initial Public Draft as of 2026-12-09; 2026-09-28 plan: one fixed-point signing procedure."
+      },
+      "uvUse": "NOT_USED (watch list only; UV-PQ reserves no suite id until an IPD exists)",
+      "watch": "Same lattice family as ML-DSA, so it adds no assumption diversity. Floating-point signing has a known side-channel history; FIPS 206 plans fixed point.",
+      "watchSrc": [
+        "src-fips206-plan"
+      ]
+    },
+    {
+      "id": "fam-hqc",
+      "name": "HQC (future FIPS 207)",
+      "kind": "KEM",
+      "assumption": "Decoding random quasi-cyclic codes in the Hamming metric (QCSD with parity, 2-DQCSD-P / 3-DQCSD-PT in v5.1): code-based, not lattice.",
+      "standardisation": {
+        "status": "SELECTED_NO_DRAFT",
+        "document": "NIST IR 8545 selection; FIPS 207 not yet published",
+        "date": "2025-03-11",
+        "src": "src-nist-hqc-selection",
+        "detail": "NIST page 2026-12-09: 'selected for ongoing standardization', no draft (src-nist-pqc-status-20261209). Latest team spec v5.1, 2026-11-09 (src-hqc-v51)."
+      },
+      "uvUse": "CANDIDATE: preferred non-lattice KEM once a FIPS 207 draft exists (UV-PQ research §7 rejected it for now for lack of a draft)",
+      "watch": "Track FIPS 207 IPD, key format (seed-only private key reported, UNVERIFIED), and whether v5.1 parameters equal the FIPS draft.",
+      "watchSrc": [
+        "src-nist-pqc-status-20261209",
+        "src-hqc-v51"
+      ]
+    },
+    {
+      "id": "fam-mceliece",
+      "name": "Classic McEliece",
+      "kind": "KEM",
+      "assumption": "Decoding random-looking binary Goppa codes (McEliece 1978): code-based, the oldest unbroken public-key assumption still in use.",
+      "standardisation": {
+        "status": "NOT_NIST; ISO track",
+        "document": "NIST round 4 ended without selection; ISO/IEC work item",
+        "date": "2026-10-01",
+        "src": "src-bsi-mceliece-20261001",
+        "detail": "BSI 2026-10-01: do not use in new developments for now (no attack paper named). liboqs 0.17.0 disables it by default citing BSI (src-liboqs-0170)."
+      },
+      "uvUse": "REJECTED_FOR_NOW (BSI advice 2026-10-01; public keys of hundreds of KB to ~1 MB)",
+      "watch": "BSI TR-02102 revision planned early 2027 (secondary, UNVERIFIED); reason for the BSI advice not stated.",
+      "watchSrc": [
+        "src-bsi-mceliece-20261001",
+        "src-liboqs-0170",
+        "src-bsi-tr02102"
+      ]
+    },
+    {
+      "id": "fam-frodokem",
+      "name": "FrodoKEM",
+      "kind": "KEM",
+      "assumption": "Plain (unstructured) Learning With Errors over Z_q^{n x n}: lattice, but without ring/module structure.",
+      "standardisation": {
+        "status": "ISO (secondary confirmation)",
+        "document": "ISO/IEC 18033-2 Amd 2 (FrodoKEM-976/-1344)",
+        "date": "2026-06",
+        "src": "src-iso-frodo",
+        "detail": "Not a NIST standard. BSI names it next to ML-KEM; ANSSI cites it as a conservative alternative (ANSSI PDF not read)."
+      },
+      "uvUse": "IN_USE (SOURCE_READY): 0x0004 FRODO1344-MLKEM1024-P384, Rust only, not yet compiled in CI",
+      "watch": "CIRG 2026-11-30: no quantum improvement on unstructured lattices. Implementation (RustCrypto frodo-kem =0.1.0) has no independent audit.",
+      "watchSrc": [
+        "src-cirg-1"
+      ]
+    },
+    {
+      "id": "fam-slh-dsa",
+      "name": "SLH-DSA (FIPS 205, SPHINCS+)",
+      "kind": "SIG",
+      "assumption": "Properties of the underlying hash function only (second-preimage / PRF / target-collision resistance of SHA-2 or SHAKE).",
+      "standardisation": {
+        "status": "FINAL",
+        "document": "FIPS 205",
+        "date": "2024-08-13",
+        "src": "src-fips205"
+      },
+      "uvUse": "IN_USE: 0x0103 (SLH-DSA-SHA2-128s + Ed25519), 0x0104 (SLH-DSA-SHA2-256s + Ed25519, roots of trust)",
+      "watch": "Fault attacks on implementations (tree grafting, Rowhammer) are the practical concern; UV-PQ Rust signs twice and compares.",
+      "watchSrc": [
+        "src-fips205"
+      ]
+    },
+    {
+      "id": "fam-aes-256",
+      "name": "AES-256 (GCM)",
+      "kind": "AEAD",
+      "assumption": "AES-256 behaves as a pseudorandom permutation; GCM security also needs unique nonces. Grover gives at most a square-root speed-up, which the NIST category system already prices in: category 5 is defined by the cost of AES-256 key search.",
+      "standardisation": {
+        "status": "FINAL",
+        "document": "FIPS 197; SP 800-38D (GCM)",
+        "date": "2023-05-09",
+        "src": "src-fips197"
+      },
+      "uvUse": "IN_USE: AEAD 0x0201 AES-256-GCM STREAM; UV-PQ TLS profile offers only TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256",
+      "watch": "2026-07-28 AI-found attack on 7 of 10 rounds of AES-128 (vendor report, not replicated, still impractical); does not reach full AES or AES-256.",
+      "watchSrc": [
+        "src-anthropic-hawk"
+      ]
+    },
+    {
+      "id": "fam-sha2-sha3",
+      "name": "SHA-2 and SHA-3 / SHAKE",
+      "kind": "HASH",
+      "assumption": "Collision, preimage and second-preimage resistance of SHA-256/384/512 (Merkle-Damgard) and SHA3/SHAKE (Keccak sponge).",
+      "standardisation": {
+        "status": "FINAL",
+        "document": "FIPS 180-4 (SHA-2), FIPS 202 (SHA-3)",
+        "date": "2015-08",
+        "src": "src-fips180-4"
+      },
+      "uvUse": "IN_USE: HKDF-SHA-512, SHA3-256 combiners (X-Wing, C2PRI), SHAKE inside ML-KEM/ML-DSA/FrodoKEM-SHAKE, SHA-2 inside SLH-DSA-SHA2",
+      "watch": "No 2026 result found against full SHA-2/SHA-3. Note: collision strength is half the output length (SHA3-256: 128-bit collisions), so 256-bit outputs are used where only preimage/PRF strength is needed.",
+      "watchSrc": [
+        "src-fips202",
+        "src-sp800-57"
+      ]
+    },
+    {
+      "id": "fam-classical-ecc",
+      "name": "Classical public-key (ECC: X25519, P-384, Ed25519; also RSA where used)",
+      "kind": "CLASSICAL",
+      "assumption": "Elliptic-curve discrete logarithm. Broken by Shor's algorithm on a large fault-tolerant quantum computer; kept only as the classical half of hybrids.",
+      "standardisation": {
+        "status": "FINAL, scheduled for deprecation",
+        "document": "NIST IR 8547 final",
+        "date": "2026-10-27",
+        "src": "src-nist-ir8547",
+        "detail": "Quantum-vulnerable public-key algorithms deprecated after 2030, disallowed after 2035; hybrids accommodated in FIPS 140 when combined with an approved scheme."
+      },
+      "uvUse": "IN_USE as classical half of every hybrid suite; never the only protection",
+      "watch": "Under pressure since 2026-12-02 (details not public; ECC named only by an unconfirmed report). Inside UV-PQ hybrids this does not break confidentiality or signatures while the PQ half holds (KEM combiner: secure if either part holds; hybrid signatures: both must verify). Classical-ONLY uses elsewhere in UV are the exposure.",
+      "watchSrc": [
+        "src-nist-ir8547",
+        "src-us-joint-20261202",
+        "src-anthropic-openai-20261205"
+      ],
+      "pressure": {
+        "status": "UNDER_PRESSURE",
+        "since": "2026-12-02",
+        "detail": "Details not public. US joint statement (2026-12-02) and Anthropic/OpenAI (2026-12-05): AI-assisted discoveries affect some cryptography in use, not the NIST PQ standards, no algorithm named. The claim that it is ECC is UNCONFIRMED (anonymous NYT report, 2026-12-08).",
+        "src": [
+          "src-us-joint-20261202",
+          "src-anthropic-openai-20261205",
+          "src-nyt-ecc-20261208"
+        ]
+      }
+    }
+  ],
+  "components": {
+    "ML-KEM-768": {
+      "family": "fam-ml-kem",
+      "pq": true,
+      "category": 3,
+      "src": "src-fips203"
+    },
+    "ML-KEM-1024": {
+      "family": "fam-ml-kem",
+      "pq": true,
+      "category": 5,
+      "src": "src-fips203"
+    },
+    "ML-DSA-65": {
+      "family": "fam-ml-dsa",
+      "pq": true,
+      "category": 3,
+      "src": "src-fips204"
+    },
+    "ML-DSA-87": {
+      "family": "fam-ml-dsa",
+      "pq": true,
+      "category": 5,
+      "src": "src-fips204"
+    },
+    "SLH-DSA-SHA2-128s": {
+      "family": "fam-slh-dsa",
+      "pq": true,
+      "category": 1,
+      "src": "src-fips205"
+    },
+    "SLH-DSA-SHA2-256s": {
+      "family": "fam-slh-dsa",
+      "pq": true,
+      "category": 5,
+      "src": "src-fips205"
+    },
+    "FrodoKEM-1344-SHAKE": {
+      "family": "fam-frodokem",
+      "pq": true,
+      "category": 5,
+      "src": "src-frodo-2021"
+    },
+    "AES-256-GCM": {
+      "family": "fam-aes-256",
+      "pq": true,
+      "category": 5,
+      "src": "src-fips197",
+      "note": "Category 5 is defined by AES-256 key search, so AES-256 is the reference point (src-nist-cfp-categories, page not re-read)."
+    },
+    "X25519": {
+      "family": "fam-classical-ecc",
+      "pq": false,
+      "category": 0
+    },
+    "P-384": {
+      "family": "fam-classical-ecc",
+      "pq": false,
+      "category": 0
+    },
+    "Ed25519": {
+      "family": "fam-classical-ecc",
+      "pq": false,
+      "category": 0
+    }
+  },
+  "uvpqSuites": {
+    "0x0001": {
+      "name": "UVPQ-KEM-XWING",
+      "role": "kem",
+      "components": [
+        "ML-KEM-768",
+        "X25519"
+      ]
+    },
+    "0x0002": {
+      "name": "UVPQ-KEM-MLKEM1024-P384",
+      "role": "kem",
+      "components": [
+        "ML-KEM-1024",
+        "P-384"
+      ]
+    },
+    "0x0003": {
+      "name": "UVPQ-KEM-MLKEM1024",
+      "role": "kem",
+      "components": [
+        "ML-KEM-1024"
+      ]
+    },
+    "0x0004": {
+      "name": "UVPQ-KEM-FRODO1344-MLKEM1024-P384",
+      "role": "kem",
+      "components": [
+        "FrodoKEM-1344-SHAKE",
+        "ML-KEM-1024",
+        "P-384"
+      ]
+    },
+    "0x0101": {
+      "name": "UVPQ-SIG-MLDSA65-ED25519",
+      "role": "sig",
+      "components": [
+        "ML-DSA-65",
+        "Ed25519"
+      ]
+    },
+    "0x0102": {
+      "name": "UVPQ-SIG-MLDSA87-ED25519",
+      "role": "sig",
+      "components": [
+        "ML-DSA-87",
+        "Ed25519"
+      ]
+    },
+    "0x0103": {
+      "name": "UVPQ-SIG-SLHDSA128S-ED25519",
+      "role": "sig",
+      "components": [
+        "SLH-DSA-SHA2-128s",
+        "Ed25519"
+      ]
+    },
+    "0x0104": {
+      "name": "UVPQ-SIG-SLHDSA256S-ED25519",
+      "role": "sig",
+      "components": [
+        "SLH-DSA-SHA2-256s",
+        "Ed25519"
+      ]
+    },
+    "0x0105": {
+      "name": "UVPQ-SIG-MLDSA87",
+      "role": "sig",
+      "components": [
+        "ML-DSA-87"
+      ]
+    },
+    "0x0201": {
+      "name": "UVPQ-AEAD-AES256GCM-STREAM64K",
+      "role": "aead",
+      "components": [
+        "AES-256-GCM"
+      ]
+    }
+  },
+  "categoryRule": "A suite's post-quantum category is the MINIMUM claimed category over its post-quantum components (conservative: a combination is never rated above its weakest PQ part). Classical components are ignored. A suite with no PQ component has category 0.",
+  "policyRequirements": {
+    "note": "Named UV-PQ policies and profiles that MUST contain only category-5 suites. Every name must be found in the UV-PQ source, otherwise the gate fails (fail closed). DEFAULT_POLICY / Policy::default() and INTERACTIVE are deliberately NOT listed: they allow category 1 and 3 by design and are reported for information only.",
+    "minCategory": 5,
+    "ts": [
+      "CAT5_POLICY",
+      "CNSA2_POLICY",
+      "PROFILE:LONG_LIVED",
+      "PROFILE:PURE_PQ"
+    ],
+    "rust": [
+      "cat5",
+      "cnsa2",
+      {
+        "name": "diverse_pq",
+        "ifDefined": "0x0004"
+      },
+      "PROFILE:LongLived",
+      "PROFILE:PurePq",
+      {
+        "name": "PROFILE:DiversePq",
+        "ifDefined": "0x0004"
+      },
+      "root_policy",
+      "release_policy"
+    ],
+    "informational": {
+      "ts": [
+        "DEFAULT_POLICY",
+        "PROFILE:INTERACTIVE"
+      ],
+      "rust": [
+        "default",
+        "PROFILE:Interactive"
+      ]
+    }
+  }
+}

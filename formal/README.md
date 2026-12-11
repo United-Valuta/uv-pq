@@ -80,6 +80,23 @@ Q1: an installed manifest was published by UV. Q2: an accepted root-set update w
 | `release_two_roots_compromised` (sanity) | two root keys (a quorum) | **false** | **false** |
 | `release_no_distinct` (sanity) | one root key, updater skips the distinctness check | **false** | **false** |
 
+**KEM combiner coverage (added 2026-12-10).** Which KEM suite is modelled where. All rows: secrecy against an
+active attacker who also has chosen-ciphertext access to the recipient.
+
+| Suite | Combiner | Model | Scenarios (expected result) |
+|---|---|---|---|
+| `0x0001` X-Wing | `SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)` | `envelope_v2.pvl`: `comb(ssM, ssX, ctX, pkX)` is exactly this input shape (Kani `xwing_combine_preimage_matches_draft` pins the bytes) | `classical_broken` (true), `pq_broken` (true), `all_broken` (false) |
+| `0x0002` MLKEM1024-P384 | CG/C2PRI: `SHA3-256(ss_PQ ‖ ss_T ‖ ct_T ‖ ek_T ‖ label)` | `envelope_v2.pvl`, same `comb` symbol: the input shape is identical (ct_PQ not bound, as in X-Wing), the "X" component stands for P-384 | same three scenarios |
+| `0x0003` ML-KEM-1024 | none (ss straight into the envelope KDF) | `pure_kem.pvl` | `pure_mlkem_intact` (true true), `pure_mlkem_broken` (sanity: false false, no classical backup, threat A4) |
+| `0x0004` FrodoKEM-1344 + `0x0002` | UK universal: `SHA3-256(ss_F ‖ ss_T ‖ ct_F ‖ ct_T ‖ ek_F ‖ ek_T ‖ label)` | `diverse_kem.pvl`: `combU`, with `0x0002` modelled as one KEM "T" | `diverse_frodo_broken` (true true), `diverse_t_broken` (true true: ML-KEM-1024 and P-384 both gone, FrodoKEM alone keeps the DEK secret), `diverse_all_broken` (sanity: false false) |
+
+The `pure_kem` and `diverse_kem` queries are, in order, secrecy of the DEK and secrecy of the payload; the DEK is
+a private constant there (secrecy does not depend on its freshness). Signatures are left out of these two models.
+The symbolic model treats each KEM as ideal, so it cannot tell the C2PRI combiner (which leaves `ct_PQ` out) from
+the universal one (which binds both ciphertexts and keys): that difference is a computational IND-CCA argument
+(hybrid-kems-12 §5.4/§5.5), not a symbolic one. What the models do show is that every hybrid suite keeps the DEK
+secret when any single component is broken, and that the sanity rows fail as they must.
+
 Limits, stated plainly:
 - Symbolic model: primitives are perfect black boxes. It says nothing about the strength of
   ML-KEM, X25519 or ML-DSA themselves, about side channels or about implementation bugs.

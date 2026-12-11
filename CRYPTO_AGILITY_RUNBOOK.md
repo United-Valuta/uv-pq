@@ -45,3 +45,14 @@ the new key; after it the old key is history (decrypt-only / verify-only for obj
 * Rewrap keeps the envelope version; moving v1 envelopes to v2 needs open + seal.
 * A new algorithm (e.g. a future HQC or FN-DSA suite) is a code change plus a new suite id, not a runbook step.
   It enters through a release, then this runbook moves data to it.
+
+## E. Watch items (2026-12-10)
+
+* **SHA-2 and hash-based signatures (unreviewed claim).** A pqc-forum post of 2026-11-20 claims SHA-2 herding attacks
+  against LMS/XMSS. Nobody has reviewed it, and whether it touches SLH-DSA-SHA2 (`0x0103`, `0x0104`) is unknown.
+  Nothing changes now. Fallback if a reviewed result affects SLH-DSA-SHA2: a new root suite with SLH-DSA-SHAKE-256s
+  (FIPS 205, same security category) + Ed25519, under a new suite id (code change + release, not implemented today),
+  then procedure C for the release roots (the k-of-n root set re-pins through a quorum-signed root-set update).
+* **NIST deprecation timeline.** NIST said on 2026-12-04 that it will publish a revised, more aggressive deprecation
+  timeline for quantum-vulnerable algorithms. When it appears, re-date the classical-only items in UV's ECC response
+  plan (internal) against it.

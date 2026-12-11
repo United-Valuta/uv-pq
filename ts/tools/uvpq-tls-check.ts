@@ -18,7 +18,7 @@ const port = Number(m[2] ?? 443);
 try {
   const ca = opt('--ca');
   const i = await checkPqTls(host, port, { servername: opt('--servername'), ca: ca ? readFileSync(ca) : undefined, timeoutMs: Number(opt('--timeout') ?? 10_000) });
-  console.log(`${host}:${port}  ${i.protocol ?? '?'}  group=${i.group ?? 'unknown'}  hybrid=${i.hybrid ? 'yes' : 'no'}`);
+  console.log(`${host}:${port}  ${i.protocol ?? '?'}  group=${i.group ?? 'unknown'}  hybrid=${i.hybrid ? 'yes' : 'no'}  cipher=${i.cipher ?? 'unknown'}`);
   process.exit(i.hybrid && i.protocol === 'TLSv1.3' ? 0 : 1);
 } catch (e) {
   console.error(`${host}:${port}  error: ${(e as Error).message}`);

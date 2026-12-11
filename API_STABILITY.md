@@ -9,7 +9,7 @@ is made visible.
 | Layer | Rule | Enforced by |
 |---|---|---|
 | **Wire format** (keys, envelopes, signatures, protected keys, rotation statements, streams) | An object written by any preview stays readable by every later release. A format change gets a new version byte or suite id; existing bytes never change meaning. | `vectors/*.json`, checked by TS, Rust, Dart, JVM, WASM, Python, Go and Swift tests |
-| **Suite ids** (0x0001–0x0003 KEM, 0x0101–0x0105 SIG) | Never reused, never redefined. A retired suite keeps its id and is refused by policy, not reassigned. | `SPEC.md` §3, vectors |
+| **Suite ids** (0x0001–0x0004 KEM, 0x0101–0x0105 SIG) | Never reused, never redefined. A retired suite keeps its id and is refused by policy, not reassigned. | `SPEC.md` §3, vectors |
 | **Context strings and labels** | Never changed for an existing suite or object kind. | vectors, `formal/` |
 | **Error codes** | The set below only grows. A code never changes meaning. | `ts/test/api-surface.test.ts` |
 | **Default policy** | Only gets stricter between releases (a suite can leave the default, never silently enter it). Pure PQ is opt-in through `CNSA2_POLICY`. | `ts/test/pure-pq.test.ts`, `agility.test.ts` |

@@ -1,0 +1,11 @@
+{
+  "format": "uv-release-state/1",
+  "certIssuedAtMs": "1800000000000",
+  "rootSetVersion": 1,
+  "channels": {
+    "stable": {
+      "sequence": 1,
+      "manifestSha256": "01d13134e00c44fa698c141f7860fac2c2951ca485686697c1878fd05f5533c7"
+    }
+  }
+}

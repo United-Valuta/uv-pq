@@ -2,7 +2,7 @@
 //! so updaters without Node can check a UV release and CI can compare both verdicts case by case.
 //!   cargo run --release --example release_verify -- verify --roots roots.json [--root-update u.uvpqrs ...]
 //!     --cert release-key.uvpqrk --manifest release.json [--sig release.json.uvpqsig] --dir <artifacts>
-//!     --state <state.json> --product P --channel C [--max-age-days D]
+//!     --state <state.json> --product P --channel C [--max-age-days D] [--min-quorum Q (default 2)]
 //! Exit codes 0-12: see uvpq::release::Exit and DEVELOPER_GUIDE "Release and update signing".
 
 use std::collections::HashMap;
@@ -78,9 +78,17 @@ fn run(argv: Vec<String>) -> (Exit, String) {
         let product = req(&m, "product")?.to_string();
         let channel = req(&m, "channel")?.to_string();
         let max = opt(&m, "max-age-days")?.map(max_age);
-        Ok((roots, updates, cert, manifest, sig, dir, state, product, channel, max))
+        // CLI default 2, as in the TS tool: one root key alone must not certify release keys outside a LAB
+        let min_quorum = match opt(&m, "min-quorum")? {
+            None => 2,
+            Some(q) if (1..=3).contains(&q.len()) && q.bytes().all(|c| c.is_ascii_digit()) && !q.starts_with('0') => {
+                q.parse::<u64>().map_err(|e| format!("--min-quorum: {e}"))?
+            }
+            Some(q) => return Err(format!("min-quorum must be an integer >= 1, got {q:?}")),
+        };
+        Ok((roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum))
     })();
-    let (roots, updates, cert, manifest, sig, dir, state, product, channel, max) = match inputs {
+    let (roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum) = match inputs {
         Ok(v) => v,
         Err(e) => return usage(e),
     };
@@ -96,6 +104,7 @@ fn run(argv: Vec<String>) -> (Exit, String) {
         product: &product,
         channel: &channel,
         max_age_days: max,
+        min_quorum: Some(min_quorum),
         now_ms: None,
     });
     (v.exit, v.message)

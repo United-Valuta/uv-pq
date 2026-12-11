@@ -202,3 +202,34 @@ contacting anyone. FOUNDER = needs a decision, money, an approval to download/pu
 | 7 | Standards references in SPEC | Open; this report is the reference until then. |
 | 8 | ML-DSA signing timing evidence | **Written**: `uvpq-ct-valgrind mldsa` (informational, logs kept), not yet run (SIDE_CHANNELS.md). |
 | 9 | FN-DSA / HQC watch list | No code, by design. |
+
+## 7. Second round, same day: "different mathematics" (claims checked against primary sources)
+
+A research report received on 2026-12-09 asked for a second post-quantum anchor from different mathematics, the
+highest security levels, 256-bit symmetric keys, SLH-DSA for long-lived signatures, the 2026 ML-DSA side-channel
+attacks as regression cases, and algorithm ids in every format. Its claims were checked against the primary
+sources before anything went into code or docs. Pages read on 2026-12-09:
+
+| Claim | Primary source | Verdict |
+|---|---|---|
+| CIRG statement 1 (30 Nov 2026): a quantum algorithm against some Ring/Module-LWE problems; for ML-KEM-512 / ML-DSA-44 the cost is far above 2^1000 quantum operations (a scale illustration, not a security level); no classical improvement; no improvement on unstructured lattices; "reasonable to expect that the attack will be improved"; recommends continuing the transition, the highest security level each application can support, hybrids of different mathematical foundations, agile systems, and standardising more diverse designs | https://cirg.org/statements/1/ (Cryptography Incident Review Group) | Confirmed |
+| HAWK key recovery by an AI model: HAWK-256 cost from about 2^64 to a demonstrated 2^38, about 60 hours, about US$100k; a 7-of-10-round AES-128 attack that remains impractical | https://anthropic.com/research/discovering-cryptographic-weaknesses (28 Jul 2026) | Confirmed (source is the vendor; HAWK withdrawal is the independent signal) |
+| First-order masked ML-DSA key recovery with at most 90 traces; ML-DSA-87 in 4 traces | ePrint 2026/1904, Zhao et al., "When Module Lattice Leaks: Horizontal Fusion Attacks on ML-DSA Implementation", ACM CCS 2026 | Confirmed (lab power traces on a target device; the 4-trace result is against the implementation without masking) |
+| Hedged (randomised) ML-DSA signing gives no side-channel protection in that scenario | ePrint 2026/056, "Rejection Matters", IEEE DATE 2026 (Cortex-M4 power traces) | Confirmed |
+| HQC standard (FIPS 207) | NIST PQC project page, updated 9 Dec 2026 | No draft published; "selected for ongoing standardization" |
+| FrodoKEM standardised by ISO in June 2026 (ISO/IEC 18033-2 Amd 2), FrodoKEM-976 and -1344 (AES and SHAKE), not -640 | draft-longa-cfrg-frodokem-security-considerations (IETF I-D, June 2026); RustCrypto `frodo-kem` README cites the same amendment | Confirmed via two secondary sources; the ISO catalogue page was not read |
+| BSI (1 Oct 2026): do not use Classic McEliece in new developments for now; prefer ML-KEM and FrodoKEM; HQC to be recommended once standardised | BSI press release `Classic-McEliece_261001` (German) | Confirmed; the release names no specific attack paper |
+| NCSC: hash-based signatures (SLH-DSA, LMS, XMSS) fit firmware and software signing | https://www.ncsc.gov.uk/whitepaper/next-steps-preparing-for-post-quantum-cryptography | Confirmed |
+| ANSSI names FrodoKEM as a conservative alternative | ANSSI follow-up position paper (2023) | Not verified here: the PDF text could not be read; only cited by the IETF I-D |
+| CNSA 2.0 details (AES-256 for all levels, ML-KEM-1024, ML-DSA-87, SHA-384/512, LMS/XMSS) | NSA CNSA 2.0 FAQ | Not re-read (HTTP 403); unchanged from earlier rounds |
+
+What UV-PQ did with it (same day, committed locally):
+
+| # | Action | State |
+|---|---|---|
+| 1 | Second PQ anchor from different mathematics | KEM `0x0004` FRODO1344-MLKEM1024-P384 (SPEC §3.3): FrodoKEM-1344-SHAKE + MLKEM1024-P384 under the UK universal combiner. Chosen over HQC (no FIPS draft yet) and Classic McEliece (BSI advice of 1 Oct 2026). Rust only; FrodoKEM component pinned to the official KAT 0. **Source written, not yet compiled or run** (CI runs on the public repository; this round is local only). |
+| 2 | CNSA profiles as the preferred choice where performance allows | Already present: `PURE_PQ` / `CNSA2_POLICY` (ML-KEM-1024 + ML-DSA-87) and `CAT5_POLICY`; `CAT5_POLICY` now also accepts `0x0004` in Rust. |
+| 3 | SLH-DSA for long-lived signatures | Already the root suite of `LONG_LIVED` (`0x0104`) and now of `DIVERSE_PQ`; release signing uses SLH-DSA roots. Release verification accepts only `0x0104` (SLH-DSA-SHA2-256s + Ed25519). `0x0103` (SLH-DSA-SHA2-128s, category 1) stays in the default policy for compatibility; new long-lived roots should use `0x0104`. |
+| 4 | 256-bit symmetric, hashes ≥ 256 bit | Payload and key wrapping were already AES-256-GCM only, KDF HKDF-SHA-512, combiners SHA3-256. Gap found and closed: the UV-PQ TLS profile allowed OpenSSL's `TLS_AES_128_GCM_SHA256`; it now offers only `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256`, and `assertPqTls` refuses other suites (tested with real handshakes). Key ids are 16 bytes of SHA3-256: an identifier, not an authenticator (the key itself is bound into the KDF and signatures). |
+| 5 | ML-DSA side-channel attacks of 2026 as regression cases, fault tests | The two papers are physical power-analysis attacks on a device; a software test cannot reproduce them. Recorded as a threat residual (THREAT_MODEL.md, physical side channels) with what would test them (a trace-collection lab on target hardware). Already in place: deterministic ML-DSA signing is not used as a side-channel defence, ML-DSA signing is logged informationally under ct-valgrind, and verify-after-sign is the existing fault countermeasure. |
+| 6 | Algorithm ids in every format | Holds: every UV-PQ object carries version + suite ids (keys, envelopes per stanza and AEAD, signatures, rotation statements, release manifests and provenance statements via their signature objects). The KMS container (`UVPQKMS\x01`) carries a format version, not an algorithm id: the wrap algorithm is the KMS provider's (only symmetric 256-bit keys are accepted), and the protected key inside carries its own suite id. |

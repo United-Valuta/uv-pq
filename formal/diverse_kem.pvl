@@ -1,0 +1,61 @@
+(* UV-PQ KEM suite 0x0004 UVPQ-KEM-FRODO1344-MLKEM1024-P384 (SPEC.md §3.3) inside the envelope (SPEC.md §6):
+   symbolic (Dolev-Yao) model for ProVerif. Added 2026-12-10. Scope and limits: see README.md in this folder.
+
+   UK framework of draft-irtf-cfrg-hybrid-kems-12 §5.4 with two KEM components:
+     "F" = FrodoKEM-1344-SHAKE (unstructured LWE),
+     "T" = UV-PQ suite 0x0002 MLKEM1024-P384, modelled here as ONE KEM (its own CG/C2PRI combiner of
+           ML-KEM-1024 and P-384 is the abstraction already checked by envelope_v2.pvl).
+   Universal combiner: ss = SHA3-256(ss_F || ss_T || ct_F || ct_T || ek_F || ek_T || Label)
+   (rust/uvpq/src/frodo1344_mlkem1024_p384.rs, fn combine); the label is a constant and is folded into combU.
+   The wrap key is kdfW(ss, coreHash) and the payload key kdfP(DEK, coreHash), as in envelope_v2.pvl.
+   A "broken" component is modelled by giving the attacker its secret key. Queries: secrecy of the DEK and
+   of the payload. Signatures are left out: their hybrid argument is in envelope_v2.pvl. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+(* KEMs: ct = ctF(pk, r); only the holder of sk recovers ss(r) from ct. *)
+fun pkF(skey): pkey.
+fun pkT(skey): pkey.
+fun ctF(pkey, bitstring): bitstring.
+fun ctT(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decF(k, ctF(pkF(k), r)) = ss(r).
+reduc forall k: skey, r: bitstring; decT(k, ctT(pkT(k), r)) = ss(r).
+
+(* Universal combiner (ss_F, ss_T, ct_F, ct_T, ek_F, ek_T), KDFs (domain-separated), hash, AEAD. *)
+fun combU(bitstring, bitstring, bitstring, bitstring, pkey, pkey): bitstring.
+fun kdfW(bitstring, bitstring): bitstring.
+fun kdfP(bitstring, bitstring): bitstring.
+fun h(bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+free ctxLabel: bitstring.
+free secretDek: bitstring [private].
+free secretMsg: bitstring [private].
+
+event Accept(bitstring).
+
+query attacker(secretDek).
+query attacker(secretMsg).
+
+let Sender(pf: pkey, pt: pkey) =
+  new salt: bitstring; new rF: bitstring; new rT: bitstring;
+  let core = (ctxLabel, salt) in
+  let hc = h(core) in
+  let cf = ctF(pf, rF) in
+  let ct = ctT(pt, rT) in
+  let w = senc(secretDek, kdfW(combU(ss(rF), ss(rT), cf, ct, pf, pt), hc)) in
+  let pl = senc(secretMsg, kdfP(secretDek, hc)) in
+  out(c, (core, cf, ct, w, pl)).
+
+(* The receiver decapsulates anything the attacker sends (chosen-ciphertext access). *)
+let Receiver(kF: skey, kT: skey) =
+  in(c, (core: bitstring, cf: bitstring, ct: bitstring, w: bitstring, pl: bitstring));
+  let hc = h(core) in
+  let dek = sdec(w, kdfW(combU(decF(kF, cf), decT(kT, ct), cf, ct, pkF(kF), pkT(kT)), hc)) in
+  let m = sdec(pl, kdfP(dek, hc)) in
+  event Accept(m).

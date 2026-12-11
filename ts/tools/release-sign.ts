@@ -33,7 +33,7 @@
 //        --cert release-key.uvpqrk --product P --version V --channel C --sequence N --dir <artifacts> --out release.json
 //        writes release.json and release.json.uvpqsig; signs every regular file under --dir (recursively)
 //   verify  --roots roots.json [--root-update u.uvpqrs ...] --cert release-key.uvpqrk --manifest release.json
-//        [--sig release.json.uvpqsig] --dir <artifacts> --state <state.json> --product P --channel C [--max-age-days D]
+//        [--sig release.json.uvpqsig] --dir <artifacts> --state <state.json> --product P --channel C [--max-age-days D] [--min-quorum Q (default 2)]
 //
 // verify exit codes (stable; updaters switch on them; the Rust verifier rust/uvpq/src/release.rs returns the same):
 //   0 OK            everything verified; state advanced to this sequence
@@ -558,6 +558,11 @@ export interface VerifyArgs {
   product: string;
   channel: string;
   maxAgeDays?: number;
+  /**
+   * Smallest root quorum k this verifier accepts (default 1). The CLI defaults to 2, so a production updater refuses
+   * a root set where a single root key can certify release keys; `--min-quorum 1` is for LAB sets only.
+   */
+  minQuorum?: number;
   nowMs?: number;
 }
 export interface VerifyResult { exit: ExitCode; message: string; manifest?: Manifest }
@@ -570,7 +575,10 @@ export interface VerifyResult { exit: ExitCode; message: string; manifest?: Mani
 export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
   try {
     if (a.maxAgeDays !== undefined && !(Number.isFinite(a.maxAgeDays) && a.maxAgeDays >= 0)) fail(Exit.USAGE, 'max-age-days must be a number >= 0');
+    const minQuorum = a.minQuorum ?? 1;
+    if (!Number.isSafeInteger(minQuorum) || minQuorum < 1) fail(Exit.USAGE, 'min-quorum must be an integer >= 1');
     const set = applyRootUpdates(parseRootSet(a.rootSet), a.rootUpdates ?? []);
+    if (set.k < minQuorum) fail(Exit.QUORUM, `root set ${set.version} needs only ${set.k} of ${set.roots.length} roots; this verifier requires at least ${minQuorum}`);
     const { releaseKey, issuedAtMs } = verifyChain(set, a.cert);
     let ok = false;
     try {
@@ -750,6 +758,7 @@ async function main(argv: string[]): Promise<number> {
     case 'verify': {
       const manifestPath = req(m, 'manifest');
       const maxAge = opt(m, 'max-age-days');
+      const minQ = opt(m, 'min-quorum');
       const r = await verifyRelease({
         rootSet: readFileSync(req(m, 'roots')),
         rootUpdates: all(m, 'root-update').map((p) => readFileSync(p)),
@@ -762,6 +771,8 @@ async function main(argv: string[]): Promise<number> {
         channel: req(m, 'channel'),
         // plain decimal only ("90", "0.5"); anything else is a usage error, in both implementations
         maxAgeDays: maxAge === undefined ? undefined : (/^\d{1,9}(\.\d{1,9})?$/.test(maxAge) ? Number(maxAge) : NaN),
+        // CLI default 2: a single root key must not be able to certify release keys outside a LAB
+        minQuorum: minQ === undefined ? 2 : (/^[1-9]\d{0,2}$/.test(minQ) ? Number(minQ) : NaN),
       });
       (r.exit === Exit.OK ? console.log : console.error)(r.message);
       return r.exit;

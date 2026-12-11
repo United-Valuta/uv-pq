@@ -12,6 +12,12 @@
 //!   10. Envelope v2 open: key commitment wrong in the first vs the last byte. The DEK is wrapped
 //!       correctly for the recipient (as an attacker with write access can do), so open() unwraps
 //!       it and both classes are refused at the commitment comparison (attack-lab F-01).
+//!   11. KEM 0x0004 (FRODO1344-MLKEM1024-P384) decaps: valid vs FrodoKEM-invalid ciphertext, same key
+//!       (FrodoKEM implicit rejection: re-encryption check and key selection must not branch on the result).
+//!   12. INFO, never fails: hybrid ML-DSA-65+Ed25519 signing of two fixed messages, same key. ML-DSA's
+//!       rejection loop (FIPS 204) takes a message-dependent, PUBLIC number of attempts: permitted variable
+//!       time, so a large t here is expected and printed for the record only.
+//!   13. `primitives::ct_eq` (subtle) on 1024 bytes: equal vs first byte differs (no early exit).
 //!
 //! Classes 5 and 9 (two secret keys): decapsulation from a 32-byte seed re-runs ML-KEM KeyGen,
 //! which expands the matrix A from the PUBLIC seed rho by rejection sampling (FIPS 203 Alg. 7).
@@ -24,8 +30,8 @@ use shake::{ExtendableOutput, Shake128, Update};
 use std::hint::black_box;
 use std::time::Instant;
 use uvpq::encoding::Writer;
-use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, hkdf, random, sha3_256};
-use uvpq::{kem, kem_suite, open, seal, sig, Error, OpenOptions, Policy, SealOptions, SecretKey, KEM_MLKEM1024_P384, SIG_MLDSA65_ED25519};
+use uvpq::primitives::{aes_gcm_open, aes_gcm_seal, ct_eq, hkdf, random, sha3_256};
+use uvpq::{kem, kem_suite, open, seal, sig, Error, OpenOptions, Policy, SealOptions, SecretKey, KEM_FRODO1344_MLKEM1024_P384, KEM_MLKEM1024_P384, SIG_MLDSA65_ED25519};
 
 /// SHAKE128 blocks (168 B) SampleNTT consumes to expand the k x k matrix A from public `rho`
 /// (FIPS 203 Alg. 7: XOF(rho || j || i), 3 bytes -> two 12-bit candidates, accept if < q).
@@ -102,7 +108,7 @@ fn trim(mut x: Vec<f64>) -> Vec<f64> {
     x
 }
 
-fn measure(name: &str, n: usize, mut a: impl FnMut(), mut b: impl FnMut()) -> bool {
+fn tstat(n: usize, mut a: impl FnMut(), mut b: impl FnMut()) -> f64 {
     let (mut ta, mut tb) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for _ in 0..n {
         let first_a = random::<1>()[0] & 1 == 0; // interleave in random order
@@ -113,10 +119,20 @@ fn measure(name: &str, n: usize, mut a: impl FnMut(), mut b: impl FnMut()) -> bo
             if which == 0 { ta.push(dt) } else { tb.push(dt) }
         }
     }
-    let t = welch(&trim(ta), &trim(tb));
+    welch(&trim(ta), &trim(tb))
+}
+
+fn measure(name: &str, n: usize, a: impl FnMut(), b: impl FnMut()) -> bool {
+    let t = tstat(n, a, b);
     let ok = t.abs() <= 10.0;
     println!("{} t={:>7.2}  {name}", if ok { "ok         " } else { "INVESTIGATE" }, t);
     ok
+}
+
+/// Same measurement for a class whose timing difference is public and permitted: printed, never fails.
+fn info(name: &str, n: usize, a: impl FnMut(), b: impl FnMut()) {
+    let t = tstat(n, a, b);
+    println!("INFO        t={:>7.2}  {name} (informational, does not fail)", t);
 }
 
 fn main() {
@@ -228,5 +244,33 @@ fn main() {
     all &= measure("envelope v2 open: key commitment wrong in first vs last byte", n / 3,
         || { black_box(open(black_box(&c_first), &o).is_err()); },
         || { black_box(open(black_box(&c_last), &o).is_err()); });
+
+    // 11. Every 0x0004 decapsulation re-runs FrodoKEM KeyGen from the seed (matrix A from the PUBLIC seedA):
+    // same key in both classes, so that cost is identical. ~10-30 ms per call: fewer samples.
+    let s4 = KEM_FRODO1344_MLKEM1024_P384;
+    let (k4, p4) = kem_suite::generate(s4).unwrap();
+    let (ss4, c4) = kem_suite::encapsulate(s4, &p4).unwrap();
+    let mut c4bad = c4.clone();
+    c4bad[5] ^= 1; // inside the FrodoKEM-1344 ciphertext (c1): implicit rejection path
+    assert_eq!(*kem_suite::decapsulate(s4, &c4, &k4[..]).unwrap(), *ss4);
+    assert_ne!(*kem_suite::decapsulate(s4, &c4bad, &k4[..]).unwrap(), *ss4);
+    all &= measure("KEM 0x0004 decaps valid vs FrodoKEM-invalid ciphertext", (n / 20).max(50),
+        || { black_box(kem_suite::decapsulate(s4, black_box(&c4), &k4[..]).unwrap()); },
+        || { black_box(kem_suite::decapsulate(s4, black_box(&c4bad), &k4[..]).unwrap()); });
+
+    // 12. Informational: ML-DSA signing time depends on the (public) number of rejection-loop attempts.
+    info("hybrid ML-DSA-65+Ed25519 signing, two fixed messages, same key", n / 3,
+        || { black_box(sig::sign(SIG_MLDSA65_ED25519, &ssk, b"ct", black_box(b"message class A")).unwrap()); },
+        || { black_box(sig::sign(SIG_MLDSA65_ED25519, &ssk, b"ct", black_box(b"message class B")).unwrap()); });
+
+    // 13. The comparison UV-PQ uses for key commitments, tags it checks itself, and kids.
+    let eq_a = vec![0x5au8; 1024];
+    let eq_b = eq_a.clone();
+    let mut eq_d = eq_a.clone();
+    eq_d[0] ^= 1;
+    assert!(ct_eq(&eq_a, &eq_b) && !ct_eq(&eq_a, &eq_d));
+    all &= measure("primitives::ct_eq (subtle), 1024 bytes: equal vs first byte differs", n * 4,
+        || { black_box(ct_eq(black_box(&eq_a), black_box(&eq_b))); },
+        || { black_box(ct_eq(black_box(&eq_a), black_box(&eq_d))); });
     println!("{}", if all { "no gross timing differences found (indicative only)" } else { "at least one check needs investigation" });
 }

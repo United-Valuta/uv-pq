@@ -37,6 +37,13 @@ export const KemSuite = {
    * Opt-in only (`CNSA2_POLICY`, Profile.PURE_PQ); NOT in DEFAULT_POLICY. Hybrid stays the default.
    */
   MLKEM1024: 0x0003,
+  /**
+   * FRODO1344-MLKEM1024-P384: FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2, unstructured LWE) + suite 0x0002, UK
+   * framework of draft-irtf-cfrg-hybrid-kems-12. A second post-quantum anchor from different mathematics.
+   * Implemented in the Rust crate only (`Policy::diverse_pq()`); this TypeScript reference refuses it with SUITE
+   * because OpenSSL 3.5 does not ship FrodoKEM and UV-PQ has not selected a JavaScript implementation.
+   */
+  FRODO1344_MLKEM1024_P384: 0x0004,
 } as const;
 
 /** Signature suites (hybrid: BOTH component signatures must verify). */
@@ -202,6 +209,9 @@ export function profileSuites(profile: ProfileId): ProfileSuites {
 }
 
 export function requireKem(policy: Policy, id: number): void {
+  if (id === KemSuite.FRODO1344_MLKEM1024_P384) {
+    throw new UvPqError('SUITE', 'KEM suite 0x4 (FrodoKEM-1344 + ML-KEM-1024 + P-384) is implemented in the Rust crate only');
+  }
   if (!KEM_NAMES.has(id)) throw new UvPqError('SUITE', `unknown/unsupported KEM suite 0x${id.toString(16)}`);
   if (!policy.kem.includes(id)) throw new UvPqError('POLICY', `KEM suite 0x${id.toString(16)} not allowed`);
 }

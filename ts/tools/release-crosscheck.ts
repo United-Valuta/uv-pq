@@ -38,6 +38,7 @@ try {
   tool('keygen', '--role', 'release', '--out', p('rel'), ...pass);
   tool('rootset', '--version', '1', '--k', '2', '--root', p('r1.pk'), '--root', p('r2.pk'), '--root', p('r3.pk'), '--out', p('roots.json'));
   tool('rootset', '--version', '1', '--k', '1', '--root', p('r4.pk'), '--out', p('wrong-roots.json'));
+  tool('rootset', '--version', '1', '--k', '1', '--root', p('r1.pk'), '--out', p('lab-roots.json'));
   tool('rootset', '--version', '2', '--k', '2', '--root', p('r2.pk'), '--root', p('r3.pk'), '--root', p('r4.pk'), '--out', p('roots-v2.json'));
   tool('rootset-update', '--set', p('roots-v2.json'), '--out', p('upd-req.uvpqrs'));
   tool('certify', '--in', p('upd-req.uvpqrs'), '--root-key', p('r1.uvpqkey'), ...rootPass, '--out', p('upd-1.uvpqrs'));
@@ -107,6 +108,10 @@ try {
     { name: 'corrupt state file', expect: Exit.USAGE, args: base, state: '{"format":"uv-release-state/1"' },
     { name: 'max-age not a number', expect: Exit.USAGE, args: { ...base, 'max-age-days': 'soon' } },
     { name: 'missing --product', expect: Exit.USAGE, args: { ...base, product: [] } },
+    { name: 'single-root set refused by the default min quorum 2', expect: Exit.QUORUM, args: { ...base, roots: p('lab-roots.json') } },
+    { name: 'single-root set accepted with --min-quorum 1 (LAB)', expect: Exit.OK, args: { ...base, roots: p('lab-roots.json'), cert: p('c-r1.uvpqrk'), 'min-quorum': '1' } },
+    { name: '2-of-3 set refused by --min-quorum 3', expect: Exit.QUORUM, args: { ...base, 'min-quorum': '3' } },
+    { name: 'min-quorum 0 is a usage error', expect: Exit.USAGE, args: { ...base, 'min-quorum': '0' } },
   ];
 
   console.log('\nverdicts (TS | Rust | expected):');

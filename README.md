@@ -46,6 +46,8 @@ All four pass the same vectors and open each other's objects.
 Vectors: `vectors/` — X-Wing draft-11 KAT, MLKEM1024-P384 KAT (concrete-hybrid-kems-04 B.3), liboqs 0.16.0 cross-check, UV-PQ v1 interop vectors.
 Two profiles: `LONG_LIVED` (ML-KEM-1024 + P-384, ML-DSA-87) for data at rest, backups, mail store, cloud objects,
 rotation statements and identity keys; `INTERACTIVE` (X-Wing, ML-DSA-65) for sessions and messages (SPEC §3.1).
+Opt-in: `PURE_PQ` (CNSA 2.0 algorithms) and, in Rust, `DIVERSE_PQ` (KEM `0x0004`: FrodoKEM-1344 + ML-KEM-1024 + P-384,
+a second post-quantum anchor from different mathematics; SPEC §3.3).
 `vectors/uvpq-v1-vectors.json` contains **test-only** keys derived from public labels; never use them for real data.
 
 ```

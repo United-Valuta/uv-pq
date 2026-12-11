@@ -147,6 +147,22 @@ test('a single-root set (k = 1, n = 1) still works (LAB only)', async () => {
   assert.equal((await verifyRelease(args(r, freshState(), { rootSet: lab, cert: withSigs([sigB]) }))).exit, Exit.QUORUM);
 });
 
+test('minimum quorum: a verifier can refuse root sets with a smaller k (CLI default 2)', async () => {
+  const r = await release1();
+  const lab = encodeRootSet({ version: 1, k: 1, roots: [rootA.publicKey] });
+  const single = await verifyRelease(args(r, freshState(), { rootSet: lab, cert: withSigs([sigA]), minQuorum: 2 }));
+  assert.equal(single.exit, Exit.QUORUM);
+  assert.match(single.message, /needs only 1 of 1 roots; this verifier requires at least 2/);
+  assert.equal((await verifyRelease(args(r, freshState(), { minQuorum: 2 }))).exit, Exit.OK, '2 of 3 meets 2');
+  assert.equal((await verifyRelease(args(r, freshState(), { minQuorum: 3 }))).exit, Exit.QUORUM, '2 of 3 does not meet 3');
+  for (const bad of [0, -1, 1.5, Number.NaN]) assert.equal((await verifyRelease(args(r, freshState(), { minQuorum: bad }))).exit, Exit.USAGE);
+  // a root-set update that lowers k to 1 (signed by the old quorum) is refused by a min-quorum-2 verifier
+  const lowered = encodeRootSet({ version: 2, k: 1, roots: [rootA.publicKey] });
+  const upd = signRootSetUpdate(lowered, [rootA, rootB]);
+  const viaUpdate = await verifyRelease(args(r, freshState(), { rootUpdates: [upd], cert: withSigs([sigA]), minQuorum: 2 }));
+  assert.equal(viaUpdate.exit, Exit.QUORUM);
+});
+
 test('malformed root sets and statements are refused (exit 3)', async () => {
   const r = await release1();
   const s = JSON.parse(set1.toString());
@@ -321,6 +337,8 @@ test('CLI: keygen, rootset, certify + co-sign + merge (2 of 3), sign, verify exi
   let v = verify('release-key.uvpqrk');
   assert.equal(v.status, Exit.OK, v.stderr);
   assert.equal(verify('release-key.uvpqrk').status, Exit.NOT_NEWER);
+  assert.equal(verify('release-key.uvpqrk', '--min-quorum', '3').status, Exit.QUORUM, '2-of-3 set below --min-quorum 3');
+  assert.equal(verify('release-key.uvpqrk', '--min-quorum', '0').status, Exit.USAGE);
   rmSync(join(d, 'state.json'));
   assert.equal(verify('release-key.uvpqrk', '--max-age-days', 'soon').status, Exit.USAGE);
   writeFileSync(join(dir, 'bin', 'uv'), 'binarY');

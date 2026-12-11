@@ -672,7 +672,10 @@ mod proofs {
 
     /// Mirror of `write_payload`'s control flow over sizes (same CHUNK, same lookahead rule, same nonces).
     fn writer_plan(len: usize) -> Vec<Rec> {
-        let mut out = Vec::new();
+        // Capacity for the longest plan (5 records at len = 4 CHUNK + 1) plus one appended record: no reallocation
+        // path for the solver. stream_extension_detected was killed on CI (2026-12-09, 25M variables) on the
+        // symbolic grow path of Vec::push.
+        let mut out = Vec::with_capacity(6);
         let mut remaining = len;
         let mut n = remaining.min(CHUNK);
         remaining -= n;

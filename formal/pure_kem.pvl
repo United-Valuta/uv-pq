@@ -1,0 +1,47 @@
+(* UV-PQ KEM suite 0x0003 UVPQ-KEM-MLKEM1024 (pure ML-KEM-1024, SPEC.md §3.0) inside the envelope (SPEC.md §6):
+   symbolic (Dolev-Yao) model for ProVerif. Added 2026-12-10. Scope and limits: see README.md in this folder.
+
+   No combiner: the FIPS 203 shared secret goes straight into the envelope KDF, kdfW(ss_M, coreHash)
+   (the real KDF also binds suite id and kid). The model exists to state the trade-off of §3.0 precisely:
+   with ML-KEM intact the DEK is secret; with ML-KEM broken there is no classical backup (threat A4). *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun pkM(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+
+fun kdfW(bitstring, bitstring): bitstring.
+fun kdfP(bitstring, bitstring): bitstring.
+fun h(bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+free ctxLabel: bitstring.
+free secretDek: bitstring [private].
+free secretMsg: bitstring [private].
+
+event Accept(bitstring).
+
+query attacker(secretDek).
+query attacker(secretMsg).
+
+let Sender(pm: pkey) =
+  new salt: bitstring; new rM: bitstring;
+  let core = (ctxLabel, salt) in
+  let hc = h(core) in
+  let cm = ctM(pm, rM) in
+  let w = senc(secretDek, kdfW(ss(rM), hc)) in
+  let pl = senc(secretMsg, kdfP(secretDek, hc)) in
+  out(c, (core, cm, w, pl)).
+
+let Receiver(kM: skey) =
+  in(c, (core: bitstring, cm: bitstring, w: bitstring, pl: bitstring));
+  let hc = h(core) in
+  let dek = sdec(w, kdfW(decM(kM, cm), hc)) in
+  let m = sdec(pl, kdfP(dek, hc)) in
+  event Accept(m).

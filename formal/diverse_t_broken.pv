@@ -1,0 +1,8 @@
+(* Suite 0x0004 model, scenario: the 0x0002 component broken (ML-KEM-1024 AND P-384, e.g. a module-lattice
+   break plus a quantum computer). Expected: see README.md. *)
+process
+  new kF: skey; new kT: skey;
+  out(c, (pkF(kF), pkT(kT)));
+  ( out(c, kT)
+  | !Sender(pkF(kF), pkT(kT))
+  | !Receiver(kF, kT) )

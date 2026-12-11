@@ -74,3 +74,38 @@ path = "fuzz_targets/diff_mldsa.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "release_parse"
+path = "fuzz_targets/release_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "provenance_verify"
+path = "fuzz_targets/provenance_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_stream"
+path = "fuzz_targets/open_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kem_frodo"
+path = "fuzz_targets/kem_frodo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_rotation"
+path = "fuzz_targets/verify_rotation.rs"
+test = false
+doc = false
+bench = false

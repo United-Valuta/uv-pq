@@ -11,12 +11,15 @@
 //   33 slh-dsa-sha2-128s pk, 34 msg, 35 ctx, 36 sig | 37 slh-dsa-sha2-256s pk, 38 msg, 39 ctx, 40 sig
 //   41 ed25519 seed, 42 pk, 43 msg, 44 sig
 //   45 x25519 sk, 46 peer pk, 47 shared | 48 p-384 scalar(48), 49 peer point(97, SEC1 uncompressed), 50 shared x(48)
+//   51 ml-kem-768 implicit-rejection key for record 17 with its first byte flipped | 52 the same for ml-kem-1024 (record 21)
+//      (added 2026-12-09: without them the z half of the seed is never exercised)
 import * as nc from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { OID, curvePrivate, exportRawPublic, exportRawSlhPrivate, rawPublic, seedPrivate } from '../src/primitives.ts';
 
 const recs: Buffer[] = [];
+const rejections: Buffer[] = [];
 const put = (...b: Uint8Array[]) => b.forEach((x) => recs.push(Buffer.from(x)));
 const fixed = (label: string, n: number) => nc.createHash('shake256', { outputLength: n }).update(`UV-PQ self-test ${label}`).digest();
 const msg = Buffer.from('UV-PQ power-on self-test message');
@@ -43,6 +46,9 @@ for (const [oid, ekLen, label] of [[OID.MLKEM768, 1184, 'ml-kem-768'], [OID.MLKE
   const { sharedKey, ciphertext } = nc.encapsulate(rawPublic(oid, ek));
   if (!nc.decapsulate(dk, ciphertext).equals(Buffer.from(sharedKey))) throw new Error(`${label} self-check`);
   put(seed, ek, ciphertext, sharedKey);
+  const bad = Buffer.from(ciphertext);
+  bad[0] ^= 1;
+  rejections.push(Buffer.from(nc.decapsulate(dk, bad)));
 }
 
 // ML-DSA: keygen from xi, verification of an OpenSSL-made signature (FIPS 204 context = ctx)
@@ -80,6 +86,8 @@ const pb = nc.createECDH('secp384r1');
 pb.generateKeys();
 const peer = pb.getPublicKey(null, 'uncompressed');
 put(scalar, peer, pa.computeSecret(peer));
+
+put(...rejections);
 
 const out = Buffer.concat(recs.flatMap((r) => [Buffer.from([r.length >>> 24, (r.length >>> 16) & 255, (r.length >>> 8) & 255, r.length & 255]), r]));
 const file = path.join(import.meta.dirname, '..', '..', 'rust', 'uvpq', 'src', 'selftest_kat.bin');

@@ -68,6 +68,7 @@ fn quorum_chain_files_and_state() {
             product,
             channel: "stable",
             max_age_days: max_age,
+            min_quorum: None,
             now_ms: Some(now_ms),
         })
     };

@@ -46,6 +46,7 @@ from an audited, maintained implementation (§10).
 | KEM | `0x0001` | `UVPQ-KEM-XWING` | X-Wing = ML-KEM-768 (FIPS 203) + X25519, SHA3-256 combiner (draft-connolly-cfrg-xwing-kem-11) | v1 default |
 | KEM | `0x0002` | `UVPQ-KEM-MLKEM1024-P384` | MLKEM1024-P384 = ML-KEM-1024 (FIPS 203, category 5) + P-384 (SP 800-186), CG framework, SHA3-256 C2PRI combiner (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.3) | v1 since 0.1.0-preview.3, `LONG_LIVED` profile (pk 1665 B, ct 1665 B) |
 | KEM | `0x0003` | `UVPQ-KEM-MLKEM1024` | pure ML-KEM-1024 (FIPS 203, category 5), no classical component | opt-in since 0.1.0-preview.10 (draft), CNSA 2.0 end state (§3.2); not in the default policy (pk 1568 B, ct 1568 B) |
+| KEM | `0x0004` | `UVPQ-KEM-FRODO1344-MLKEM1024-P384` | FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2:2026, unstructured LWE) + `0x0002`, UK framework, SHA3-256 universal combiner (draft-irtf-cfrg-hybrid-kems-12 §5.4) | opt-in draft 2026-12-09 (§3.3), Rust crate only; not in the default policy (pk 23 185 B, ct 23 361 B) |
 | SIG | `0x0101` | `UVPQ-SIG-MLDSA65-ED25519` | ML-DSA-65 (FIPS 204) + Ed25519 | v1 default |
 | SIG | `0x0102` | `UVPQ-SIG-MLDSA87-ED25519` | ML-DSA-87 + Ed25519 | v1, high assurance |
 | SIG | `0x0103` | `UVPQ-SIG-SLHDSA128S-ED25519` | SLH-DSA-SHA2-128s (FIPS 205, pure) + Ed25519 | v1, roots / release signing |
@@ -57,7 +58,7 @@ from an audited, maintained implementation (§10).
 Default Policy: KEM {`0x0001`,`0x0002`}, SIG {`0x0101`,`0x0102`,`0x0103`,`0x0104`}, AEAD {`0x0201`}.
 Applications SHOULD narrow it (e.g. release verification: SIG {`0x0103`} only).
 
-Category-5 Policy (`CAT5_POLICY` / `Policy::cat5()`, since 2026-12-08, R-07): KEM {`0x0002`}, SIG {`0x0102`,`0x0104`},
+Category-5 Policy (`CAT5_POLICY` / `Policy::cat5()`, since 2026-12-08, R-07): KEM {`0x0002`; Rust also `0x0004`}, SIG {`0x0102`,`0x0104`},
 AEAD {`0x0201`}. For deployments that must use the highest NIST category (ANSSI 2026 opinion, ASD ISM after 2030) and for
 UV long-lived data. Weaker suites are refused with `POLICY`.
 
@@ -89,6 +90,39 @@ with a pure suite is refused (`POLICY`) unless the reader opts in.
   Ed25519 (threat A4). Choosing these algorithms is not a claim of CNSA 2.0 or FIPS 140-3 compliance of a
   product; that needs a validated module and the deployment's own assessment.
 
+### 3.3 Diverse-mathematics KEM (draft 2026-12-09)
+
+Every other UV-PQ KEM rests, against a quantum adversary, on module lattices alone: X-Wing's and MLKEM1024-P384's
+classical halves give no protection against a quantum computer. `0x0004` adds a second post-quantum anchor from
+different mathematics: FrodoKEM, whose security rests on plain (unstructured) LWE. CIRG (statement 1, 30 Nov 2026)
+assessed a new quantum algorithm against some structured (Ring/Module) lattice problems, reported no improvement on
+unstructured lattices, and recommends "hybrids that combine schemes based on different mathematical foundations".
+BSI (1 Oct 2026) recommends preferring ML-KEM and FrodoKEM to Classic McEliece for new developments; HQC has no
+FIPS draft yet (NIST PQC page, 9 Dec 2026). Sources and the checks behind these sentences: docs/PQ_RESEARCH_2026-12-09.md §7.
+
+Construction: the UK framework of draft-irtf-cfrg-hybrid-kems-12 §5.4, unmodified, with KEM_PQ = FrodoKEM-1344-SHAKE
+(standard salted variant, ISO/IEC 18033-2:2006/Amd 2:2026) and KEM_T = UV-PQ suite `0x0002`; PRG = SHAKE256,
+KDF = SHA3-256, Label = `UVPQ-FRODO1344SHAKE-MLKEM1024-P384`.
+
+- secret = 32-byte seed; `seed_F || seed_T = SHAKE256(seed, 112 + 32)`; FrodoKEM DeriveKeyPair(seed_F) =
+  Frodo.KeyGen with randomness `s || seedSE || z = seed_F` (32 + 64 + 16 bytes); `0x0002` DeriveKeyPair(seed_T).
+- public key = `ek_F (21 520 B) || ek_T (1665 B)`; ciphertext = `ct_F (21 696 B, includes the salt) || ct_T (1665 B)`.
+- `ss = SHA3-256(ss_F || ss_T || ct_F || ct_T || ek_F || ek_T || Label)`: the universal combiner keeps the KEM
+  IND-CCA if either component is, with no C2PRI assumption. The draft's slot names are positional; here both
+  slots are post-quantum and `0x0002` also carries P-384.
+- Implicit rejection inside FrodoKEM and ML-KEM; an invalid P-384 element is rejected explicitly (public data).
+- Policy `Policy::diverse_pq()`: KEM {`0x0004`}, SIG {`0x0102`, `0x0104`}, AEAD {`0x0201`}. Profile
+  `DiversePq`: KEM `0x0004`, SIG `0x0102`, roots `0x0104` (hash-based SLH-DSA, again different mathematics).
+- Conformance: the FrodoKEM component reproduces the FrodoKEM team's known-answer test 0 for FrodoKEM-1344-SHAKE
+  (`vectors/frodokem1344shake-kat0.json`); the implementation is RustCrypto `frodo-kem` 0.1.0, which reports all
+  1 200 official KATs and liboqs interoperability and has no independent audit. This exact instantiation is UV-PQ's
+  own: no third-party vectors exist for it.
+- Cost: keys and ciphertexts are about 23 KB, and every decapsulation re-derives the FrodoKEM key pair from the seed
+  (matrix generation). Meant for long-lived data, archives and backups, not for interactive traffic.
+- Not available in the TypeScript reference (`SUITE`: OpenSSL 3.5 has no FrodoKEM and UV-PQ has not selected a
+  JavaScript implementation) and not through the C ABI open call (default policy), like `0x0003`.
+- FrodoKEM is not a CNSA 2.0 algorithm and not a NIST standard; `CNSA2_POLICY` refuses `0x0004`.
+
 ### 3.1 Profiles
 
 A profile names a whole choice of suites for a purpose, so callers choose *what a key is for*
@@ -100,6 +134,7 @@ suite silently.
 | Profile | KEM | SIG | Roots of trust | Use for |
 |---|---|---|---|---|
 | `LONG_LIVED` | `0x0002` MLKEM1024-P384 | `0x0102` ML-DSA-87 + Ed25519 | `0x0104` SLH-DSA-SHA2-256s + Ed25519 (option) | data at rest, backups, mail store, cloud objects, rotation statements, identity/authority keys |
+| `DIVERSE_PQ` (Rust `Profile::DiversePq`) | `0x0004` FrodoKEM-1344 + ML-KEM-1024 + P-384 | `0x0102` ML-DSA-87 + Ed25519 | `0x0104` SLH-DSA-SHA2-256s + Ed25519 | data that must stay confidential even if module lattices fall; Rust only (§3.3) |
 | `PURE_PQ` | `0x0003` ML-KEM-1024 | `0x0105` ML-DSA-87 | `0x0105` | deployments that must drop the classical component (CNSA 2.0 end state); read with the CNSA 2.0 policy |
 | `INTERACTIVE` | `0x0001` X-Wing | `0x0101` ML-DSA-65 + Ed25519 | (use `LONG_LIVED`) | sessions, chat messages, tokens, short-lived and size-sensitive data |
 
@@ -190,6 +225,25 @@ any byte, it gets a **new** KEM suite id and stored data moves with `rewrap` (§
 the -04 meaning. The same object is registered as HPKE KEM `0x0051` in draft-ietf-hpke-pq-05 and uses
 the curve/level pairing of TLS SecP384r1MLKEM1024 (RFC 10024); UV-PQ does not claim interoperability
 with either until it has been cross-checked.
+
+#### 5.1.3 Implementation checks for the KEM combiners (2026-12-11)
+UV-PQ's own checklist, not taken from any paper. ePrint 2026/3182 ("Combining Securely Is Hard") names ten risk
+types for hybrid-KEM implementations; on 2026-12-11 only its abstract was known here (the full text could not be
+retrieved), so a check against those ten types is **open**.
+
+| Check | 0x0001 X-Wing | 0x0002 MLKEM1024-P384 | 0x0003 ML-KEM-1024 | 0x0004 FRODO1344-MLKEM1024-P384 |
+|---|---|---|---|---|
+| Combiner hashes both shared secrets | yes | yes | n/a (one KEM) | yes (ss_F, ss_T) |
+| Ciphertext bound | classical ct only; ML-KEM ct covered by ML-KEM's C2PRI property (X-Wing draft) | classical ct only, same argument (CG framework) | n/a | both cts (universal combiner) |
+| Public key bound | classical pk only (same argument) | classical pk only | n/a | both public keys |
+| Domain separation | fixed X-Wing label | label `MLKEM1024-P384` | suite id in the envelope | ISO label; envelope binds suite id and context (§6) |
+| Fixed-length inputs (no length ambiguity) | yes, all fields fixed size | yes | n/a | yes |
+| Invalid classical element | low-order X25519 output rejected (UV addition) | non-uncompressed / off-curve P-384 point rejected explicitly; depends only on public data | n/a | same as 0x0002 |
+| Invalid PQ ciphertext | implicit rejection (FIPS 203) | implicit rejection | implicit rejection | implicit rejection in FrodoKEM and ML-KEM |
+| Wrong ciphertext length | explicit error (public) | explicit error | explicit error | explicit error |
+| One key per suite | envelope open refuses a stanza whose suite differs from the key object's suite (§4 header); the raw `kem_suite` API takes the suite from the caller, who must not reuse one seed under two suites | same | same | same |
+| Seed expansion domain-separated per suite | yes (SHAKE256 output split, per draft) | yes | yes | yes (SPEC §3.3) |
+| Tested | draft-11 vector, ACVP/Wycheproof ML-KEM, Wycheproof X25519, ProVerif | draft-04 vectors (10), ProVerif | ACVP/Wycheproof, ProVerif (new, not run yet) | KAT 0 + full FrodoKEM KAT (CI, not run yet), ProVerif (new, not run yet), fuzz `kem_frodo` |
 
 ### 5.2 Hybrid signatures
 Message representative (same shape as draft-ietf-lamps-pq-composite-sigs, UV prefix):
@@ -430,10 +484,28 @@ tool call = "UVPQPROV" | 1 | 1 | short(agent) | short(session) | u64 seq | short
             context "uvpq-provenance/tool-call"; prev = SHA-512(previous signed statement of the session), 64 zero bytes for seq 0
 media     = "UVPQPROV" | 1 | 2 | short(mediaType) | u64 size | SHA-512(content) | short(publisher) | u64 issuedMs | bytes(assertions ≤ 64 KiB)
             context "uvpq-provenance/media"
+checkpoint = "UVPQPROV" | 1 | 3 | short(log) | u64 seq | u64 size | short(head, 16..64 B) | u64 timeMs | prev (64)
+            context "uvpq-provenance/log-checkpoint"                                   (draft 2026-12-10, TypeScript only)
+intent    = "UVPQPROV" | 1 | 4 | short(account) | short(wallet) | short(chain) | short(operation) | short(from) | short(to)
+            | short(asset) | short(amount) | short(nonce, 16..64 B) | u64 notBeforeMs | u64 expiresMs | short(policy)
+            | SHA-512(payload)  context "uv-wallet/intent"                              (draft 2026-12-10, TypeScript only)
 ```
 Text fields are non-empty UTF-8. A session log verifies only if every signature verifies, `seq` runs 0, 1, 2, …
 without gaps, every `prev` matches, and agent and session are the same throughout. A statement proves who
 signed which bytes; it does not prove the content is true.
+
+**Log checkpoints** sign the head of an append-only log (the last MAC of an HMAC chain, a hash chain or a Merkle
+root). A checkpoint chain verifies only if signatures, `seq`, `prev` and the log name hold, size and time never
+decrease, and an equal size never comes with a different head (fork). Whoever holds the log's MAC key recomputes
+`head` from the stored entries; a third party with only the public key can check the checkpoints and, with a copy
+held elsewhere (witness), detect a rewritten history. Without the MAC key a third party cannot check the entries.
+
+**Wallet intents** authorise a UV-internal wallet instruction (CLAUDE.md §12: account, wallet, chain, nonce, expiry,
+destination, amount, asset, payload, policy). `amount` is a decimal base-unit integer (no sign, no leading zeros,
+≤ 78 digits); the validity window is > 0 and ≤ 15 minutes; the verifier checks account, wallet and chain against
+its own record, `payloadHash` against the exact payload it acts on, the window, and single use of `nonce` (it
+records the nonce in the same transaction as the action). An intent does not sign on-chain: the chain's own
+signature (secp256k1 on BSC) is unchanged.
 
 ## 8. Secret keys at rest (kind `0x40`)
 ```

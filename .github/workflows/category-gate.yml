@@ -1,0 +1,20 @@
+# Cryptography Assurance Lab category-5 gate (adopted 2026-12-10 from the lab handoff, pinned copy in tools/assurance/).
+name: category-gate
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  category-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: NIST category-5 gate (Cryptography Assurance Lab register)
+        run: node tools/assurance/check-uvpq-category.mjs --uvpq . --register tools/assurance/register.json

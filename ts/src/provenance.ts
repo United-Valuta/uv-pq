@@ -1,6 +1,11 @@
 // Signed provenance statements (SPEC §7.4), TypeScript reference; byte-identical to rust/uvpq/src/provenance.rs.
 // * AI-agent tool calls: hybrid-signed, hash-chained per session ("uvpq-provenance/tool-call").
 // * Media / site manifests: content hash, size, publisher, assertions ("uvpq-provenance/media").
+// * Log checkpoints (TypeScript only, 2026-12-10): a hybrid signature over the head of an append-only log, e.g. an
+//   HMAC hash chain, so the log's history can be checked with a public key ("uvpq-provenance/log-checkpoint").
+// * Wallet intents (TypeScript only, 2026-12-10): a hybrid signature over a UV-internal wallet instruction that binds
+//   account, wallet, chain, operation, from, to, asset, amount, nonce, validity window, policy and the exact prepared
+//   payload ("uv-wallet/intent"). It authorises the instruction inside UV; it does not replace the on-chain signature.
 // A statement proves who signed which bytes; it does not prove the content is true or that an agent was not misled.
 import { Reader, UvPqError, Writer, contextBytes, decodeUtf8Strict } from './encoding.ts';
 import { signInternal, verifyInternal } from './objects.ts';
@@ -11,10 +16,13 @@ import type { Policy } from './suites.ts';
 
 export const TOOL_CALL_CONTEXT = 'uvpq-provenance/tool-call';
 export const MEDIA_CONTEXT = 'uvpq-provenance/media';
+export const CHECKPOINT_CONTEXT = 'uvpq-provenance/log-checkpoint';
 const MAGIC = Buffer.from('UVPQPROV', 'latin1');
 const VERSION = 1;
 const TYPE_TOOL_CALL = 1;
 const TYPE_MEDIA = 2;
+const TYPE_CHECKPOINT = 3;
+const TYPE_WALLET_INTENT = 4;
 const MAX_ASSERTIONS = 64 * 1024;
 /** `prev` of the first statement in a session. */
 export const GENESIS: Buffer = Buffer.alloc(64);
@@ -161,4 +169,180 @@ export function verifyMedia(signer: PublicKey, signed: Uint8Array, content: Uint
   const m = decodeMedia(unpack(signed, signer, MEDIA_CONTEXT, policy));
   if (m.size !== BigInt(content.length) || !m.contentHash.equals(sha512(content))) throw new UvPqError('AUTH', 'content differs from manifest');
   return m;
+}
+
+// ---- log checkpoints ---------------------------------------------------------------------------------------
+
+/**
+ * A signed statement "log `log` held `size` entries with head `head` at `timeMs`". `head` is whatever the log
+ * itself chains (the last HMAC or hash of an HMAC/hash chain, a Merkle root), 16 to 64 bytes. Checkpoints form
+ * their own chain (`seq`, `prev`), so a rewritten history needs a new signature from the checkpoint key, and any
+ * checkpoint already copied elsewhere (a witness, a second store) then no longer matches.
+ */
+export interface LogCheckpoint {
+  log: string;
+  seq: bigint;
+  size: bigint;
+  head: Buffer;
+  timeMs: bigint;
+  /** SHA-512 of the previous signed checkpoint of this log, or GENESIS. */
+  prev: Buffer;
+}
+
+function encodeCheckpoint(c: LogCheckpoint): Buffer {
+  if (c.head.length < 16 || c.head.length > 64) throw new UvPqError('ENCODE', 'checkpoint head must be 16..64 bytes');
+  return new Writer()
+    .raw(MAGIC).u8(VERSION).u8(TYPE_CHECKPOINT)
+    .short(field(c.log)).u64(c.seq).u64(c.size).short(c.head).u64(c.timeMs).raw(h64(c.prev, 'prev'))
+    .done();
+}
+
+function decodeCheckpoint(b: Buffer): LogCheckpoint {
+  const r = new Reader(b);
+  head(r, TYPE_CHECKPOINT);
+  const c: LogCheckpoint = { log: text(r.short()), seq: r.u64(), size: r.u64(), head: r.short(), timeMs: r.u64(), prev: r.raw(64) };
+  r.end();
+  if (c.head.length < 16 || c.head.length > 64) throw new UvPqError('DECODE', 'checkpoint head must be 16..64 bytes');
+  return c;
+}
+
+export function signCheckpoint(signer: SecretKey, c: LogCheckpoint): Buffer {
+  const stmt = encodeCheckpoint(c);
+  return pack(stmt, signInternal(signer, CHECKPOINT_CONTEXT, stmt));
+}
+
+/** Verifies one checkpoint's signature and returns it. Recompute `head` from the log entries to tie it to the log. */
+export function verifyCheckpoint(signer: PublicKey, signed: Uint8Array, policy: Policy = DEFAULT_POLICY): LogCheckpoint {
+  return decodeCheckpoint(unpack(signed, signer, CHECKPOINT_CONTEXT, policy));
+}
+
+/**
+ * Verifies a log's checkpoints in order: signatures, one log, seq 0,1,2,..., the prev chain, size and time never
+ * decreasing, and the same size never with a different head (a fork). Throws DECODE / BAD_SIGNATURE / AUTH.
+ */
+export function verifyCheckpointChain(signer: PublicKey, checkpoints: Uint8Array[], policy: Policy = DEFAULT_POLICY): LogCheckpoint[] {
+  const out: LogCheckpoint[] = [];
+  let prev: Buffer = GENESIS;
+  checkpoints.forEach((signed, i) => {
+    const c = verifyCheckpoint(signer, signed, policy);
+    if (c.seq !== BigInt(i) || !c.prev.equals(prev)) throw new UvPqError('DECODE', 'checkpoint chain broken (missing, inserted or reordered checkpoint)');
+    const last = out[out.length - 1];
+    if (last) {
+      if (c.log !== last.log) throw new UvPqError('DECODE', 'checkpoint chain mixes logs');
+      if (c.size < last.size) throw new UvPqError('AUTH', 'log shrank between checkpoints');
+      if (c.timeMs < last.timeMs) throw new UvPqError('AUTH', 'checkpoint time went backwards');
+      if (c.size === last.size && !c.head.equals(last.head)) throw new UvPqError('AUTH', 'same log size with a different head (fork)');
+    }
+    prev = link(signed);
+    out.push(c);
+  });
+  return out;
+}
+
+/** Checks that two checkpoints of the same log, e.g. one from a witness, are consistent: same size implies same head. */
+export function checkpointsConsistent(a: LogCheckpoint, b: LogCheckpoint): boolean {
+  if (a.log !== b.log) return false;
+  if (a.seq === b.seq) return a.size === b.size && a.head.equals(b.head) && a.timeMs === b.timeMs && a.prev.equals(b.prev);
+  if (a.size === b.size) return a.head.equals(b.head);
+  return (a.seq < b.seq) === (a.size < b.size);
+}
+
+// ---- wallet intents ----------------------------------------------------------------------------------------
+
+export const WALLET_INTENT_CONTEXT = 'uv-wallet/intent';
+/** Longest validity window of an intent (15 minutes, as the wallet core's prepared transactions). */
+export const WALLET_INTENT_MAX_WINDOW_MS = 15n * 60_000n;
+const AMOUNT_RE = /^(0|[1-9][0-9]{0,77})$/; // base units, decimal, fits uint256
+
+export interface WalletIntent {
+  /** UV account id. */
+  account: string;
+  /** Wallet identity id (server side). */
+  wallet: string;
+  /** CAIP-2 chain id, e.g. "eip155:56". */
+  chain: string;
+  /** Idempotency key of the operation. */
+  operation: string;
+  from: string;
+  to: string;
+  /** Asset id, e.g. "native" or "erc20:0x...". */
+  asset: string;
+  /** Amount in base units, decimal string. */
+  amount: string;
+  /** 16..64 random bytes, single use (the verifier records it). */
+  nonce: Buffer;
+  notBeforeMs: bigint;
+  expiresMs: bigint;
+  /** Policy reference under which the instruction was approved. */
+  policy: string;
+  /** SHA-512 of the exact prepared payload (e.g. the unsigned transaction or its canonical digest input). */
+  payloadHash: Buffer;
+}
+
+function checkIntent(i: WalletIntent, err: 'ENCODE' | 'DECODE'): void {
+  if (!AMOUNT_RE.test(i.amount)) throw new UvPqError(err, 'intent amount must be a decimal base-unit integer');
+  if (i.nonce.length < 16 || i.nonce.length > 64) throw new UvPqError(err, 'intent nonce must be 16..64 bytes');
+  if (i.expiresMs <= i.notBeforeMs || i.expiresMs - i.notBeforeMs > WALLET_INTENT_MAX_WINDOW_MS) {
+    throw new UvPqError(err, 'intent validity window must be > 0 and at most 15 minutes');
+  }
+  if (i.payloadHash.length !== 64) throw new UvPqError(err, 'intent payloadHash must be 64 bytes');
+}
+
+function encodeIntent(i: WalletIntent): Buffer {
+  checkIntent(i, 'ENCODE');
+  return new Writer()
+    .raw(MAGIC).u8(VERSION).u8(TYPE_WALLET_INTENT)
+    .short(field(i.account)).short(field(i.wallet)).short(field(i.chain)).short(field(i.operation))
+    .short(field(i.from)).short(field(i.to)).short(field(i.asset)).short(field(i.amount))
+    .short(i.nonce).u64(i.notBeforeMs).u64(i.expiresMs).short(field(i.policy)).raw(i.payloadHash)
+    .done();
+}
+
+function decodeIntent(b: Buffer): WalletIntent {
+  const r = new Reader(b);
+  head(r, TYPE_WALLET_INTENT);
+  const i: WalletIntent = {
+    account: text(r.short()), wallet: text(r.short()), chain: text(r.short()), operation: text(r.short()),
+    from: text(r.short()), to: text(r.short()), asset: text(r.short()), amount: text(r.short()),
+    nonce: r.short(), notBeforeMs: r.u64(), expiresMs: r.u64(), policy: text(r.short()), payloadHash: r.raw(64),
+  };
+  r.end();
+  checkIntent(i, 'DECODE');
+  return i;
+}
+
+/** Hash to put in `payloadHash`. */
+export const intentPayloadHash = (payload: Uint8Array): Buffer => sha512(payload);
+
+export function signWalletIntent(signer: SecretKey, i: WalletIntent): Buffer {
+  const stmt = encodeIntent(i);
+  return pack(stmt, signInternal(signer, WALLET_INTENT_CONTEXT, stmt));
+}
+
+export interface WalletIntentExpect {
+  account: string;
+  wallet: string;
+  chain: string;
+  /** The exact payload the server is about to act on; must hash to `payloadHash`. */
+  payload: Uint8Array;
+  nowMs: bigint;
+  /** Return true if the nonce was already used (the verifier's store); a used nonce is refused as replay. */
+  nonceSeen: (nonce: Buffer) => boolean;
+}
+
+/**
+ * Verifies a signed intent for one action: signature (policy), account/wallet/chain, the exact payload, the
+ * validity window and single use of the nonce. Throws BAD_SIGNATURE, POLICY, AUTH (mismatch, expired, not yet
+ * valid, replay) or DECODE. Record the returned nonce as used in the same transaction that performs the action.
+ */
+export function verifyWalletIntent(signer: PublicKey, signed: Uint8Array, expect: WalletIntentExpect, policy: Policy = DEFAULT_POLICY): WalletIntent {
+  const i = decodeIntent(unpack(signed, signer, WALLET_INTENT_CONTEXT, policy));
+  if (i.account !== expect.account || i.wallet !== expect.wallet || i.chain !== expect.chain) {
+    throw new UvPqError('AUTH', 'intent is for another account, wallet or chain');
+  }
+  if (!i.payloadHash.equals(sha512(expect.payload))) throw new UvPqError('AUTH', 'intent does not cover this payload');
+  if (expect.nowMs < i.notBeforeMs) throw new UvPqError('AUTH', 'intent not yet valid');
+  if (expect.nowMs >= i.expiresMs) throw new UvPqError('AUTH', 'intent expired');
+  if (expect.nonceSeen(i.nonce)) throw new UvPqError('AUTH', 'intent nonce already used (replay)');
+  return i;
 }

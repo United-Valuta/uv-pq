@@ -1,0 +1,7 @@
+(* Suite 0x0004 model, scenario: FrodoKEM broken (attacker has the FrodoKEM secret key). Expected: see README.md. *)
+process
+  new kF: skey; new kT: skey;
+  out(c, (pkF(kF), pkT(kT)));
+  ( out(c, kF)
+  | !Sender(pkF(kF), pkT(kT))
+  | !Receiver(kF, kT) )

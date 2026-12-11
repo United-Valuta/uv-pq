@@ -21,11 +21,12 @@ attacks on the device are out of scope (THREAT_MODEL.md) and no check here addre
 | Compiler variation | all of the above | opt-levels 3, 2, 1, s; x86-64 and arm64 | yes |
 | ML-DSA-65 signing | PQ half of 0x0101 (0x0102 is the same code) | taint on expanded key (added 2026-12-09) | **no**: the FIPS 204 rejection checks branch on secret-derived values by design; the log is kept, any report outside those checks is a finding |
 | SLH-DSA signing | 0x0103 / 0x0104, release roots | taint on sk_seed | **no**: public tree roots derive from sk_seed (method limit, see `slh()`) |
+| FrodoKEM-1344-SHAKE decapsulation, valid and implicit rejection | PQ half of 0x0004 | taint on s and S^T (pk, pkh declassified), mode `frodo` (added 2026-12-10) | informational until a first clean CI run; any report in the re-encryption comparison or the k'/s selection is a finding for frodo-kem. Key generation not covered (derives public b from S by design) |
 | Argon2id | passphrase protection | none | Argon2id's second half uses data-dependent addressing by design (RFC 9106); the passphrase protector is for at-rest keys, not for online oracles |
 | Key generation from seeds | all suites | none | derives public values from the seed; outside-in taint cannot separate them |
 | Negative control | | a deliberate leak must be reported | yes |
 
-Also: `ci` runs a dudect-style timing test (informational, noisy on shared runners).
+Also: `ci` runs a dudect-style timing test (informational, noisy on shared runners). Classes (`rust/uvpq/examples/ct_check.rs`): 1-10 as listed in the file; 11 = 0x0004 decapsulation, valid vs FrodoKEM-invalid ciphertext, same key; 12 = ML-DSA-65 signing, two fixed messages (INFO only: the FIPS 204 rejection-loop count is public, permitted variable time); 13 = `primitives::ct_eq`, equal vs first byte different (classes 11-13 added 2026-12-10).
 
 ## Known backend issues tracked (docs/PQ_RESEARCH_2026-12-09.md)
 

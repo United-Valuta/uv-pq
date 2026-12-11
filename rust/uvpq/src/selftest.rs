@@ -21,7 +21,7 @@ use crate::primitives::{aes_gcm_open, aes_gcm_seal, ct_eq, hkdf, sha3_256, sha51
 use crate::{mlkem1024_p384, sig, Error};
 
 const KAT: &[u8] = include_bytes!("selftest_kat.bin");
-const RECORDS: usize = 51;
+const RECORDS: usize = 53;
 
 static STATE: OnceLock<Result<(), Error>> = OnceLock::new();
 
@@ -88,14 +88,14 @@ pub fn run_on(kat: &[u8]) -> Result<(), Error> {
     check(dk.encapsulation_key().to_bytes()[..] == *k[16], "self-test ML-KEM-768 keygen")?;
     let ss = dk.decapsulate_slice(k[17]).map_err(|_| fail("self-test ML-KEM-768 ciphertext"))?;
     check(ct_eq(&ss, k[18]), "self-test ML-KEM-768 decaps")?;
-    check(implicit_rejection_ok(k[15], k[17], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-768 implicit rejection")?;
+    check(implicit_rejection_ok(k[17], k[51], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-768 implicit rejection")?;
     let mut seed = Seed::default();
     seed.copy_from_slice(k[19]);
     let dk = DecapsulationKey1024::from_seed(seed);
     check(dk.encapsulation_key().to_bytes()[..] == *k[20], "self-test ML-KEM-1024 keygen")?;
     let ss = dk.decapsulate_slice(k[21]).map_err(|_| fail("self-test ML-KEM-1024 ciphertext"))?;
     check(ct_eq(&ss, k[22]), "self-test ML-KEM-1024 decaps")?;
-    check(implicit_rejection_ok(k[19], k[21], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-1024 implicit rejection")?;
+    check(implicit_rejection_ok(k[21], k[52], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-1024 implicit rejection")?;
 
     // ML-DSA-65 / ML-DSA-87: key generation from xi, verification KAT, and a changed message must fail
     check(sig::mldsa_pub::<MlDsa65>(k[23]) == k[24], "self-test ML-DSA-65 keygen")?;
@@ -125,21 +125,17 @@ pub fn run_on(kat: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// FIPS 203 Alg. 18: decapsulating a ciphertext that does not re-encrypt gives K = J(z || c) = SHAKE256(z || c, 32).
-/// Corrupting one ciphertext byte must give exactly that value. Without this check the z half of the seed
-/// (bytes 32..64) is never exercised: key generation and valid decapsulation do not read it (found by the
+/// FIPS 203 Alg. 18: a ciphertext that does not re-encrypt decapsulates to K = J(z || c). The known answer for the
+/// KAT ciphertext with its first byte flipped comes from OpenSSL (records 51, 52). Without this check the z half of
+/// the seed (bytes 32..64) is never exercised: key generation and valid decapsulation do not read it (found by the
 /// corrupted-record test on CI, 2026-12-09).
-fn implicit_rejection_ok(seed: &[u8], ct: &[u8], decaps: impl Fn(&[u8]) -> Option<Vec<u8>>) -> bool {
-    if seed.len() != 64 || ct.is_empty() {
+fn implicit_rejection_ok(ct: &[u8], want: &[u8], decaps: impl Fn(&[u8]) -> Option<Vec<u8>>) -> bool {
+    if ct.is_empty() {
         return false;
     }
     let mut bad = ct.to_vec();
     bad[0] ^= 1;
-    let mut input = seed[32..].to_vec();
-    input.extend_from_slice(&bad);
-    let mut want = [0u8; 32];
-    shake256(&input, &mut want);
-    decaps(&bad).map(|got| ct_eq(&got, &want)).unwrap_or(false)
+    decaps(&bad).map(|got| ct_eq(&got, want)).unwrap_or(false)
 }
 
 /// Pairwise consistency test for a freshly generated KEM key (FIPS 140-3 IG 10.3.A): encapsulate to the

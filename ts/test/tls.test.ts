@@ -63,12 +63,21 @@ test('profile options: TLS 1.3 only, hybrid groups first, the profile cannot be 
   assert.throws(() => pqTlsServerOptions('prefer', { minVersion: 'TLSv1.2' }), code('TLS'));
   assert.throws(() => pqTlsClientOptions('require', { ecdhCurve: 'X25519' }), code('TLS'));
   assert.throws(() => pqTlsGroups('off' as 'prefer'), code('TLS'));
+  assert.throws(() => pqTlsServerOptions('prefer', { ciphers: 'TLS_AES_128_GCM_SHA256' }), code('TLS'));
+  assert.equal(pqTlsServerOptions('require').ciphers, 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256');
+});
+
+test('256-bit cipher suites only: a peer that offers only TLS_AES_128_GCM_SHA256 is refused', { skip: skip() }, async () => {
+  await assert.rejects(pair(srvOpts('prefer'), { minVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768', ciphers: 'TLS_AES_128_GCM_SHA256' }, () => {}));
+  await pair(srvOpts('prefer'), { minVersion: 'TLSv1.3', ecdhCurve: 'X25519MLKEM768', ciphers: 'TLS_CHACHA20_POLY1305_SHA256' }, (c) => {
+    assert.equal(assertPqTls(c).cipher, 'TLS_CHACHA20_POLY1305_SHA256');
+  });
 });
 
 test('hybrid handshake: X25519MLKEM768 negotiated and asserted', { skip: skip() }, async () => {
   await pair(srvOpts('prefer'), pqTlsClientOptions('require'), (c) => {
     const i = assertPqTls(c);
-    assert.deepEqual(i, { protocol: 'TLSv1.3', group: 'X25519MLKEM768', hybrid: true });
+    assert.deepEqual(i, { protocol: 'TLSv1.3', group: 'X25519MLKEM768', hybrid: true, cipher: 'TLS_AES_256_GCM_SHA384' });
   });
 });
 
@@ -81,7 +90,7 @@ test('category 5 links: SecP384r1MLKEM1024 when both ends ask for it', { skip: s
 test('require mode refuses a classical-only peer; prefer mode connects it but assertPqTls says so', { skip: skip() }, async () => {
   await assert.rejects(pair(srvOpts('require'), { minVersion: 'TLSv1.3', ecdhCurve: 'X25519' }, () => {}));
   await pair(srvOpts('prefer'), { minVersion: 'TLSv1.3', ecdhCurve: 'X25519' }, (c) => {
-    assert.deepEqual(pqTlsInfo(c), { protocol: 'TLSv1.3', group: 'X25519', hybrid: false });
+    assert.deepEqual(pqTlsInfo(c), { protocol: 'TLSv1.3', group: 'X25519', hybrid: false, cipher: 'TLS_AES_256_GCM_SHA384' });
     assert.throws(() => assertPqTls(c), code('TLS'));
   });
 });
@@ -91,7 +100,7 @@ test('checkPqTls reports what a server negotiates, with certificate checks on', 
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const { port } = srv.address() as AddressInfo;
   try {
-    assert.deepEqual(await checkPqTls('127.0.0.1', port, { servername: 'localhost', ca: pem!.cert }), { protocol: 'TLSv1.3', group: 'X25519MLKEM768', hybrid: true });
+    assert.deepEqual(await checkPqTls('127.0.0.1', port, { servername: 'localhost', ca: pem!.cert }), { protocol: 'TLSv1.3', group: 'X25519MLKEM768', hybrid: true, cipher: 'TLS_AES_256_GCM_SHA384' });
     await assert.rejects(checkPqTls('127.0.0.1', port, { servername: 'localhost' }), code('TLS')); // untrusted certificate
   } finally {
     srv.close();

@@ -22,10 +22,10 @@ signature is produced. `uvpq_selftest()` / `selftest::run()` repeat the tests on
 | X25519 | shared secret KAT | (not FIPS-approved; see the security policy) |
 | P-384 ECDH | shared secret KAT | SP 800-56A r3 |
 
-Known answers: `rust/uvpq/src/selftest_kat.bin` (51 records), computed by OpenSSL 3.5 with
+Known answers: `rust/uvpq/src/selftest_kat.bin` (53 records), computed by OpenSSL 3.5 with
 `ts/tools/gen-selftest-kats.ts`, so the RustCrypto backend is checked against an independent implementation.
 `ts/test/selftest-kat.test.ts` re-checks the file against OpenSSL; `rust/uvpq/tests/selftest.rs` proves that
-corrupting **any** of the 51 records makes the self-test fail.
+corrupting **any** of the 53 records makes the self-test fail.
 
 ## Conditional: pairwise consistency tests (PCT)
 Every key generated through `generate_kem_key_suite` / `generate_sig_key` (and so through every binding) is

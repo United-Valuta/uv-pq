@@ -13,6 +13,11 @@ import { DEFAULT_POLICY } from './suites.ts';
 
 /** Hybrid ML-KEM groups, in preference order (OpenSSL 3.5 names). */
 export const PQ_TLS_HYBRID_GROUPS = ['X25519MLKEM768', 'SecP384r1MLKEM1024', 'SecP256r1MLKEM768'] as const;
+/**
+ * TLS 1.3 cipher suites: 256-bit keys only (CNSA 2.0 requires AES-256; a 128-bit key keeps a technical margin,
+ * a 256-bit key a physical one). TLS_AES_128_GCM_SHA256, OpenSSL's third default, is not offered.
+ */
+export const PQ_TLS_CIPHERSUITES = ['TLS_AES_256_GCM_SHA384', 'TLS_CHACHA20_POLY1305_SHA256'] as const;
 /** Classical groups kept in `prefer` mode for peers without ML-KEM. */
 export const PQ_TLS_CLASSICAL_FALLBACK = ['X25519', 'secp384r1'] as const;
 
@@ -27,7 +32,7 @@ export function pqTlsGroups(mode: PqTlsMode): string {
   return [...PQ_TLS_HYBRID_GROUPS, ...(mode === 'prefer' ? PQ_TLS_CLASSICAL_FALLBACK : [])].join(':');
 }
 
-const base = (mode: PqTlsMode): SecureContextOptions => ({ minVersion: 'TLSv1.3', ecdhCurve: pqTlsGroups(mode) });
+const base = (mode: PqTlsMode): SecureContextOptions => ({ minVersion: 'TLSv1.3', ecdhCurve: pqTlsGroups(mode), ciphers: PQ_TLS_CIPHERSUITES.join(':') });
 
 /** Options for `tls.createServer` / `https.createServer`; your key, cert etc. go in `extra` and cannot weaken the profile. */
 export function pqTlsServerOptions(mode: PqTlsMode, extra: TlsOptions = {}): TlsOptions {
@@ -42,7 +47,7 @@ export function pqTlsClientOptions(mode: PqTlsMode, extra: ConnectionOptions = {
 }
 
 function guard(extra: SecureContextOptions): void {
-  for (const k of ['minVersion', 'maxVersion', 'ecdhCurve', 'secureProtocol', 'secureOptions'] as const) {
+  for (const k of ['minVersion', 'maxVersion', 'ecdhCurve', 'ciphers', 'secureProtocol', 'secureOptions'] as const) {
     if (extra[k] !== undefined) throw new UvPqError('TLS', `option ${k} is set by the UV-PQ TLS profile`);
   }
 }
@@ -52,20 +57,27 @@ export interface PqTlsInfo {
   /** Negotiated key-exchange group as reported by OpenSSL; null when Node does not report it (server side). */
   group: string | null;
   hybrid: boolean;
+  /** Negotiated TLS 1.3 cipher suite (IANA name). */
+  cipher: string | null;
 }
 
 /** What a client-side socket negotiated. */
 export function pqTlsInfo(socket: TLSSocket): PqTlsInfo {
   const info = socket.getEphemeralKeyInfo() as { type?: string; name?: string } | null;
   const group = info && typeof info.name === 'string' ? info.name : null;
-  return { protocol: socket.getProtocol(), group, hybrid: group !== null && (PQ_TLS_HYBRID_GROUPS as readonly string[]).includes(group) };
+  const c = socket.getCipher() as { standardName?: string; name?: string } | null;
+  const cipher = c ? (c.standardName ?? c.name ?? null) : null;
+  return { protocol: socket.getProtocol(), group, hybrid: group !== null && (PQ_TLS_HYBRID_GROUPS as readonly string[]).includes(group), cipher };
 }
 
-/** Throws `TLS` unless the (client-side) socket is TLS 1.3 with a hybrid ML-KEM group. Call it before sending data. */
+/** Throws `TLS` unless the (client-side) socket is TLS 1.3 with a hybrid ML-KEM group and a 256-bit cipher suite. Call it before sending data. */
 export function assertPqTls(socket: TLSSocket): PqTlsInfo {
   const i = pqTlsInfo(socket);
   if (i.protocol !== 'TLSv1.3') throw new UvPqError('TLS', `protocol ${i.protocol} is not TLS 1.3`);
   if (!i.hybrid) throw new UvPqError('TLS', `key exchange ${i.group ?? 'unknown'} is not a hybrid ML-KEM group`);
+  if (i.cipher === null || !(PQ_TLS_CIPHERSUITES as readonly string[]).includes(i.cipher)) {
+    throw new UvPqError('TLS', `cipher suite ${i.cipher ?? 'unknown'} is not a 256-bit suite of the profile`);
+  }
   return i;
 }
 

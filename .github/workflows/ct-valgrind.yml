@@ -59,6 +59,11 @@ jobs:
         continue-on-error: true
         shell: bash
         run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind aesgcm-open 2>&1 | tee memcheck-aesgcm-open.txt; exit ${PIPESTATUS[0]}
+      - name: FrodoKEM-1344-SHAKE decapsulation, KEM 0x0004 (informational until a first clean run; any report is a finding to triage)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        continue-on-error: true
+        shell: bash
+        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind frodo 2>&1 | tee memcheck-frodo.txt; exit ${PIPESTATUS[0]}
       - if: always() && matrix.opt == '3' && matrix.backend == 'default'
         uses: actions/upload-artifact@v4
         with: { name: 'memcheck-${{ matrix.os }}', path: rust/ct-valgrind/memcheck*.txt, if-no-files-found: ignore }

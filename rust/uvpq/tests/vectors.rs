@@ -177,6 +177,26 @@ fn liboqs_crosscheck() {
     assert_eq!(n, 20);
 }
 
+/// FrodoKEM-1344-SHAKE (salted ISO variant) against liboqs 0.16.0, bit for bit: liboqs drew kr for key generation
+/// and mu || salt for encapsulation from a fixed RNG (crosscheck/liboqs_crosscheck.py). The list is optional: a
+/// vector file generated before 2026-12-10 has none, and then this test checks nothing (it prints the count).
+#[test]
+fn liboqs_frodokem_crosscheck() {
+    let v = load("liboqs-0.16.0-crosscheck.json");
+    let cases = v.get("frodo_kem").and_then(|c| c.as_array()).cloned().unwrap_or_default();
+    for c in &cases {
+        assert_eq!(c["alg"].as_str().unwrap(), "frodokem_1344_shake");
+        let (pk, sk, ct, ss, ss2) = uvpq::frodo1344_mlkem1024_p384::frodo_component_kat(&hx(&c["kr"]), &hx(&c["mu_salt"])).unwrap();
+        assert_eq!(pk, hx(&c["pk"]), "FrodoKEM pk");
+        assert_eq!(sk, hx(&c["sk"]), "FrodoKEM sk");
+        assert_eq!(ct.len(), 21696, "salted ISO ciphertext length");
+        assert_eq!(ct, hx(&c["ct"]), "FrodoKEM ct");
+        assert_eq!(ss, hx(&c["ss"]), "FrodoKEM ss (encaps)");
+        assert_eq!(ss2, ss, "FrodoKEM ss (decaps)");
+    }
+    println!("liboqs FrodoKEM-1344-SHAKE cases: {}", cases.len());
+}
+
 struct Keys {
     v: Value,
 }

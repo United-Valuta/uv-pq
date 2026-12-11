@@ -4,6 +4,13 @@ Status: **written, not yet run**. The harnesses need Linux and the Kani verifier
 (`publish/workflows/kani.yml`, copied to the public repo's `.github/workflows/`) after the next push. Until that
 CI run is green, nothing below may be called proved.
 
+CI state (public branch adoption-20261209 @ 84931b1, run of 2026-12-09): `chunk_nonce_injective`, `stream_framing`
+and `stream_truncation_detected` reported VERIFICATION SUCCESSFUL; the runner was then killed during
+`stream_extension_detected` (CaDiCaL on 25M variables / 111M clauses, exit 143), so it and the harnesses after it
+did not run, and the job counts as failed. Fix in source (2026-12-11, not yet run): `writer_plan` preallocates
+capacity so the solver no longer explores `Vec::push`'s grow path. Overall status stays **not yet proved** until
+one whole Kani job is green.
+
 Kani is a bounded model checker for Rust (CBMC underneath). A harness is a theorem about the real function for
 **all** values of its symbolic inputs (within the stated bounds); a pass means no input violates an assertion and
 no input causes a panic, overflow or out-of-bounds access in the code it reaches.

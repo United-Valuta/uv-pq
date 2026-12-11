@@ -38,4 +38,11 @@ run release release_no_distinct "false false"
 run provenance provenance_spec "true true true"
 run provenance provenance_no_context "false false false"
 run provenance provenance_key_leaked "false false false"
+# KEM suite 0x0004 (FrodoKEM-1344 + 0x0002, universal combiner): DEK secrecy, payload secrecy.
+run diverse_kem diverse_frodo_broken "true true"
+run diverse_kem diverse_t_broken "true true"
+run diverse_kem diverse_all_broken "false false"
+# KEM suite 0x0003 (pure ML-KEM-1024, no combiner): DEK secrecy, payload secrecy.
+run pure_kem pure_mlkem_intact "true true"
+run pure_kem pure_mlkem_broken "false false"
 exit $fail

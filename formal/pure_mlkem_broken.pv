@@ -1,0 +1,7 @@
+(* Suite 0x0003 model, scenario: ML-KEM broken (sanity check: no classical backup). Expected: see README.md. *)
+process
+  new kM: skey;
+  out(c, pkM(kM));
+  ( out(c, kM)
+  | !Sender(pkM(kM))
+  | !Receiver(kM) )

@@ -605,6 +605,9 @@ pub unsafe extern "C" fn uvpq_release_verify(
             product: unsafe { input_str(product, product_len) }?,
             channel: unsafe { input_str(channel, channel_len) }?,
             max_age_days: if max_age_days < 0.0 { None } else { Some(max_age_days) },
+            // C ABI unchanged: the pinned root set's own k applies (min_quorum 1). Pin a k >= 2 set in production;
+            // the CLI verifiers default to --min-quorum 2.
+            min_quorum: None,
             now_ms: if now_ms > 0 { Some(now_ms) } else { None },
         });
         if !out_message.is_null() {

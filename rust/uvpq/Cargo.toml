@@ -7,7 +7,7 @@ description = "United Valuta PQ (UV-PQ v1): hybrid post-quantum KEM, signatures,
 repository = "https://github.com/United-Valuta/uv-pq"
 homepage = "https://unitedvaluta.com/postquantum"
 readme = "../README.md"
-keywords = ["post-quantum", "ml-kem", "ml-dsa", "x-wing", "hybrid"]
+keywords = ["post-quantum", "ml-kem", "ml-dsa", "frodokem", "hybrid"]
 categories = ["cryptography"]
 rust-version = "1.85"
 # Release-ready, NOT published: flip to true only after the Founder's "ja" (RELEASE.md).
@@ -38,6 +38,9 @@ zeroize = "1.9.2"
 subtle = "2.6.1"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdh", "alloc"] }
+# KEM 0x0004 only: FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2:2026), RustCrypto; rand_core for its keygen interface.
+frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std"] }
+rand_core = "=0.10.1"
 
 [dev-dependencies]
 hex = "0.4"

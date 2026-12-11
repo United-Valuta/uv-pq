@@ -25,10 +25,23 @@ or recommend hybrids during the transition (ANSSI makes it mandatory in its regu
 policy (`CNSA2_POLICY`); the default policy refuses pure objects, so a switch is always explicit on both ends.
 **Cost.** Larger keys and signatures, two sets of code paths to test.
 
+### 2a. A second post-quantum anchor from different mathematics (opt-in, draft 2026-12-09)
+
+**Decision.** KEM `0x0004` combines FrodoKEM-1344 (unstructured LWE) with ML-KEM-1024 + P-384 under the universal
+combiner of the CFRG hybrid-KEM draft; profile `DIVERSE_PQ` (SPEC §3.3).
+**Why.** Against a quantum adversary every other UV-PQ KEM rests on module lattices alone. CIRG (30 Nov 2026)
+assessed a quantum algorithm against some structured lattice problems, expects it to improve, and recommends
+hybrids of different mathematical foundations. FrodoKEM's plain LWE is the conservative choice inside lattices.
+**Alternatives.** HQC (code-based, NIST's chosen backup) has no published FIPS draft yet; BSI advised on
+1 Oct 2026 against Classic McEliece for new developments and to prefer ML-KEM and FrodoKEM. Either can be added
+later as another suite id without touching existing objects.
+**Cost.** About 23 KB keys and ciphertexts, slower decapsulation, Rust only (OpenSSL 3.5 has no FrodoKEM and UV-PQ has
+not selected a JavaScript implementation), and an implementation (RustCrypto `frodo-kem` 0.1.0) without an independent audit.
+
 ## 3. Two profiles instead of a menu
 
 **Decision.** `INTERACTIVE` (X-Wing = ML-KEM-768 + X25519; ML-DSA-65 + Ed25519) and `LONG_LIVED`
-(ML-KEM-1024 + P-384; ML-DSA-87 + Ed25519; SLH-DSA root), plus opt-in `PURE_PQ` (SPEC §3.1).
+(ML-KEM-1024 + P-384; ML-DSA-87 + Ed25519; SLH-DSA root), plus opt-in `PURE_PQ` and `DIVERSE_PQ` (SPEC §3.1).
 **Why.** Most misuse starts with choosing parameters. Two named profiles answer the question "what am I
 protecting and for how long", not "which algorithm". Long-lived data gets NIST category 5 and a NIST-curve
 classical half; interactive use gets the smaller, faster X-Wing construction from the IETF CFRG draft.

@@ -1,5 +1,6 @@
 # Copy to .github/workflows/fuzz.yml in the public uv-pq repo (2026-12-09).
-# 1. cargo-fuzz (libFuzzer + ASan) over every public decoding/opening API, seeded from rust/fuzz/corpus.
+# 1. cargo-fuzz (libFuzzer + ASan) over every public decoding/opening API (incl. release verification,
+#    provenance, streaming open, key rotation and KEM 0x0004), seeded from rust/fuzz/corpus.
 # 2. Differential fuzzing: RustCrypto ml-kem / ml-dsa (UV-PQ's backends) vs libcrux (formally verified
 #    arithmetic) on fuzzer-chosen seeds, randomness, contexts and mutated ciphertexts/signatures.
 # 3. Wycheproof for the classical half and the symmetric layer (AES-256-GCM, HKDF, X25519, Ed25519,
@@ -22,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [open_envelope, verify_signature, decode_keys, unprotect_key, kem_raw, diff_mlkem, diff_mldsa]
+        target: [open_envelope, verify_signature, decode_keys, unprotect_key, kem_raw, diff_mlkem, diff_mldsa, release_parse, provenance_verify, open_stream, kem_frodo, verify_rotation]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

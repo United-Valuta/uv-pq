@@ -40,6 +40,27 @@ Status: draft, 2026-12-07; updated 2026-12-09 (toward preview.10: A10, A11, A8 e
   UV-PQ as a software library; named here because published work targets ML-DSA and SLH-DSA this way
   (docs/PQ_RESEARCH_2026-12-09.md). Nothing in UV-PQ claims resistance. Mitigation, where it matters, is hardware:
   keys that never leave a secure element, which today does not offer ML-DSA (platform/README.md).
+  2026 regression cases on record: first-order masked ML-DSA broken with at most 90 power traces and ML-DSA-87
+  without masking with 4 (ePrint 2026/1904, CCS 2026), and hedged signing giving no protection in that setting
+  (ePrint 2026/056). They need a trace-collection lab on the target hardware; no software test can reproduce
+  them, so UV-PQ does not claim to "test" them. Anyone signing with ML-DSA on a device an attacker can probe
+  should assume these attacks apply.
+  Further 2026 work on record (Assurance Lab 2026.12.4, abstracts only): single-trace ML-KEM key recovery that
+  uses the on-device known-answer test as the profiling trace (ePrint 2026/3166), improved plaintext-checking
+  oracles (2026/3152), single-trace NTT attacks (2026/2865), an attack on a hardware ML-DSA accelerator
+  (2026/3027) and CPA on SHA-2-based SLH-DSA (2026/2753).
+  **Requirement:** any device or HSM that holds a UV signing or decapsulation key where an attacker can measure
+  power or EM must use a masked, side-channel-hardened implementation evaluated for that hardware; UV-PQ's
+  software build is not masked and is not that implementation.
+  Self-test exposure (checked 2026-12-11): the power-on self-tests use only the fixed test keys in
+  `selftest_kat.bin`, never a long-term key. The pairwise consistency test runs once on a freshly generated key.
+  Verify-after-sign uses the public key. SLH-DSA signing is computed twice and compared (§5.2.1 of SPEC), which
+  gives a physical attacker two traces per signature; this matters only in the physical setting above.
+- **Single mathematical family against a quantum adversary**: X-Wing (`0x0001`), MLKEM1024-P384 (`0x0002`) and
+  ML-KEM-1024 (`0x0003`) all rest on module lattices once the classical half is broken. A structural advance
+  against module lattices (CIRG statement 1, 30 Nov 2026, expects the new quantum algorithm to improve) would
+  hit all three. `0x0004` (SPEC §3.3) adds FrodoKEM (unstructured LWE) under a universal combiner for data that
+  must outlive that risk; it is opt-in, Rust only, and its source is not yet compiled in CI (2026-12-09).
 - **Verify-after-sign is not a fault countermeasure in general**: it catches faults that produce an invalid
   signature. A fault that still yields a VALID signature and leaks key material through it (e.g. SLH-DSA tree
   grafting) passes verify-after-sign; Rust counters that case for SLH-DSA by signing twice with the same

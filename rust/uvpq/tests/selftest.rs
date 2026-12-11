@@ -1,4 +1,4 @@
-// Power-on self-tests (SELF_TESTS.md): they pass on the real data, and corrupting ANY of the 51 known-answer
+// Power-on self-tests (SELF_TESTS.md): they pass on the real data, and corrupting ANY of the 53 known-answer
 // records makes them fail, so no record is silently unchecked.
 use uvpq::selftest;
 
@@ -24,7 +24,7 @@ fn self_tests_pass_and_are_cached() {
 #[test]
 fn every_known_answer_is_checked() {
     let ends = record_ends(KAT);
-    assert_eq!(ends.len(), 51);
+    assert_eq!(ends.len(), 53);
     for (i, &last) in ends.iter().enumerate() {
         let mut k = KAT.to_vec();
         k[last] ^= 0x01;

@@ -17,6 +17,27 @@ unchanged; everything below is additive.
 - **KEM ciphertext byte sweep** for all KEM suites (`ts/test/kem-sweep.test.ts` 3/3 pass; Rust in CI).
 - **Research round 2026-12-09**: `docs/PQ_RESEARCH_2026-12-09.md` (sources dated), threat-model residuals.
 - All Rust/Go/Swift additions above are written but not yet compiled or run (no local toolchain; CI after a push).
+- **Release verification: minimum root quorum** (2026-12-10). `verifyRelease({ minQuorum })` / Rust
+  `VerifyArgs::min_quorum` refuse a root set whose k is lower (`QUORUM`); both CLIs default to `--min-quorum 2`, so a
+  single root key cannot certify release keys outside a LAB (`--min-quorum 1`). The C ABI is unchanged (k of the
+  pinned set). 2-of-3 roots (SLH-DSA-256s+Ed25519) over a ML-DSA-87+Ed25519 release key were already built; TS
+  13/13; Rust and the cross-check run in CI only.
+- **Log checkpoints** (SPEC §7.4, TS only): `signCheckpoint` / `verifyCheckpointChain` / `checkpointsConsistent`,
+  hybrid signatures over an audit log's HMAC-chain head. 4/4 tests.
+- **Wallet intents** (SPEC §7.4, TS only): `signWalletIntent` / `verifyWalletIntent`, context `uv-wallet/intent`,
+  binding account, wallet, chain, operation, from, to, asset, amount, nonce (single use), ≤ 15-minute window,
+  policy and the exact payload. On-chain keys and signatures unchanged. 3/3 tests.
+- **KEM suite `0x0004` FRODO1344-MLKEM1024-P384** (SPEC §3.3, draft): FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2,
+  RustCrypto `frodo-kem` =0.1.0) + MLKEM1024-P384 under the UK universal combiner of draft-irtf-cfrg-hybrid-kems-12;
+  `Profile::DiversePq`, `Policy::diverse_pq()`; `Policy::cat5()` accepts it. FrodoKEM component pinned to the
+  official KAT 0 (`vectors/frodokem1344shake-kat0.json`, `ts/tools/gen-frodo-kat-vector.ts`). Rust only; TS refuses
+  it with `SUITE`. Written, not yet compiled or run.
+- **TLS profile: 256-bit cipher suites only** (`TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`);
+  `pqTlsInfo` reports the suite and `assertPqTls` refuses others. API: `PQ_TLS_CIPHERSUITES`, `PqTlsInfo.cipher`,
+  `ciphers` is now a guarded option. 8/8 TLS tests pass.
+- **Self-test**: ML-KEM implicit-rejection known answers (records 51, 52; 53 records in total) so the z half of the
+  seed is exercised; before, a corrupted z went undetected (found by the corrupted-record test on CI).
+- **Research round 2**: report claims checked against primary sources (`docs/PQ_RESEARCH_2026-12-09.md` §7).
 - **TLS integration** (`TLS_INTEGRATION.md`, `ts/src/tls.ts`, `ts/tools/uvpq-tls-check.ts`): `prefer` / `require`
   profiles over node:tls (OpenSSL 3.5 hybrid groups), negotiated-group check, optional channel binding (UV-PQ
   signature over the TLS 1.3 exporter). `ts/test/tls.test.ts` 7/7 on real loopback handshakes.
