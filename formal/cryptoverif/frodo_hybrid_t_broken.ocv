@@ -1,0 +1,56 @@
+(* UV-PQ KEM 0x0004 (FRODO1344-MLKEM1024-P384), computational model, case "0x0002 (ML-KEM-1024 + P-384) broken" (2026-12-11).
+
+   ss = SHA3-256(ss_F || ss_T || ct_F || ct_T || ek_F || ek_T || Label)
+   (rust/uvpq/src/frodo1344_mlkem1024_p384.rs, combine; the universal combiner of draft-irtf-cfrg-hybrid-kems).
+   F = FrodoKEM-1344-SHAKE, T = UV-PQ suite 0x0002 (ML-KEM-1024 + P-384).
+
+   Attacker: knows everything about the 0x0002 (ML-KEM-1024 + P-384) component. It chooses that component's shared secret, ciphertext
+   and public key freely, in the challenge and in every decapsulation query (stronger than a real attacker).
+   Assumptions: FrodoKEM-1344 (F) is an IND-CCA2 KEM (CryptoVerif macro IND_CCA2_KEM); SHA3-256 is a random oracle.
+   No C2PRI assumption: both ciphertexts are hashed. The constant label is omitted.
+   Query: the combined shared secret of the challenge is indistinguishable from random, while the attacker
+   may decapsulate every pair (ct_F, ct_T) except the challenge pair. *)
+
+param Nd.
+
+type keyseed [large, fixed].
+type pkey [bounded].
+type skey [bounded].
+type ssm [large, fixed].
+type ctm [bounded].
+type encapoutput [bounded].
+type ssb [bounded].
+type ctb [bounded].
+type pkb [bounded].
+type key [large, fixed].
+type hashkey [fixed].
+
+proba Penc.
+proba Pkeycoll.
+proba Pctxtcoll.
+expand IND_CCA2_KEM(keyseed, pkey, skey, ssm, ctm, encapoutput, pkgen, skgen, encap, pair, decap, injbot, Penc, Pkeycoll, Pctxtcoll).
+expand ROM_hash_large_6(hashkey, ssm, ssb, ctm, ctb, pkey, pkb, key, H, hashoracle, NH).
+
+query secret k_chall.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    ks <-R keyseed;
+    pk <- pkgen(ks);
+    sk <- skgen(ks);
+    return(pk);
+    ((Ochall(ssb_c: ssb, ctb_c: ctb, pkb_c: pkb) :=
+        let pair(ssm_c: ssm, ctm_c: ctm) = encap(pk) in
+        k_chall: key <- H(hk, ssm_c, ssb_c, ctm_c, ctb_c, pk, pkb_c);
+        return(ctm_c))
+     |
+     (foreach id <= Nd do
+        Odec(ctm_d: ctm, ssb_d: ssb, ctb_d: ctb, pkb_d: pkb) :=
+          find suchthat defined(ctm_c, ctb_c) && ctm_d = ctm_c && ctb_d = ctb_c then
+            yield
+          else
+            let injbot(ssm_d: ssm) = decap(ctm_d, sk) in
+            return(H(hk, ssm_d, ssb_d, ctm_d, ctb_d, pk, pkb_d)))
+     |
+     run hashoracle(hk))
