@@ -12,7 +12,7 @@ the harness was stopped again on CI (run of 0d919e1). Fix 2 (2026-12-11, not yet
 split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. That run (d0301b6) was also
 killed, about a minute into `k0` (one record), so the cause is not the length range; not diagnosed. Since
 2026-12-11 the extension harnesses run in a separate, non-blocking job (`kani-extension`): **the extension property
-was not proved** by that route. Since 2026-12-11 it is proved compositionally (not yet run): `writer_last_is_final`
+was not proved** by that route. Since 2026-12-11 it is proved compositionally (VERIFICATION SUCCESSFUL on CI, runs of 149667c and 5ae0ff4): `writer_last_is_final`
 (the writer's last record, and only it, carries the final nonce) and `final_nonce_not_last_rejected` (the reader
 rejects a final nonce at any non-last position, for up to 6 arbitrary records). Appending a record makes the old
 final record non-last, so both together give the extension property. Both run in the main, blocking job.

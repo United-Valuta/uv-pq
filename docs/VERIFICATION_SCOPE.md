@@ -35,7 +35,7 @@ assembly, and offers a compile-time secret-independence check for the portable M
 |---|---|---|---|---|
 | STREAM nonces injective, `final` bit in the nonce | Kani | `envelope.rs` `chunk_nonce_injective` | all u32 indices | proved |
 | Writer and reader agree; truncation and reordering rejected | Kani | `stream_framing`, `stream_truncation_detected`, `stream_reorder_detected` | plaintext ≤ 4 × 64 KiB + 1; ideal AEAD | proved |
-| Appending a record rejected | Kani | `writer_last_is_final` + `final_nonce_not_last_rejected` (composition) | same; ≤ 6 records | written 2026-12-11, first CI run pending |
+| Appending a record rejected | Kani | `writer_last_is_final` + `final_nonce_not_last_rejected` (composition) | same; ≤ 6 records | proved (CI, 2026-12-11) |
 | KDF labels separate suites and roles | Kani | `kdf_labels_separated` | all labels in the code | proved |
 | Recipient stanza binding injective; X-Wing combiner input layout matches the draft; length checks never panic; decoder panic-free and bounded | Kani | `stanza_binding_injective`, `xwing_*`, `reader_is_panic_free_and_bounded` | bounded inputs as in each harness | running on CI |
 | Combiner and envelope security properties (symbolic model) | ProVerif | `formal/` | Dolev-Yao attacker, perfect primitives | see `formal/` |
