@@ -6,6 +6,11 @@
 name: liboqs-vectors
 on:
   workflow_dispatch:
+  push: # workflow_dispatch needs the file on main; until then a push touching these paths runs it
+    paths:
+      - '.github/workflows/liboqs-vectors.yml'
+      - 'crosscheck/liboqs_crosscheck.py'
+      - 'rust/uvpq/tests/vectors.rs'
 permissions: { contents: read }
 jobs:
   regenerate:

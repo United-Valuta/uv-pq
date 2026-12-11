@@ -7,6 +7,9 @@
 name: lattice-estimator
 on:
   workflow_dispatch:
+  push: # workflow_dispatch needs the file on main; until then a push touching these paths runs it
+    paths:
+      - '.github/workflows/lattice-estimator.yml'
   schedule:
     - cron: '23 3 1 * *' # monthly: catches estimator model changes
 permissions: { contents: read }
