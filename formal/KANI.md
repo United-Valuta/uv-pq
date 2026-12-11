@@ -9,7 +9,10 @@ and `stream_truncation_detected` reported VERIFICATION SUCCESSFUL; the runner wa
 `stream_extension_detected` (CaDiCaL on 25M variables / 111M clauses, exit 143), so it and the harnesses after it
 did not run, and the job counts as failed. Fix attempt 1 (2026-12-11, `writer_plan` preallocates capacity):
 the harness was stopped again on CI (run of 0d919e1). Fix 2 (2026-12-11, not yet run): the extension harness is
-split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. Overall status stays **not yet proved** until
+split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. That run (d0301b6) was also
+killed, about a minute into `k0` (one record), so the cause is not the length range; not diagnosed. Since
+2026-12-11 the extension harnesses run in a separate, non-blocking job (`kani-extension`): **the extension property
+is not proved**. The other harnesses are reported by the main job. Overall status stays **not yet proved** until
 one whole Kani job is green.
 
 Kani is a bounded model checker for Rust (CBMC underneath). A harness is a theorem about the real function for
