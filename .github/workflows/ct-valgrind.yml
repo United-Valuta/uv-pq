@@ -49,6 +49,10 @@ jobs:
             echo "harness did NOT detect the deliberate leak"; exit 1
           fi
           echo "deliberate leak detected, as required"
+      - name: Shipping ML-KEM path - libcrux decapsulation, dispatching entry point + verified portable code (gates)
+        if: matrix.backend == 'default'
+        shell: bash
+        run: valgrind --error-exitcode=1 --track-origins=yes --expensive-definedness-checks=yes ./target/release/uvpq-ct-valgrind libcrux 2>&1 | tee memcheck-libcrux.txt; exit ${PIPESTATUS[0]}
       - name: ML-DSA-65 signing (informational, does not gate; rejection checks are expected, anything else is a finding)
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true

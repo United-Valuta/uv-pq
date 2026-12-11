@@ -19,6 +19,8 @@ publish = false
 
 [dependencies]
 ml-kem = { version = "=0.3.4", features = ["zeroize"] }
+# `libcrux` mode: the SHIPPING ML-KEM backend since 2026-12-11 (same pin as rust/uvpq).
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
 ed25519-dalek = "=3.0.0"
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdh", "alloc"] }

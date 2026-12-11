@@ -12,6 +12,8 @@
 //! X-Wing and ML-KEM-1024+P-384 combiners hash both shared secrets) and the `subtle` equality UV-PQ uses
 //! for key-commitment checks. `uvpq-ct-valgrind mldsa` runs ML-DSA-65 signing (informational, see below);
 //! `uvpq-ct-valgrind frodo` runs FrodoKEM-1344-SHAKE decapsulation (KEM 0x0004, informational, see `frodo`).
+//! `uvpq-ct-valgrind libcrux` runs the SHIPPING ML-KEM-768/1024 decapsulation (libcrux, since 2026-12-11), both the
+//! dispatching entry point and the formally verified portable code, valid and implicit-rejection ciphertexts.
 //! The full map of secret paths and how each is covered: SIDE_CHANNELS.md.
 //! What is NOT covered here and why:
 //! - ML-DSA signing: the FIPS 204 rejection loop branches on secret-dependent values by design (how many
@@ -354,6 +356,46 @@ fn frodo() {
     check("FrodoKEM-1344-SHAKE decapsulate (implicit rejection)", ss_bad.value() != ss_enc.value());
 }
 
+/// The SHIPPING ML-KEM path (libcrux-ml-kem 0.0.12, since 2026-12-11). The private key is
+/// dk_PKE || ek || H(ek) || z; everything is tainted except ek and H(ek), which are public. Run twice: the
+/// dispatching entry point UV-PQ calls (AVX2 on x86_64 when the CPU has it, NEON on aarch64) and the
+/// formally verified portable code. Valid ciphertext and implicit rejection, as `mlkem_case!`.
+macro_rules! libcrux_case {
+    ($name:expr, $m:ident, $k:expr, $tag:expr) => {{
+        use libcrux_ml_kem::$m as m;
+        let kp = m::generate_key_pair(det_bytes::<64>($tag));
+        let (sk, pk) = kp.into_parts();
+        let (ct, ss_enc) = m::encapsulate(&pk, det_bytes::<32>($tag + 1));
+        let mut badv = ct.as_slice().to_vec();
+        badv[0] ^= 1;
+        let bad = libcrux_ml_kem::MlKemCiphertext::try_from(&badv[..]).expect("ciphertext length");
+        let skb = sk.as_slice();
+        let ek_at = 384 * $k;
+        let ek_len = 384 * $k + 32;
+        secret(&skb[..]);
+        public(&skb[ek_at..ek_at + ek_len + 32]);
+        let ss = m::decapsulate(&sk, &ct);
+        public(&ss);
+        check(concat!($name, " (dispatching entry point)"), ss == ss_enc);
+        let ss_bad = m::decapsulate(&sk, &bad);
+        public(&ss_bad);
+        check(concat!($name, " (dispatching, implicit rejection)"), ss_bad != ss_enc);
+        secret(&skb[..]);
+        public(&skb[ek_at..ek_at + ek_len + 32]);
+        let ss = m::portable::decapsulate(&sk, &ct);
+        public(&ss);
+        check(concat!($name, " (verified portable code)"), ss == ss_enc);
+        let ss_bad = m::portable::decapsulate(&sk, &bad);
+        public(&ss_bad);
+        check(concat!($name, " (portable, implicit rejection)"), ss_bad != ss_enc);
+    }};
+}
+
+fn libcrux() {
+    libcrux_case!("libcrux ML-KEM-768 decapsulate", mlkem768, 3, 31);
+    libcrux_case!("libcrux ML-KEM-1024 decapsulate", mlkem1024, 4, 33);
+}
+
 /// Negative control: branches on a secret byte. memcheck MUST report this.
 fn leak() {
     let s = det_bytes::<32>(13);
@@ -376,6 +418,7 @@ fn main() {
         Some("slh") => slh(),
         Some("mldsa") => mldsa(),
         Some("frodo") => frodo(),
+        Some("libcrux") => libcrux(),
         Some("aesgcm-open") => aesgcm_open(),
         _ => run_all(),
     }

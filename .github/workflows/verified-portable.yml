@@ -25,9 +25,10 @@ jobs:
   secret-independence:
     name: libcrux-ml-kem compile-time secret-independence check
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: rust } }
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo check --release --locked -p libcrux-ml-kem --features check-secret-independence,mlkem768,mlkem1024
+      # Features cannot be set on a non-workspace package with -p, so a throwaway crate depends on the same pin.
+      - run: |
+          cargo new --lib --quiet "$RUNNER_TEMP/si" && cd "$RUNNER_TEMP/si"
+          cargo add --quiet libcrux-ml-kem@=0.0.12 --no-default-features --features check-secret-independence,mlkem768,mlkem1024
+          cargo check --release
