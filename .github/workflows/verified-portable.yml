@@ -1,0 +1,33 @@
+# Copy to .github/workflows/verified-portable.yml in the public uv-pq repo (2026-12-11). docs/VERIFICATION_SCOPE.md.
+# libcrux turns on NEON (aarch64) / AVX2 (x86_64) code by itself; only portable + AVX2 are in its formal
+# verification. This job runs the whole UV-PQ library test suite on the portable code (SIMD disabled at build
+# time) on both architectures, and runs libcrux's compile-time secret-independence check on portable ML-KEM.
+name: verified-portable
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  portable:
+    name: library tests on verified portable libcrux (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.os }}
+    env: { LIBCRUX_DISABLE_SIMD128: '1', LIBCRUX_DISABLE_SIMD256: '1' }
+    defaults: { run: { working-directory: rust } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --release --locked -p uvpq
+  secret-independence:
+    name: libcrux-ml-kem compile-time secret-independence check
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: rust } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo check --release --locked -p libcrux-ml-kem --features check-secret-independence,mlkem768,mlkem1024

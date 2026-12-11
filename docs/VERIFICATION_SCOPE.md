@@ -1,0 +1,53 @@
+# What is formally verified in UV-PQ, and what is not (2026-12-11)
+
+This page states the scope of every formal-verification claim UV-PQ makes, in the spirit of mlkem-native's
+SOUNDNESS.md. Any statement elsewhere ("verified backend", "proved") means exactly what is written here, nothing
+more. Sources: the libcrux 0.0.12 crate READMEs as published on crates.io, and UV-PQ's own `formal/` directory.
+
+## Layer 1: primitives (third-party, proofs by their authors)
+
+| Primitive | Crate (pinned) | What its authors state as formally verified | Not covered by that statement |
+|---|---|---|---|
+| ML-KEM-768 / ML-KEM-1024 | libcrux-ml-kem 0.0.12 (Cryspen) | Portable and AVX2 code for field arithmetic, NTT polynomial arithmetic, serialization, and the generic high-level algorithms, with hax + F* | NEON (aarch64) code; SHA-3 / SHAKE; the compiler; timing (see below) |
+| ML-DSA-65 / ML-DSA-87 | libcrux-ml-dsa 0.0.12 (Cryspen) | Portable and AVX2 code for field arithmetic, NTT polynomial arithmetic and serialization, with hax + F* | The high-level signing and verification algorithms (rejection loop, hint handling); NEON code; SHA-3; timing |
+| FrodoKEM-1344-SHAKE | frodo-kem 0.1.0 | none | all |
+| SLH-DSA | slh-dsa (RustCrypto) | none | all |
+| X25519 / Ed25519 / P-384 | RustCrypto / dalek | none | all |
+
+What a hax/F* proof of this kind gives: the Rust code, translated by hax into F*, is shown to be panic-free and
+to compute the same function as a mathematical specification of the algorithm (functional correctness), for the
+parts listed. It assumes the hax translation is faithful and the F* specification matches FIPS 203/204.
+
+Platform note. libcrux turns on its NEON code on every aarch64 build and its AVX2 code on every x86_64 build
+(build.rs). On aarch64 (Apple silicon, ARM servers, most phones) UV-PQ therefore runs NEON code that is **outside**
+the stated verification. Setting `LIBCRUX_DISABLE_SIMD128=1` at build time selects the verified portable code
+instead. UV-PQ does not set it in release builds today; the CI workflow `verified-portable` runs the whole
+library test suite with SIMD disabled on x86_64 and aarch64, so the verified portable path is tested on both.
+
+Timing. libcrux states constant-time as best effort: it follows constant-time patterns, inspects the generated
+assembly, and offers a compile-time secret-independence check for the portable ML-KEM code (feature
+`check-secret-independence`). CI runs that check (`verified-portable`, job `secret-independence`). Timing is not part of the F* proofs. UV-PQ's own timing evidence is separate:
+`ct-valgrind` (secret-taint run) and the dudect-style statistical tests in `ci`.
+
+## Layer 2: UV-PQ's own code (proofs by UV-PQ)
+
+| Property | Tool | Where | Bound / assumption | CI status |
+|---|---|---|---|---|
+| STREAM nonces injective, `final` bit in the nonce | Kani | `envelope.rs` `chunk_nonce_injective` | all u32 indices | proved |
+| Writer and reader agree; truncation and reordering rejected | Kani | `stream_framing`, `stream_truncation_detected`, `stream_reorder_detected` | plaintext ≤ 4 × 64 KiB + 1; ideal AEAD | proved |
+| Appending a record rejected | Kani | `writer_last_is_final` + `final_nonce_not_last_rejected` (composition) | same; ≤ 6 records | written 2026-12-11, first CI run pending |
+| KDF labels separate suites and roles | Kani | `kdf_labels_separated` | all labels in the code | proved |
+| Recipient stanza binding injective; X-Wing combiner input layout matches the draft; length checks never panic; decoder panic-free and bounded | Kani | `stanza_binding_injective`, `xwing_*`, `reader_is_panic_free_and_bounded` | bounded inputs as in each harness | running on CI |
+| Combiner and envelope security properties (symbolic model) | ProVerif | `formal/` | Dolev-Yao attacker, perfect primitives | see `formal/` |
+
+Not proved anywhere: the composition of a verified primitive with UV-PQ's glue as one end-to-end theorem; the
+computational security of the hybrid combiners (argued from the published X-Wing and KEM-combiner analyses, not
+machine-checked by UV-PQ); anything about the hardware, the operating system's randomness, or side channels other
+than timing.
+
+## How the two layers meet
+
+UV-PQ calls the primitives only through `src/mlkem_backend.rs` and `src/mldsa_backend.rs`. These wrappers add what
+the verified code does not provide (wiping secret keys, FIPS 203 public-key checks, hedged signing randomness) and
+are themselves covered by tests, not proofs: the official FIPS 203/204 ACVP vectors (ML-KEM-768/1024 run against
+this shipping path), the heap zeroization test over every suite, and the RustCrypto-vs-libcrux differential tests.
