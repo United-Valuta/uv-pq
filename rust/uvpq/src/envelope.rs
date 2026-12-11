@@ -742,16 +742,45 @@ mod proofs {
         }
     }
 
-    /// Appending a record (any nonce flag, any size) is detected.
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected() {
+    /// Appending a record (any nonce flag, any size) is detected. Split by plaintext-length range (k full chunks):
+    /// the single harness over 0..=4 CHUNK + 1 was stopped on CI twice (2026-12-09, 2026-12-11) before it finished.
+    /// Together the five ranges cover the same lengths.
+    fn extension_detected_in(lo: usize, hi: usize) {
         let len: usize = kani::any();
-        kani::assume(len <= 4 * CHUNK + 1);
+        kani::assume(len >= lo && len <= hi);
         let mut longer = writer_plan(len);
         longer.push(Rec { nonce: chunk_nonce(longer.len() as u32, kani::any()), size: kani::any() });
         assert_eq!(reader(&longer), None);
+    }
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_k0() {
+        extension_detected_in(0, CHUNK - 1);
+    }
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_k1() {
+        extension_detected_in(CHUNK, 2 * CHUNK - 1);
+    }
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_k2() {
+        extension_detected_in(2 * CHUNK, 3 * CHUNK - 1);
+    }
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_k3() {
+        extension_detected_in(3 * CHUNK, 4 * CHUNK - 1);
+    }
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_k4() {
+        extension_detected_in(4 * CHUNK, 4 * CHUNK + 1);
     }
 
     /// Swapping two records is detected.

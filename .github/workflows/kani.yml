@@ -11,7 +11,7 @@ jobs:
   kani:
     name: Kani proofs (STREAM framing, KDF separation, X-Wing combiner layout, decoder panic-freedom)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults: { run: { working-directory: rust/uvpq } }
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,11 @@ jobs:
       - run: cargo kani --features acvp-wrapper --harness chunk_nonce_injective
       - run: cargo kani --features acvp-wrapper --harness stream_framing
       - run: cargo kani --features acvp-wrapper --harness stream_truncation_detected
-      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected_k0
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected_k1
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected_k2
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected_k3
+      - run: cargo kani --features acvp-wrapper --harness stream_extension_detected_k4
       - run: cargo kani --features acvp-wrapper --harness stream_reorder_detected
       - run: cargo kani --features acvp-wrapper --harness kdf_labels_separated
       - run: cargo kani --features acvp-wrapper --harness stanza_binding_injective

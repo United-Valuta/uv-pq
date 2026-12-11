@@ -7,8 +7,9 @@ CI run is green, nothing below may be called proved.
 CI state (public branch adoption-20261209 @ 84931b1, run of 2026-12-09): `chunk_nonce_injective`, `stream_framing`
 and `stream_truncation_detected` reported VERIFICATION SUCCESSFUL; the runner was then killed during
 `stream_extension_detected` (CaDiCaL on 25M variables / 111M clauses, exit 143), so it and the harnesses after it
-did not run, and the job counts as failed. Fix in source (2026-12-11, not yet run): `writer_plan` preallocates
-capacity so the solver no longer explores `Vec::push`'s grow path. Overall status stays **not yet proved** until
+did not run, and the job counts as failed. Fix attempt 1 (2026-12-11, `writer_plan` preallocates capacity):
+the harness was stopped again on CI (run of 0d919e1). Fix 2 (2026-12-11, not yet run): the extension harness is
+split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. Overall status stays **not yet proved** until
 one whole Kani job is green.
 
 Kani is a bounded model checker for Rust (CBMC underneath). A harness is a theorem about the real function for
@@ -18,7 +19,7 @@ no input causes a panic, overflow or out-of-bounds access in the code it reaches
 | Harness | File | Property | Bounds |
 |---|---|---|---|
 | `chunk_nonce_injective` | `envelope.rs` | the STREAM nonce is injective in (index, final); layout `0^7 ‖ u32 index ‖ final` | none (all u32 × bool) |
-| `stream_framing`, `stream_truncation_detected`, `stream_extension_detected`, `stream_reorder_detected` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected (four harnesses since 2026-12-09: one combined harness ran out of memory on a CI runner) | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
+| `stream_framing`, `stream_truncation_detected`, `stream_extension_detected_k0`..`k4`, `stream_reorder_detected` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected (four harnesses since 2026-12-09: one combined harness ran out of memory on a CI runner) | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
 | `kdf_labels_separated` | `envelope.rs` | the v1/v2 wrap, payload and commitment HKDF labels are pairwise distinct and prefix-free | none (constants) |
 | `stanza_binding_injective` | `envelope.rs` | stanza AAD (core hash ‖ suite ‖ kid) and the key-wrap HKDF info are injective in their inputs | none (all 32+2+16-byte inputs) |
 | `xwing_combine_preimage_matches_draft` | `kem.rs` | the X-Wing combiner input is exactly `ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ XWingLabel` (draft-11 §5.3), 134 bytes | none (all 32-byte inputs) |
