@@ -1,0 +1,63 @@
+(* UV-PQ KEM 0x0001 (X-Wing combiner), computational model, case "post-quantum half broken", with the
+   ML-KEM binding step machine-checked (2026-12-11). Supersedes the paper step of xwing_pq_broken.ocv.
+
+   ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
+
+   ML-KEM is broken: the attacker gets the ML-KEM secret key and chooses the challenge ML-KEM ciphertext
+   itself. The decapsulation oracle is the real one: it refuses only the challenge pair of ciphertexts
+   (ct_M, ct_X) and computes ss_M = Decaps(sk_M, ct_M) for every other query.
+   Assumptions:
+   * ML-KEM is LEAK-BIND-K-CT for honestly generated keys (Cremers, Dax, Medinger, ePrint 2023/1933; holds
+     for FIPS 203 ML-KEM): even knowing the secret key, finding two different ciphertexts that decapsulate
+     to the same shared secret is hard. Stated below as a collision statement on decapf with probability
+     Pbind. UV-PQ stores ML-KEM keys as seeds, so the key pair is always honestly generated.
+   * Gap Diffie-Hellman in a prime-order group (X25519's cofactor and the low-order refusal not modelled).
+   * SHA3-256 is a random oracle. The constant label is omitted. *)
+
+param Nd.
+
+type keyseed [large, fixed].
+type skey [bounded].
+type ctm [bounded].
+type Z [large, bounded].
+type G [large, bounded].
+type ssm [large, fixed].
+type key [large, fixed].
+type hashkey [fixed].
+
+fun skgen(keyseed): skey.
+fun decapf(ctm, skey): ssm.
+
+proba Pbind.
+collision k <-R keyseed; forall c1: ctm, c2: ctm;
+  return(decapf(c1, skgen(k)) = decapf(c2, skgen(k))) <=(Pbind(time))=> return(c1 = c2).
+
+proba pGDH.
+proba pDistRerandom.
+expand DH_good_group(G, Z, g, exp, exp', mult).
+expand GDH(G, Z, g, exp, exp', mult, pGDH, pDistRerandom).
+expand ROM_hash_large_4(hashkey, ssm, G, G, G, key, H, hashoracle, NH).
+
+query secret k_chall.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    ks <-R keyseed;
+    skx <-R Z;
+    pkx: G <- exp(g, skx);
+    return(pkx, skgen(ks));
+    ((Ochall(ctm_c: ctm) :=
+        ex <-R Z;
+        ctx_c: G <- exp(g, ex);
+        k_chall: key <- H(hk, decapf(ctm_c, skgen(ks)), exp(pkx, ex), ctx_c, pkx);
+        return(ctx_c))
+     |
+     (foreach id <= Nd do
+        Odec(ctm_d: ctm, ctx_d: G) :=
+          find suchthat defined(ctm_c, ctx_c) && ctm_d = ctm_c && ctx_d = ctx_c then
+            yield
+          else
+            return(H(hk, decapf(ctm_d, skgen(ks)), exp(ctx_d, skx), ctx_d, pkx)))
+     |
+     run hashoracle(hk))

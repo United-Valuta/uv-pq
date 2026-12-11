@@ -7,6 +7,7 @@ computational: they state the hybrid claim as a reduction with explicit probabil
 |---|---|---|---|---|
 | `xwing_classical_broken.ocv` | KEM 0x0001 X-Wing | the whole classical half (chooses ss_X, ct_X, pk_X) | ML-KEM IND-CCA2; SHA3-256 random oracle | **proved** (CryptoVerif 2.13, CI run 48737853613): Adv ≤ 2·Penc(t,1,1,Nd) + 10·Nd·Pctxtcoll + 4(NH+Nd)/\|ssm\| |
 | `xwing_pq_broken.ocv` | KEM 0x0001 X-Wing | the whole ML-KEM half (chooses ss_M) | Gap-DH in a prime-order group; SHA3-256 random oracle; ML-KEM C2PRI on paper (see file header) | **proved** (same run): Adv ≤ 2·pGDH(t, 2·NH) + 4·pDistRerandom + 2(NH+Nd)/\|Z\| |
+| `xwing_pq_broken_bind.ocv` | KEM 0x0001 X-Wing | the whole ML-KEM half (gets sk_M, chooses ct_M); real oracle refusing only the challenge ciphertext pair | Gap-DH; SHA3-256 random oracle; ML-KEM LEAK-BIND-K-CT (ePrint 2023/1933) as a collision statement, replacing the paper C2PRI step | first CI run pending |
 | `frodo_hybrid_frodo_broken.ocv` | KEM 0x0004 universal combiner | the whole FrodoKEM component (chooses ss_F, ct_F, ek_F) | suite 0x0002 IND-CCA2 (proved above); SHA3-256 random oracle | **proved** (CI run 48810323574): Adv ≤ 2·Penc(t,1,1,Nd) + 6·Nd·Pctxtcoll + 4·NH/\|ssm\| |
 | `frodo_hybrid_t_broken.ocv` | KEM 0x0004 universal combiner | the whole 0x0002 component (chooses ss_T, ct_T, ek_T) | FrodoKEM-1344 IND-CCA2; SHA3-256 random oracle; no C2PRI needed (both ciphertexts hashed) | **proved** (CI run 48810323574): Adv ≤ 2·Penc(t,1,1,Nd) + 6·Nd·Pctxtcoll + 4·NH/\|ssm\| |
 
