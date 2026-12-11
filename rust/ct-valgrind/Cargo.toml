@@ -30,7 +30,7 @@ ml-dsa = "=0.1.2"
 sha3 = "=0.12.0"
 subtle = "2.6.1"
 # `frodo` mode only (KEM 0x0004's FrodoKEM half), same pins as rust/uvpq.
-frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std"] }
+frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std", "serde"] } # serde: 0.1.0 only imports String under it (fails to build with std alone)
 rand_core = "=0.10.1"
 
 [build-dependencies]

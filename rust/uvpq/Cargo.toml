@@ -39,7 +39,7 @@ subtle = "2.6.1"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdh", "alloc"] }
 # KEM 0x0004 only: FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2:2026), RustCrypto; rand_core for its keygen interface.
-frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std"] }
+frodo-kem = { version = "=0.1.0", default-features = false, features = ["frodo1344shake", "std", "serde"] } # serde: 0.1.0 only imports String under it (fails to build with std alone)
 rand_core = "=0.10.1"
 
 [dev-dependencies]
