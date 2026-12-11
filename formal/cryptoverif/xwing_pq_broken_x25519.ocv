@@ -1,0 +1,68 @@
+(* UV-PQ KEM 0x0001 (X-Wing combiner), computational model, case "post-quantum half broken", with the real
+   X25519 group (2026-12-11). Supersedes the prime-order group of xwing_pq_broken_bind.ocv for suite 0x0001.
+
+   ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
+
+   X25519 is modelled with CryptoVerif's library macro DH_X25519: Curve25519 as in RFC 7748, cofactor 8,
+   twist cofactor 4, single-coordinate Montgomery ladder, secret keys 32-byte strings clamped at use.
+   Gap Diffie-Hellman is assumed on the prime-order subgroup (as the macro requires). UV-PQ refuses an
+   all-zero X25519 output (x25519-dalek was_contributory, kem.rs), modelled as a refusal on zeroG.
+   ML-KEM is broken: the attacker gets the ML-KEM secret key and chooses the challenge ML-KEM ciphertext.
+   ML-KEM binding: LEAK-BIND-K-CT for honest keys (ePrint 2023/1933), as a collision statement.
+   SHA3-256 is a random oracle; the constant label is omitted.
+   Suite 0x0002 uses P-384, which has cofactor 1, so the prime-order models are exact for it. *)
+
+param Nd.
+
+type keyseed [large, fixed].
+type skey [bounded].
+type ctm [bounded].
+type ssm [large, fixed].
+type key [large, fixed].
+type hashkey [fixed].
+
+type G [bounded, large].
+type Z [fixed, large].
+type subG [bounded, large, nonuniform].
+type Zth [bounded, large, nonuniform].
+
+fun skgen(keyseed): skey.
+fun decapf(ctm, skey): ssm.
+
+proba Pbind.
+collision k <-R keyseed; forall c1: ctm, c2: ctm;
+  return(decapf(c1, skgen(k)) = decapf(c2, skgen(k))) <=(Pbind(time))=> return(c1 = c2).
+
+proba pGDH.
+proba pDistRerandom.
+expand DH_X25519(G, Z, g, exp, mult, subG, Zth, g_k, exp_div_k, exp_div_k', pow_k, subGtoG, zeroG, zero_subG).
+expand GDH(subG, Zth, g_k, exp_div_k, exp_div_k', mult, pGDH, pDistRerandom).
+expand ROM_hash_large_4(hashkey, ssm, G, G, G, key, H, hashoracle, NH).
+
+query secret k_chall.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    ks <-R keyseed;
+    skx <-R Z;
+    pkx: G <- exp(g, skx);
+    return(pkx, skgen(ks));
+    ((Ochall(ctm_c: ctm) :=
+        ex <-R Z;
+        ctx_c: G <- exp(g, ex);
+        ssx_c: G <- exp(pkx, ex);
+        if ssx_c = zeroG then yield else
+        k_chall: key <- H(hk, decapf(ctm_c, skgen(ks)), ssx_c, ctx_c, pkx);
+        return(ctx_c))
+     |
+     (foreach id <= Nd do
+        Odec(ctm_d: ctm, ctx_d: G) :=
+          find suchthat defined(ctm_c, ctx_c) && ctm_d = ctm_c && ctx_d = ctx_c then
+            yield
+          else
+            let ssx_d: G = exp(ctx_d, skx) in
+            if ssx_d = zeroG then yield else
+            return(H(hk, decapf(ctm_d, skgen(ks)), ssx_d, ctx_d, pkx)))
+     |
+     run hashoracle(hk))
