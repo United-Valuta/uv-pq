@@ -2,7 +2,7 @@
 #   cargo deny --locked check advisories bans
 # Every RustSec advisory (vulnerability, unmaintained, unsound, yanked) on a crate in
 # Cargo.lock fails the build. Exceptions need an entry in research/CRYPTO_EXCEPTIONS.md
-# and an `ignore` line here naming that entry; there are none today.
+# and an `ignore` line here naming that entry.
 
 [graph]
 all-features = true
@@ -12,7 +12,10 @@ version = 2
 yanked = "deny"
 unmaintained = "all"
 unsound = "all"
-ignore = []
+ignore = [
+    # EX-005: unmaintained build-time proc-macro under hax-lib (libcrux backends); not in the binary.
+    { id = "RUSTSEC-2026-0173", reason = "EX-005 research/CRYPTO_EXCEPTIONS.md: build-time proc-macro via hax-lib, no runtime code" },
+]
 
 [bans]
 multiple-versions = "warn"

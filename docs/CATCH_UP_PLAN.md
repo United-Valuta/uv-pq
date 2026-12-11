@@ -7,12 +7,12 @@ PREPARED (files ready, a maintainer action is needed), OPEN.
 
 | # | Item | Taken from | Status |
 |---|---|---|---|
-| 1 | ML-KEM backend on libcrux-ml-kem 0.0.12 (hax/F*-verified portable + AVX2/NEON), RustCrypto kept as differential reference | libcrux, mlkem-native | WRITTEN |
-| 2 | ML-DSA backend on libcrux-ml-dsa 0.0.12 (arithmetic, NTT, serialization verified) | libcrux | WRITTEN |
+| 1 | ML-KEM backend on libcrux-ml-kem 0.0.12 (hax/F*-verified portable + AVX2/NEON), RustCrypto kept as differential reference | libcrux, mlkem-native | DONE (ci green on 4 OSes, 149667c) |
+| 2 | ML-DSA backend on libcrux-ml-dsa 0.0.12 (arithmetic, NTT, serialization verified) | libcrux | DONE (ci green on 4 OSes, 149667c) |
 | 3 | State the verification scope per backend precisely (what is proved, under which assumptions), like mlkem-native's SOUNDNESS.md | mlkem-native | OPEN (next) |
-| 4 | Point the ACVP / Wycheproof / KAT runners at the shipping backends (today they drive RustCrypto; libcrux equality is covered by difftest-libcrux) | AWS-LC CI | OPEN |
+| 4 | Point the ACVP / Wycheproof / KAT runners at the shipping backends (ML-KEM-768/1024 ACVP now also runs the shipping libcrux path; Wycheproof/KAT still RustCrypto) | AWS-LC CI | PARTIAL |
 | 5 | Kani on UV-PQ's own glue only, whole job green: STREAM framing/truncation/extension/reorder, KDF labels, stanza binding, X-Wing combiner layout, decoder panic-freedom | (decision) | WRITTEN (extension now compositional) |
-| 6 | Structural zeroization: heap test over every suite + static gate (`tools/zeroize-gate.py`) | (finding 2026-12-11) | WRITTEN |
+| 6 | Structural zeroization: heap test over every suite + static gate (`tools/zeroize-gate.py`) | (finding 2026-12-11) | DONE (every suite 0 hits on 4 OSes; gate green) |
 | 7 | Benchmarks before/after the backend switch, published with runner CPU (`bench` workflow, PERFORMANCE.md) | mlkem-native | baseline running; after-run once pushed |
 | 8 | OSS-Fuzz enrollment (12 cargo-fuzz targets + seed corpus) | BoringSSL, liboqs, Go, CIRCL | PREPARED (`publish/oss-fuzz/`, maintainer submits) |
 | 9 | Independent review with a published report | Go (Trail of Bits) | PREPARED (audit brief exists; maintainer decides) |

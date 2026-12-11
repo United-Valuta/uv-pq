@@ -162,13 +162,76 @@ macro_rules! kem_case {
     }};
 }
 
+// Since 2026-12-11 the library ships ML-KEM through libcrux (src/mlkem_backend.rs). For ML-KEM-768/1024 every case
+// is therefore run twice: against RustCrypto (above) and against the SHIPPING path, i.e. UV-PQ's own wrapper
+// `uvpq::mlkem_backend` (seed keys, encapsulation with the FIPS 203 ek check), and libcrux directly where ACVP hands
+// over an expanded dk (the wrapper only takes seeds, as UV-PQ stores seeds). A case passes only if both agree.
+macro_rules! kem_shipping {
+    ($w:path, $lc:ident, $sk:expr, $mode:expr, $g:expr, $t:expr) => {{
+        use $w as w;
+        (|| -> Result<(), String> {
+            let (g, t) = ($g, $t);
+            let seed = || -> Result<[u8; 64], String> {
+                let mut v = hx(&t["d"]);
+                v.extend(hx(&t["z"]));
+                v.try_into().map_err(|_| "d||z must be 64 bytes".to_string())
+            };
+            match ($mode, s(g, "function")) {
+                ("keyGen", _) => {
+                    let sd = seed()?;
+                    cmp("libcrux ek", &w::from_seed(&sd).public_key()[..], &hx(&t["ek"]))?;
+                    let (lsk, _) = libcrux_ml_kem::$lc::generate_key_pair(sd).into_parts();
+                    cmp("libcrux dk", lsk.as_slice(), &hx(&t["dk"]))
+                }
+                (_, "encapsulation") => {
+                    let m: [u8; 32] = hx(&t["m"]).try_into().map_err(|_| "m length".to_string())?;
+                    let (c, k) = w::encapsulate(&hx(&t["ek"]), &m).map_err(|e| format!("libcrux encaps: {e:?}"))?;
+                    cmp("libcrux c", &c, &hx(&t["c"]))?;
+                    cmp("libcrux k", &k[..], &hx(&t["k"]))
+                }
+                (_, "decapsulation") => {
+                    let k = if s(g, "keyFormat") == "seed" {
+                        w::decapsulate(&w::from_seed(&seed()?), &hx(&t["c"])).map_err(|e| format!("libcrux decaps: {e:?}"))?.to_vec()
+                    } else {
+                        let dk: [u8; $sk] = hx(&t["dk"]).try_into().map_err(|_| "dk length".to_string())?;
+                        let c = hx(&t["c"]);
+                        let ct = libcrux_ml_kem::MlKemCiphertext::try_from(c.as_slice()).map_err(|_| "c length".to_string())?;
+                        libcrux_ml_kem::$lc::decapsulate(&dk.into(), &ct).to_vec()
+                    };
+                    cmp("libcrux k", &k, &hx(&t["k"]))
+                }
+                (_, "encapsulationKeyCheck") => {
+                    let ok = w::encapsulate(&hx(&t["ek"]), &[0u8; 32]).is_ok();
+                    let want = t["testPassed"].as_bool().ok_or("no testPassed")?;
+                    if ok == want { Ok(()) } else { Err(format!("libcrux ek check gave {ok}, expected {want}")) }
+                }
+                (_, "decapsulationKeyCheck") => {
+                    let ok = match <[u8; $sk]>::try_from(hx(&t["dk"])) {
+                        Ok(a) => libcrux_ml_kem::$lc::portable::validate_private_key_only(&a.into()),
+                        Err(_) => false,
+                    };
+                    let want = t["testPassed"].as_bool().ok_or("no testPassed")?;
+                    if ok == want { Ok(()) } else { Err(format!("libcrux dk check gave {ok}, expected {want}")) }
+                }
+                (m, f) => Err(format!("unhandled ML-KEM {m}/{f}")),
+            }
+        })()
+    }};
+}
+
 fn kem(mode: &str, g: &Value, t: &Value) -> Result<R, String> {
-    match s(g, "parameterSet") {
+    let rc = match s(g, "parameterSet") {
         "ML-KEM-512" => kem_case!(ml_kem::MlKem512, mode, g, t),
         "ML-KEM-768" => kem_case!(ml_kem::MlKem768, mode, g, t),
         "ML-KEM-1024" => kem_case!(ml_kem::MlKem1024, mode, g, t),
         p => Err(format!("unknown parameter set {p}")),
+    }?;
+    match s(g, "parameterSet") {
+        "ML-KEM-768" => kem_shipping!(uvpq::mlkem_backend::l768, mlkem768, 2400, mode, g, t)?,
+        "ML-KEM-1024" => kem_shipping!(uvpq::mlkem_backend::l1024, mlkem1024, 3168, mode, g, t)?,
+        _ => {} // ML-KEM-512 is not used by UV-PQ
     }
+    Ok(rc)
 }
 
 // ---------------------------------------------------------------- ML-DSA
