@@ -135,6 +135,20 @@ macro_rules! mlkem_case {
     }};
 }
 
+/// Same liboqs case on the SHIPPING path (libcrux through uvpq::mlkem_backend, since 2026-12-11).
+macro_rules! mlkem_shipping_case {
+    ($w:ident, $c:expr) => {{
+        let seed: [u8; 64] = hx(&$c["dz"]).try_into().unwrap();
+        let dk = uvpq::mlkem_backend::$w::from_seed(&seed);
+        assert_eq!(dk.public_key()[..], hx(&$c["pk"])[..], "shipping ML-KEM keygen");
+        let m: [u8; 32] = hx(&$c["m"]).try_into().unwrap();
+        let (ct, ss) = uvpq::mlkem_backend::$w::encapsulate(&hx(&$c["pk"]), &m).unwrap();
+        assert_eq!(ct, hx(&$c["ct"]), "shipping ML-KEM encaps");
+        assert_eq!(ss.to_vec(), hx(&$c["ss"]));
+        assert_eq!(uvpq::mlkem_backend::$w::decapsulate(&dk, &ct).unwrap().to_vec(), hx(&$c["ss"]), "shipping ML-KEM decaps");
+    }};
+}
+
 fn mldsa_case<P: ml_dsa::MlDsaParams>(c: &Value) {
     use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, Signature, VerifyingKey};
     let xi = ml_dsa::B32::try_from(hx(&c["xi"]).as_slice()).unwrap();
@@ -144,6 +158,19 @@ fn mldsa_case<P: ml_dsa::MlDsaParams>(c: &Value) {
     let s = Signature::<P>::decode(&EncodedSignature::<P>::try_from(hx(&c["sig"]).as_slice()).unwrap()).unwrap();
     assert!(vk.verify_with_context(&hx(&c["msg"]), &hx(&c["ctx"]), &s), "liboqs ML-DSA signature");
     assert!(!vk.verify_with_context(&hx(&c["msg"]), b"other", &s));
+    // shipping path (libcrux through uvpq::mldsa_backend)
+    use uvpq::mldsa_backend::Level;
+    let xi: [u8; 32] = hx(&c["xi"]).try_into().unwrap();
+    let ship = |pk_of: fn(&[u8; 32]) -> Vec<u8>, verify: fn(&[u8], &[u8], &[u8], &[u8]) -> bool| {
+        assert_eq!(pk_of(&xi), hx(&c["pk"]), "shipping ML-DSA keygen from xi");
+        assert!(verify(&hx(&c["pk"]), &hx(&c["msg"]), &hx(&c["ctx"]), &hx(&c["sig"])), "shipping ML-DSA verifies liboqs signature");
+        assert!(!verify(&hx(&c["pk"]), &hx(&c["msg"]), b"other", &hx(&c["sig"])));
+    };
+    match hx(&c["pk"]).len() {
+        1952 => ship(uvpq::mldsa_backend::MlDsa65::public_from_seed, uvpq::mldsa_backend::MlDsa65::verify),
+        2592 => ship(uvpq::mldsa_backend::MlDsa87::public_from_seed, uvpq::mldsa_backend::MlDsa87::verify),
+        n => panic!("unexpected ML-DSA public key length {n}"),
+    }
 }
 
 #[test]
@@ -152,8 +179,14 @@ fn liboqs_crosscheck() {
     let mut n = 0;
     for c in v["kem"].as_array().unwrap() {
         match c["alg"].as_str().unwrap() {
-            "ml_kem_768" => mlkem_case!(ml_kem::MlKem768, c),
-            "ml_kem_1024" => mlkem_case!(ml_kem::MlKem1024, c),
+            "ml_kem_768" => {
+                mlkem_case!(ml_kem::MlKem768, c);
+                mlkem_shipping_case!(l768, c);
+            }
+            "ml_kem_1024" => {
+                mlkem_case!(ml_kem::MlKem1024, c);
+                mlkem_shipping_case!(l1024, c);
+            }
             a => panic!("unknown {a}"),
         }
         n += 1;

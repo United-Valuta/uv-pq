@@ -157,6 +157,72 @@ fn dsa_sign<P: ml_dsa::MlDsaParams>(g: &Value, t: &Value, seeded: bool) -> Resul
 }
 
 /// A backend panic counts as a refusal (so it agrees with "invalid" and disagrees with "valid").
+/// The SHIPPING path (since 2026-12-11 UV-PQ runs ML-KEM and ML-DSA on libcrux through `uvpq::mlkem_backend` and
+/// `uvpq::mldsa_backend`). Returns None for cases this path cannot take: ML-KEM-512 / ML-DSA-44 (not used by UV-PQ),
+/// expanded decapsulation keys (UV-PQ stores seeds only) and expanded signing keys. Signing is hedged on the
+/// shipping path, so a signing case checks the public key from the seed and that the produced signature verifies.
+fn shipping(f: &str, ps: &str, g: &Value, pk: &[u8], t: &Value) -> Option<Result<bool, String>> {
+    use uvpq::mldsa_backend::{Level, MlDsa65, MlDsa87};
+    macro_rules! kem {
+        ($w:ident) => {{
+            Some((|| -> Result<bool, String> {
+                if f.contains("semi_expanded") {
+                    return Err("unreachable".into());
+                }
+                if f.ends_with("encaps_test.json") {
+                    let Ok(m) = <[u8; 32]>::try_from(hx(&t["m"])) else { return Ok(false) };
+                    let Ok((c, k)) = uvpq::mlkem_backend::$w::encapsulate(&hx(&t["ek"]), &m) else { return Ok(false) };
+                    return if c == hx(&t["c"]) && k.to_vec() == hx(&t["K"]) { Ok(true) } else { Err("shipping c/K differ".into()) };
+                }
+                let Ok(seed) = <[u8; 64]>::try_from(hx(&t["seed"])) else { return Ok(false) };
+                let dk = uvpq::mlkem_backend::$w::from_seed(&seed);
+                if t.get("ek").is_some() && dk.public_key()[..] != hx(&t["ek"])[..] {
+                    return Err("shipping ek differs".into());
+                }
+                if f.contains("keygen_seed") {
+                    return Ok(true);
+                }
+                let Ok(k) = uvpq::mlkem_backend::$w::decapsulate(&dk, &hx(&t["c"])) else { return Ok(false) };
+                if k.to_vec() == hx(&t["K"]) { Ok(true) } else { Err("shipping K differs".into()) }
+            })())
+        }};
+    }
+    fn dsa<P: Level>(f: &str, g: &Value, pk: &[u8], t: &Value) -> Option<Result<bool, String>> {
+        if f.contains("sign_noseed") {
+            return None;
+        }
+        if f.contains("sign_seed") {
+            let Ok(xi) = <[u8; 32]>::try_from(hx(&g["privateSeed"])) else { return Some(Ok(false)) };
+            let gpk = P::public_from_seed(&xi);
+            if g.get("publicKey").is_some() && gpk != pk {
+                return Some(Err("shipping pk from seed differs".into()));
+            }
+            let (msg, ctx) = (hx(&t["msg"]), hx(&t["ctx"]));
+            return Some(match P::sign(&xi, &msg, &ctx) {
+                Ok(sig) if P::verify(&gpk, &msg, &ctx, &sig) => Ok(true),
+                Ok(_) => Err("shipping signature does not verify".into()),
+                Err(_) => Ok(false),
+            });
+        }
+        Some(Ok(P::verify(pk, &hx(&t["msg"]), &hx(&t["ctx"]), &hx(&t["sig"]))))
+    }
+    match ps {
+        _ if f.contains("semi_expanded") => None,
+        "ML-KEM-768" => kem!(l768),
+        "ML-KEM-1024" => kem!(l1024),
+        _ if f.starts_with("mldsa_65") => dsa::<MlDsa65>(f, g, pk, t),
+        _ if f.starts_with("mldsa_87") => dsa::<MlDsa87>(f, g, pk, t),
+        _ => None,
+    }
+}
+
+fn guarded_opt(f: impl FnOnce() -> Option<Result<bool, String>>) -> Option<Result<bool, String>> {
+    match panic::catch_unwind(AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(_) => Some(Err("shipping path panicked".into())),
+    }
+}
+
 fn guarded(f: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
     panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or(Ok(false))
 }
@@ -175,6 +241,7 @@ fn main() {
     ];
     panic::set_hook(Box::new(|_| {}));
     let (mut total, mut failed, mut skipped) = (0usize, 0usize, 0usize);
+    let mut ship_n = 0usize;
     let mut rows = Vec::new();
     for f in files {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{f}")).expect(f)).expect(f);
@@ -211,10 +278,15 @@ fn main() {
                     _ => Err(format!("unhandled group {ps}")),
                 };
                 let expect = t["result"].as_str().unwrap_or("");
-                let agree = match (expect, &r) {
-                    ("valid", Ok(true)) | ("invalid", Ok(false)) | ("acceptable", Ok(_)) => true,
-                    _ => false,
-                };
+                let ok = |r: &Result<bool, String>| matches!((expect, r), ("valid", Ok(true)) | ("invalid", Ok(false)) | ("acceptable", Ok(_)));
+                let mut agree = ok(&r);
+                if let Some(rs) = guarded_opt(|| shipping(f, ps, g, &pk, t)) {
+                    ship_n += 1;
+                    if !ok(&rs) {
+                        agree = false;
+                        println!("FAIL(shipping) {f} tcId {}: expected {expect}, got {rs:?}", t["tcId"]);
+                    }
+                }
                 let flagged = |x: &str| t["flags"].as_array().is_some_and(|a| a.iter().any(|v| v == x));
                 n += 1;
                 if !agree && expect == "invalid" && f.contains("sign_noseed") && flagged("InvalidPrivateKey") {
@@ -245,6 +317,7 @@ fn main() {
     println!("| **total** | **{total}** | **{}** | **{failed}** | **{skipped}** |", total - failed - skipped);
     println!();
     println!("Wycheproof total: {}/{total} agree, {skipped} skipped, {failed} failed", total - failed - skipped);
+    println!("of which {ship_n} cases were also run on the shipping libcrux path (ML-KEM-768/1024, ML-DSA-65/87) and had to agree");
     if failed > 0 || total == 0 {
         std::process::exit(1);
     }

@@ -167,8 +167,7 @@ macro_rules! kem_case {
 // `uvpq::mlkem_backend` (seed keys, encapsulation with the FIPS 203 ek check), and libcrux directly where ACVP hands
 // over an expanded dk (the wrapper only takes seeds, as UV-PQ stores seeds). A case passes only if both agree.
 macro_rules! kem_shipping {
-    ($w:path, $lc:ident, $sk:expr, $mode:expr, $g:expr, $t:expr) => {{
-        use $w as w;
+    ($w:ident, $lc:ident, $sk:expr, $mode:expr, $g:expr, $t:expr) => {{
         (|| -> Result<(), String> {
             let (g, t) = ($g, $t);
             let seed = || -> Result<[u8; 64], String> {
@@ -179,19 +178,19 @@ macro_rules! kem_shipping {
             match ($mode, s(g, "function")) {
                 ("keyGen", _) => {
                     let sd = seed()?;
-                    cmp("libcrux ek", &w::from_seed(&sd).public_key()[..], &hx(&t["ek"]))?;
+                    cmp("libcrux ek", &uvpq::mlkem_backend::$w::from_seed(&sd).public_key()[..], &hx(&t["ek"]))?;
                     let (lsk, _) = libcrux_ml_kem::$lc::generate_key_pair(sd).into_parts();
                     cmp("libcrux dk", lsk.as_slice(), &hx(&t["dk"]))
                 }
                 (_, "encapsulation") => {
                     let m: [u8; 32] = hx(&t["m"]).try_into().map_err(|_| "m length".to_string())?;
-                    let (c, k) = w::encapsulate(&hx(&t["ek"]), &m).map_err(|e| format!("libcrux encaps: {e:?}"))?;
+                    let (c, k) = uvpq::mlkem_backend::$w::encapsulate(&hx(&t["ek"]), &m).map_err(|e| format!("libcrux encaps: {e:?}"))?;
                     cmp("libcrux c", &c, &hx(&t["c"]))?;
                     cmp("libcrux k", &k[..], &hx(&t["k"]))
                 }
                 (_, "decapsulation") => {
                     let k = if s(g, "keyFormat") == "seed" {
-                        w::decapsulate(&w::from_seed(&seed()?), &hx(&t["c"])).map_err(|e| format!("libcrux decaps: {e:?}"))?.to_vec()
+                        uvpq::mlkem_backend::$w::decapsulate(&uvpq::mlkem_backend::$w::from_seed(&seed()?), &hx(&t["c"])).map_err(|e| format!("libcrux decaps: {e:?}"))?.to_vec()
                     } else {
                         let dk: [u8; $sk] = hx(&t["dk"]).try_into().map_err(|_| "dk length".to_string())?;
                         let c = hx(&t["c"]);
@@ -201,7 +200,7 @@ macro_rules! kem_shipping {
                     cmp("libcrux k", &k, &hx(&t["k"]))
                 }
                 (_, "encapsulationKeyCheck") => {
-                    let ok = w::encapsulate(&hx(&t["ek"]), &[0u8; 32]).is_ok();
+                    let ok = uvpq::mlkem_backend::$w::encapsulate(&hx(&t["ek"]), &[0u8; 32]).is_ok();
                     let want = t["testPassed"].as_bool().ok_or("no testPassed")?;
                     if ok == want { Ok(()) } else { Err(format!("libcrux ek check gave {ok}, expected {want}")) }
                 }
@@ -227,8 +226,8 @@ fn kem(mode: &str, g: &Value, t: &Value) -> Result<R, String> {
         p => Err(format!("unknown parameter set {p}")),
     }?;
     match s(g, "parameterSet") {
-        "ML-KEM-768" => kem_shipping!(uvpq::mlkem_backend::l768, mlkem768, 2400, mode, g, t)?,
-        "ML-KEM-1024" => kem_shipping!(uvpq::mlkem_backend::l1024, mlkem1024, 3168, mode, g, t)?,
+        "ML-KEM-768" => kem_shipping!(l768, mlkem768, 2400, mode, g, t)?,
+        "ML-KEM-1024" => kem_shipping!(l1024, mlkem1024, 3168, mode, g, t)?,
         _ => {} // ML-KEM-512 is not used by UV-PQ
     }
     Ok(rc)

@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: ignore
 
   wycheproof:
-    name: Wycheproof ML-KEM (decaps, encaps, keygen, semi-expanded) / ML-DSA (verify, sign) vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2
+    name: Wycheproof ML-KEM (decaps, encaps, keygen, semi-expanded) / ML-DSA (verify, sign) vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 and the shipping libcrux path
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +103,7 @@ jobs:
           cargo run --release --locked --example wycheproof -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"
 
   acvp:
-    name: NIST ACVP ML-KEM / ML-DSA / SLH-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 / slh-dsa 0.2.0
+    name: NIST ACVP ML-KEM / ML-DSA / SLH-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 / slh-dsa 0.2.0 (ML-KEM also on the shipping libcrux path)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
