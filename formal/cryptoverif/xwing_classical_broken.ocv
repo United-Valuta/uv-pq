@@ -9,7 +9,7 @@
    Query: the combined shared secret of the challenge is indistinguishable from random, while the attacker
    may decapsulate every pair (ct_M, ct_X) except the challenge pair. *)
 
-param NH, Nd.
+param Nd.
 
 type keyseed [large, fixed].
 type pkey [bounded].

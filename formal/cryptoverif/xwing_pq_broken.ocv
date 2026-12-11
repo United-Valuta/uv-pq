@@ -7,13 +7,13 @@
    macros DH_good_group + GDH: a prime-order group; X25519's cofactor and UV-PQ's low-order refusal are not
    modelled); SHA3-256 is a random oracle. The constant label is omitted.
 
-   The decapsulation oracle refuses the challenge pair (ss_M*, ct_X*). A real oracle refuses the pair
-   (ct_M*, ct_X*). The step between the two is ML-KEM's ciphertext second-preimage resistance (C2PRI):
-   finding ct_M' != ct_M* with Decaps(ct_M') = ss_M* is hard even with the ML-KEM secret key, because it is a
+   The decapsulation oracle refuses the challenge pair of ML-KEM shared secret and X25519 ciphertext. A real oracle
+   refuses the challenge pair of ML-KEM and X25519 ciphertexts. The step between the two is ML-KEM's ciphertext second-preimage resistance (C2PRI):
+   finding a second ML-KEM ciphertext that decapsulates to the challenge secret is hard even with the ML-KEM secret key, because it is a
    property of ML-KEM's hash functions (X-Wing paper, ePrint 2024/039). That step is argued on paper, not
    machine-checked here. *)
 
-param NH, Nd.
+param Nd.
 
 type Z [large, bounded].
 type G [large, bounded].
