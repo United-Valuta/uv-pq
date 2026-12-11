@@ -12,7 +12,8 @@ the harness was stopped again on CI (run of 0d919e1). Fix 2 (2026-12-11, not yet
 split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. That run (d0301b6) was also
 killed, about a minute into `k0` (one record), so the cause is not the length range; not diagnosed. Since
 2026-12-11 the extension harnesses run in a separate, non-blocking job (`kani-extension`): **the extension property
-is not proved**. The other harnesses are reported by the main job. Overall status stays **not yet proved** until
+is not proved**. A cheaper form, `stream_extension_detected_boundaries` (concrete lengths at every writer
+branch boundary, appended record symbolic, `assert!` instead of `assert_eq!`), runs first in that job (not yet run). The other harnesses are reported by the main job. Overall status stays **not yet proved** until
 one whole Kani job is green.
 
 Kani is a bounded model checker for Rust (CBMC underneath). A harness is a theorem about the real function for

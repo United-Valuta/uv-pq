@@ -783,6 +783,24 @@ mod proofs {
         extension_detected_in(4 * CHUNK, 4 * CHUNK + 1);
     }
 
+    /// Extension, cheaper form (2026-12-11): concrete plaintext lengths at every branch boundary of the writer
+    /// (0, 1, k*CHUNK - 1, k*CHUNK, k*CHUNK + 1 for k = 1..4), with the appended record fully symbolic. The writer's
+    /// control flow depends only on how many full chunks there are and whether a remainder exists, so these
+    /// lengths exercise every path of `writer_plan`; together with `chunk_nonce_injective` (a final nonce never
+    /// equals a non-final one) this covers the extension property without a symbolic length.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn stream_extension_detected_boundaries() {
+        let lens = [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK - 1, 2 * CHUNK, 2 * CHUNK + 1, 3 * CHUNK - 1, 3 * CHUNK,
+            3 * CHUNK + 1, 4 * CHUNK - 1, 4 * CHUNK, 4 * CHUNK + 1];
+        let i: usize = kani::any();
+        kani::assume(i < lens.len());
+        let mut longer = writer_plan(lens[i]);
+        longer.push(Rec { nonce: chunk_nonce(longer.len() as u32, kani::any()), size: kani::any() });
+        assert!(reader(&longer).is_none());
+    }
+
     /// Swapping two records is detected.
     #[kani::proof]
     #[kani::unwind(14)]
