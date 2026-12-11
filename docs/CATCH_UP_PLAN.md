@@ -1,0 +1,27 @@
+# UV-PQ maturity catch-up plan (2026-12-11)
+
+Source of the priorities: `docs/PEER_COMPARISON.md` (13 peers, read 2026-12-11) and the maintainer decision of
+2026-12-11 "verified backends instead of reinventing; Kani only on our own glue; structural zeroization; honest
+benchmarks; prepare external maturity". Status words: DONE (verified on CI), WRITTEN (in source, CI run pending),
+PREPARED (files ready, a maintainer action is needed), OPEN.
+
+| # | Item | Taken from | Status |
+|---|---|---|---|
+| 1 | ML-KEM backend on libcrux-ml-kem 0.0.12 (hax/F*-verified portable + AVX2/NEON), RustCrypto kept as differential reference | libcrux, mlkem-native | WRITTEN |
+| 2 | ML-DSA backend on libcrux-ml-dsa 0.0.12 (arithmetic, NTT, serialization verified) | libcrux | WRITTEN |
+| 3 | State the verification scope per backend precisely (what is proved, under which assumptions), like mlkem-native's SOUNDNESS.md | mlkem-native | OPEN (next) |
+| 4 | Point the ACVP / Wycheproof / KAT runners at the shipping backends (today they drive RustCrypto; libcrux equality is covered by difftest-libcrux) | AWS-LC CI | OPEN |
+| 5 | Kani on UV-PQ's own glue only, whole job green: STREAM framing/truncation/extension/reorder, KDF labels, stanza binding, X-Wing combiner layout, decoder panic-freedom | (decision) | WRITTEN (extension now compositional) |
+| 6 | Structural zeroization: heap test over every suite + static gate (`tools/zeroize-gate.py`) | (finding 2026-12-11) | WRITTEN |
+| 7 | Benchmarks before/after the backend switch, published with runner CPU (`bench` workflow, PERFORMANCE.md) | mlkem-native | baseline running; after-run once pushed |
+| 8 | OSS-Fuzz enrollment (12 cargo-fuzz targets + seed corpus) | BoringSSL, liboqs, Go, CIRCL | PREPARED (`publish/oss-fuzz/`, maintainer submits) |
+| 9 | Independent review with a published report | Go (Trail of Bits) | PREPARED (audit brief exists; maintainer decides) |
+| 10 | CMVP path decision | AWS-LC, OpenSSL | FOUNDER_DECISION_REQUIRED |
+| 11 | Constant-time check on compiled output (KyberSlash-style regressions) | mlkem-native, Apple DIT | OPEN |
+| 12 | Written out-of-scope threats (power, EM, fault) next to the fault-protection design | mlkem-native | OPEN |
+| 13 | Cryptofuzz differential harness | AWS-LC | OPEN |
+| 14 | X25519MLKEM768 interop as a test target | OpenSSL, wolfSSL, Go, BoringSSL | OPEN |
+
+Not adopted: own primitive implementations (UV-PQ implements no primitives). FrodoKEM, SLH-DSA, P-384 and
+X25519/Ed25519 keep their current crates because no formally verified Rust implementation exists to adopt;
+FrodoKEM gets extra tests (official KAT 100/100, liboqs bit-for-bit, fuzz target, taint run).

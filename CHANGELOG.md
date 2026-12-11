@@ -8,7 +8,9 @@ unchanged; everything below is additive.
   MLKEM1024-P384, pure ML-KEM-1024 and the FrodoKEM hybrid (`rust/uvpq/src/mlkem_backend.rs`). Outputs are
   byte-identical (FIPS 203 is deterministic for fixed seeds; difftest-libcrux checks it per round). libcrux has no
   zeroize, so the wrapper wipes the stored private key itself. RustCrypto `ml-kem` remains for the ACVP wrapper and
-  as the differential reference. ML-DSA, SLH-DSA, FrodoKEM, P-384, X25519/Ed25519 stay on their current backends.
+  as the differential reference. **ML-DSA-65/87 likewise moves to libcrux-ml-dsa 0.0.12** (field arithmetic, NTT and serialization hax/F*-verified;
+  `rust/uvpq/src/mldsa_backend.rs`, hedged signing, expanded key wiped after use). SLH-DSA, FrodoKEM, P-384 and
+  X25519/Ed25519 stay on their current backends (no formally verified Rust implementation to adopt).
 - **Zeroization fix**: `ml-kem`, `ml-dsa` and `slh-dsa` are now built with their `zeroize` feature; without it they
   left secret state (ML-DSA seed xi, expanded key) in freed memory. Found by the heap zeroization test on CI.
 - **Bindings: Python (ctypes), Go (cgo), Swift (SwiftPM)** over the C ABI, tested against the same vectors as Dart/JVM

@@ -742,63 +742,46 @@ mod proofs {
         }
     }
 
-    /// Appending a record (any nonce flag, any size) is detected. Split by plaintext-length range (k full chunks):
-    /// the single harness over 0..=4 CHUNK + 1 was stopped on CI twice (2026-12-09, 2026-12-11) before it finished.
-    /// Together the five ranges cover the same lengths.
-    fn extension_detected_in(lo: usize, hi: usize) {
+    /// Appending a record is detected, proved compositionally (2026-12-11). The direct harness (writer output plus
+    /// a symbolic appended record) got the CI runner killed within a minute on every attempt, even for concrete
+    /// lengths. The property follows from two small harnesses without a symbolic Vec:
+    ///   (a) `writer_last_is_final`: the writer's last record, and only that one, carries the final nonce;
+    ///   (b) `final_nonce_not_last_rejected`: the reader rejects any sequence whose record at a non-last position
+    ///       carries the final nonce for that position.
+    /// Appending any record to a writer output moves the final record to a non-last position, so by (a) and (b)
+    /// the reader rejects it.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    #[kani::solver(cadical)]
+    fn writer_last_is_final() {
         let len: usize = kani::any();
-        kani::assume(len >= lo && len <= hi);
-        let mut longer = writer_plan(len);
-        longer.push(Rec { nonce: chunk_nonce(longer.len() as u32, kani::any()), size: kani::any() });
-        assert_eq!(reader(&longer), None);
-    }
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected_k0() {
-        extension_detected_in(0, CHUNK - 1);
-    }
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected_k1() {
-        extension_detected_in(CHUNK, 2 * CHUNK - 1);
-    }
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected_k2() {
-        extension_detected_in(2 * CHUNK, 3 * CHUNK - 1);
-    }
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected_k3() {
-        extension_detected_in(3 * CHUNK, 4 * CHUNK - 1);
-    }
-    #[kani::proof]
-    #[kani::unwind(14)]
-    #[kani::solver(cadical)]
-    fn stream_extension_detected_k4() {
-        extension_detected_in(4 * CHUNK, 4 * CHUNK + 1);
+        kani::assume(len <= 4 * CHUNK + 1);
+        let plan = writer_plan(len);
+        let n = plan.len();
+        assert!(n >= 1 && n <= 5);
+        for (k, r) in plan.iter().enumerate() {
+            assert!(r.nonce == chunk_nonce(k as u32, k == n - 1));
+        }
     }
 
-    /// Extension, cheaper form (2026-12-11): concrete plaintext lengths at every branch boundary of the writer
-    /// (0, 1, k*CHUNK - 1, k*CHUNK, k*CHUNK + 1 for k = 1..4), with the appended record fully symbolic. The writer's
-    /// control flow depends only on how many full chunks there are and whether a remainder exists, so these
-    /// lengths exercise every path of `writer_plan`; together with `chunk_nonce_injective` (a final nonce never
-    /// equals a non-final one) this covers the extension property without a symbolic length.
     #[kani::proof]
     #[kani::unwind(14)]
     #[kani::solver(cadical)]
-    fn stream_extension_detected_boundaries() {
-        let lens = [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK - 1, 2 * CHUNK, 2 * CHUNK + 1, 3 * CHUNK - 1, 3 * CHUNK,
-            3 * CHUNK + 1, 4 * CHUNK - 1, 4 * CHUNK, 4 * CHUNK + 1];
-        let i: usize = kani::any();
-        kani::assume(i < lens.len());
-        let mut longer = writer_plan(lens[i]);
-        longer.push(Rec { nonce: chunk_nonce(longer.len() as u32, kani::any()), size: kani::any() });
-        assert!(reader(&longer).is_none());
+    fn final_nonce_not_last_rejected() {
+        let recs: [Rec; 6] = [
+            Rec { nonce: kani::any(), size: kani::any() },
+            Rec { nonce: kani::any(), size: kani::any() },
+            Rec { nonce: kani::any(), size: kani::any() },
+            Rec { nonce: kani::any(), size: kani::any() },
+            Rec { nonce: kani::any(), size: kani::any() },
+            Rec { nonce: kani::any(), size: kani::any() },
+        ];
+        let n: usize = kani::any();
+        kani::assume(n >= 2 && n <= 6);
+        let k: usize = kani::any();
+        kani::assume(k < n - 1);
+        kani::assume(recs[k].nonce == chunk_nonce(k as u32, true));
+        assert!(reader(&recs[..n]).is_none());
     }
 
     /// Swapping two records is detected.

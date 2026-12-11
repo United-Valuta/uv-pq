@@ -3,11 +3,11 @@
 //! Pure PQ suites (`SigParams::ed25519 == false`, 0x0105) sign the same M' with the PQ component only.
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa65, MlDsa87, MlDsaParams, Signature as DsaSig, VerifyingKey as DsaVk};
 use slh_dsa::{ParameterSet, Sha2_128s, Sha2_256s, Signature as SlhSig, SigningKey as SlhSk, VerifyingKey as SlhVk};
 use zeroize::Zeroizing;
 
 use crate::encoding::Writer;
+use crate::mldsa_backend::{Level, MlDsa65, MlDsa87};
 use crate::primitives::{random, sha512};
 use crate::suites::{sig_params, PqSig, SigParams};
 use crate::Error;
@@ -23,24 +23,17 @@ pub fn message_representative(suite: u16, ctx: &[u8], msg: &[u8]) -> Result<Vec<
     Ok(Writer::new().raw(PREFIX).u16(suite).short(ctx)?.raw(&sha512(&[msg])).done())
 }
 
-pub(crate) fn mldsa_pub<P: MlDsaParams>(xi: &[u8]) -> Vec<u8> {
-    let seed = ml_dsa::B32::try_from(xi).expect("32-byte xi");
-    ExpandedSigningKey::<P>::from_seed(&seed).verifying_key().encode().to_vec()
+// ML-DSA via libcrux-ml-dsa (src/mldsa_backend.rs); xi is always 32 bytes (checked by the callers' length checks).
+pub(crate) fn mldsa_pub<P: Level>(xi: &[u8]) -> Vec<u8> {
+    P::public_from_seed(xi.try_into().expect("32-byte xi"))
 }
 
-pub(crate) fn mldsa_sign<P: MlDsaParams>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
-    let seed = ml_dsa::B32::try_from(xi).expect("32-byte xi");
-    let sk = ExpandedSigningKey::<P>::from_seed(&seed);
-    let mut rng = getrandom::SysRng;
-    let s = sk.sign_randomized(mp, ctx, &mut rng).map_err(|_| Error::Backend("ML-DSA sign"))?;
-    Ok(s.encode().to_vec())
+pub(crate) fn mldsa_sign<P: Level>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8>, Error> {
+    P::sign(xi.try_into().map_err(|_| Error::Key("ML-DSA seed length"))?, mp, ctx)
 }
 
-pub(crate) fn mldsa_verify<P: MlDsaParams>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    let Ok(epk) = EncodedVerifyingKey::<P>::try_from(pk) else { return false };
-    let Ok(esig) = EncodedSignature::<P>::try_from(sig) else { return false };
-    let Some(s) = DsaSig::<P>::decode(&esig) else { return false };
-    DsaVk::<P>::decode(&epk).verify_with_context(mp, ctx, &s)
+pub(crate) fn mldsa_verify<P: Level>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    P::verify(pk, mp, ctx, sig)
 }
 
 // SLH-DSA secret = SK.seed || SK.prf || PK.seed || PK.root (n bytes each). PK.root is

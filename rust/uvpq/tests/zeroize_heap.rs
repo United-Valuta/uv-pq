@@ -130,6 +130,67 @@ fn no_freed_heap_block_keeps_a_seed() {
     assert_eq!(hits, 0, "{hits} freed heap block(s) still contained a secret seed");
 }
 
+/// Structural check (2026-12-11, after the ml-dsa finding): EVERY implemented KEM and signature suite. For each
+/// suite a fresh key is generated outside the armed window; inside it the secret object is decoded (which re-runs
+/// key expansion, the code path key generation uses), used (seal + open for KEM suites, sign + verify for signature
+/// suites) and dropped. No freed heap block may still contain the secret's first or last 32 bytes. A new suite or a
+/// backend without zeroize therefore fails here, not in a review.
+#[test]
+fn every_suite_leaves_no_secret_on_the_heap() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let p = Policy::all_suites();
+    let signer = objects::generate_sig_key(uvpq::SIG_MLDSA65_ED25519).unwrap();
+    let signers = vec![signer.public_key.clone()];
+    let needles_of = |k: &[u8]| -> Vec<[u8; 32]> {
+        let first: [u8; 32] = k[..32].try_into().unwrap();
+        let last: [u8; 32] = k[k.len() - 32..].try_into().unwrap();
+        if first == last { vec![first] } else { vec![first, last] }
+    };
+    let mut report = Vec::new();
+    for suite in [uvpq::KEM_XWING, uvpq::KEM_MLKEM1024_P384, uvpq::KEM_MLKEM1024, uvpq::KEM_FRODO1344_MLKEM1024_P384] {
+        let sk = objects::generate_kem_key_suite(suite).unwrap();
+        let obj = objects::encode_secret_key(&sk);
+        let pk = sk.public_key.clone();
+        let needles = needles_of(&sk.key[..]);
+        drop(sk);
+        arm(&needles);
+        {
+            let k = objects::decode_secret_key(&obj, KIND::KEM_SECRET_KEY, &p).unwrap();
+            let env = seal(b"per-suite zeroize check", &SealOptions { context: "uv-zeroize/suite", recipients: &[pk.clone()], signer: None }).unwrap();
+            let keys = [&k];
+            let o = OpenOptions { context: "uv-zeroize/suite", keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
+            assert_eq!(&open(&env, &o).unwrap().plaintext[..], b"per-suite zeroize check");
+        }
+        let (hits, freed) = disarm();
+        report.push(format!("KEM 0x{suite:04x}: freed {freed}, hits {hits}"));
+        for d in DETAILS.lock().map(|d| d.clone()).unwrap_or_default() {
+            eprintln!("--- KEM 0x{suite:04x}: {d}");
+        }
+    }
+    for suite in [uvpq::SIG_MLDSA65_ED25519, uvpq::SIG_MLDSA87_ED25519, uvpq::SIG_SLHDSA128S_ED25519, uvpq::SIG_SLHDSA256S_ED25519, uvpq::SIG_MLDSA87] {
+        let sk = objects::generate_sig_key(suite).unwrap();
+        let obj = objects::encode_secret_key(&sk);
+        let pk = sk.public_key.clone();
+        let needles = needles_of(&sk.key[..]);
+        drop(sk);
+        arm(&needles);
+        {
+            let k = objects::decode_secret_key(&obj, KIND::SIG_SECRET_KEY, &p).unwrap();
+            let sig = objects::sign(&k, "uv-zeroize/sig", b"m").unwrap();
+            assert!(objects::verify(&pk, "uv-zeroize/sig", b"m", &sig, &p).unwrap());
+        }
+        let (hits, freed) = disarm();
+        report.push(format!("SIG 0x{suite:04x}: freed {freed}, hits {hits}"));
+        for d in DETAILS.lock().map(|d| d.clone()).unwrap_or_default() {
+            eprintln!("--- SIG 0x{suite:04x}: {d}");
+        }
+    }
+    for r in &report {
+        eprintln!("{r}");
+    }
+    assert!(report.iter().all(|r| r.ends_with("hits 0")), "a suite left secret bytes in freed heap memory: {report:?}");
+}
+
 /// Positive control: a plain Vec holding a seed, dropped without zeroizing, MUST be caught.
 #[test]
 fn control_a_plain_vec_is_caught() {

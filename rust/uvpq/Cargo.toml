@@ -30,6 +30,7 @@ libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["m
 # RustCrypto ml-kem stays for the ACVP wrapper binary and examples/acvp.rs (expanded-key ACVP interface) and as the
 # reference in the byte-for-byte differential test against libcrux (rust/difftest-libcrux).
 ml-kem = { version = "=0.3.4", features = ["zeroize"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65", "mldsa87"] }
 ml-dsa = { version = "=0.1.2", features = ["zeroize"] }
 slh-dsa = { version = "=0.2.0", features = ["zeroize"] }
 x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }

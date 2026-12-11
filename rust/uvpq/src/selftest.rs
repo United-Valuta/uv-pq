@@ -11,11 +11,11 @@
 use std::sync::OnceLock;
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
-use ml_dsa::{MlDsa65, MlDsa87};
 use slh_dsa::{Sha2_128s, Sha2_256s};
 use x25519_dalek::{PublicKey as XPub, StaticSecret};
 
 use crate::encoding::Reader;
+use crate::mldsa_backend::{MlDsa65, MlDsa87};
 use crate::mlkem_backend::{l1024, l768};
 use crate::primitives::{aes_gcm_open, aes_gcm_seal, ct_eq, hkdf, sha3_256, sha512, shake256};
 use crate::{mlkem1024_p384, sig, Error};

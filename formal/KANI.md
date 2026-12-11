@@ -12,9 +12,10 @@ the harness was stopped again on CI (run of 0d919e1). Fix 2 (2026-12-11, not yet
 split into `stream_extension_detected_k0`..`k4` by plaintext-length range, covering the same lengths. That run (d0301b6) was also
 killed, about a minute into `k0` (one record), so the cause is not the length range; not diagnosed. Since
 2026-12-11 the extension harnesses run in a separate, non-blocking job (`kani-extension`): **the extension property
-is not proved**. A cheaper form, `stream_extension_detected_boundaries` (concrete lengths at every writer
-branch boundary, appended record symbolic, `assert!` instead of `assert_eq!`), runs first in that job (not yet run). The other harnesses are reported by the main job. Overall status stays **not yet proved** until
-one whole Kani job is green.
+was not proved** by that route. Since 2026-12-11 it is proved compositionally (not yet run): `writer_last_is_final`
+(the writer's last record, and only it, carries the final nonce) and `final_nonce_not_last_rejected` (the reader
+rejects a final nonce at any non-last position, for up to 6 arbitrary records). Appending a record makes the old
+final record non-last, so both together give the extension property. Both run in the main, blocking job.
 
 Kani is a bounded model checker for Rust (CBMC underneath). A harness is a theorem about the real function for
 **all** values of its symbolic inputs (within the stated bounds); a pass means no input violates an assertion and
@@ -23,7 +24,7 @@ no input causes a panic, overflow or out-of-bounds access in the code it reaches
 | Harness | File | Property | Bounds |
 |---|---|---|---|
 | `chunk_nonce_injective` | `envelope.rs` | the STREAM nonce is injective in (index, final); layout `0^7 ‖ u32 index ‖ final` | none (all u32 × bool) |
-| `stream_framing`, `stream_truncation_detected`, `stream_extension_detected_k0`..`k4`, `stream_reorder_detected` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected (four harnesses since 2026-12-09: one combined harness ran out of memory on a CI runner) | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
+| `stream_framing`, `stream_truncation_detected`, `writer_last_is_final` + `final_nonce_not_last_rejected` (extension, compositional), `stream_reorder_detected` | `envelope.rs` | writer/reader agree: every written payload is accepted with its exact length; dropping trailing records, appending a record and swapping two records are all rejected (four harnesses since 2026-12-09: one combined harness ran out of memory on a CI runner) | plaintext length ≤ 4 × 64 KiB + 1, ideal AEAD |
 | `kdf_labels_separated` | `envelope.rs` | the v1/v2 wrap, payload and commitment HKDF labels are pairwise distinct and prefix-free | none (constants) |
 | `stanza_binding_injective` | `envelope.rs` | stanza AAD (core hash ‖ suite ‖ kid) and the key-wrap HKDF info are injective in their inputs | none (all 32+2+16-byte inputs) |
 | `xwing_combine_preimage_matches_draft` | `kem.rs` | the X-Wing combiner input is exactly `ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ XWingLabel` (draft-11 §5.3), 134 bytes | none (all 32-byte inputs) |

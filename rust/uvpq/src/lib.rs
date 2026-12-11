@@ -13,6 +13,7 @@ pub mod frodo1344_mlkem1024_p384;
 pub mod kem;
 pub mod kem_suite;
 pub mod keys;
+pub mod mldsa_backend;
 pub mod mlkem1024;
 pub mod mlkem1024_p384;
 pub mod mlkem_backend;

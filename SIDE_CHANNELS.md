@@ -44,6 +44,10 @@ drops everything, and requires that **no freed heap block still contains any of 
 (ML-KEM seed, ML-DSA xi, Ed25519 seed). A positive control (a plain `Vec` dropped without zeroizing) must be
 caught, which proves the inspector works.
 
+Since 2026-12-11 the check is structural: `every_suite_leaves_no_secret_on_the_heap` repeats it for every
+implemented KEM and signature suite (decode, use, drop), and `tools/zeroize-gate.py` (CI `zeroize-gate`) fails if a
+primitive crate loses its `zeroize` feature or a libcrux key type is used outside the wrappers that wipe it.
+
 Not covered: stack copies and registers, memory paged to disk, core dumps, other processes. Secret key
 objects are `Zeroizing`; that removes heap copies on drop, nothing more.
 

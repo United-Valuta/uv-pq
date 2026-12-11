@@ -6,9 +6,9 @@
 //!   pk  = mldsaPK (1952) || edPK (32);  sk = mldsaSeed (32) || edSeed (32);  sig = 3309 + 64
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
-use ml_dsa::MlDsa65;
 use zeroize::Zeroizing;
 
+use crate::mldsa_backend::MlDsa65;
 use crate::primitives::{random, sha512};
 use crate::sig::{mldsa_pub, mldsa_sign, mldsa_verify};
 use crate::Error;

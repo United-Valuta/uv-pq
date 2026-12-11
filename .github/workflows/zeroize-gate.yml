@@ -1,0 +1,15 @@
+# Copy to .github/workflows/zeroize-gate.yml in the public uv-pq repo (2026-12-11).
+# Static half of the zeroization check; the dynamic half is rust/uvpq/tests/zeroize_heap.rs in `ci`.
+name: zeroize-gate
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  gate:
+    name: zeroize features on, libcrux keys only inside wiping wrappers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -I tools/zeroize-gate.py .
