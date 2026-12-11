@@ -46,3 +46,5 @@ caught, which proves the inspector works.
 
 Not covered: stack copies and registers, memory paged to disk, core dumps, other processes. Secret key
 objects are `Zeroizing`; that removes heap copies on drop, nothing more.
+
+**Finding (CI, 2026-12-11, first run of this test):** 4 freed heap blocks still held the ML-DSA seed xi, on all four CI platforms. Cause: `ml-kem`, `ml-dsa` and `slh-dsa` wipe secret state on drop only with their `zeroize` feature, which UV-PQ did not enable; `ml-dsa` 0.1.2 `SigningKey::from_seed` keeps a boxed copy of xi (and the expanded key s1, s2, t0 was not wiped either). Fix: the `zeroize` feature is enabled for all three in `uvpq` and `ct-valgrind` (Cargo.toml). Status: fix written, the CI run that confirms it is pending. `frodo-kem` 0.1.0 needs no feature: its `DecryptionKey` and `SharedSecret` are `ZeroizeOnDrop` unconditionally (src/hazmat/models.rs), and key generation wipes its seed buffers (src/hazmat/traits.rs). The heap test does not exercise suite 0x0004 yet.
