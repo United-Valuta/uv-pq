@@ -3,6 +3,14 @@
 ## Unreleased (toward 0.1.0-preview.10)
 Not tagged. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive.
+- **ML-KEM backend: libcrux-ml-kem 0.0.12** (Cryspen; portable + AVX2 field arithmetic, NTT, serialization and the
+  generic algorithms formally verified with hax + F*) replaces RustCrypto `ml-kem` inside the library for X-Wing,
+  MLKEM1024-P384, pure ML-KEM-1024 and the FrodoKEM hybrid (`rust/uvpq/src/mlkem_backend.rs`). Outputs are
+  byte-identical (FIPS 203 is deterministic for fixed seeds; difftest-libcrux checks it per round). libcrux has no
+  zeroize, so the wrapper wipes the stored private key itself. RustCrypto `ml-kem` remains for the ACVP wrapper and
+  as the differential reference. ML-DSA, SLH-DSA, FrodoKEM, P-384, X25519/Ed25519 stay on their current backends.
+- **Zeroization fix**: `ml-kem`, `ml-dsa` and `slh-dsa` are now built with their `zeroize` feature; without it they
+  left secret state (ML-DSA seed xi, expanded key) in freed memory. Found by the heap zeroization test on CI.
 - **Bindings: Python (ctypes), Go (cgo), Swift (SwiftPM)** over the C ABI, tested against the same vectors as Dart/JVM
   (`bindings/README.md`, CI `bindings`). Written; the Python pure tests run locally, the library tests run only in CI.
 - **Fuzzing**: cargo-fuzz targets per API (envelope, signature, key decoders, protected keys, raw KEM) with a seed corpus

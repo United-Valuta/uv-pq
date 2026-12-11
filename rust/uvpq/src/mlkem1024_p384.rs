@@ -3,13 +3,13 @@
 //! (SP 800-186), PRG SHAKE256, KDF SHA3-256, C2PRI combiner
 //! `ss = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384")`.
 //! The draft can still change before it becomes an RFC; the revision is pinned in SPEC.md.
-//! UV-PQ does not modify the construction. ML-KEM via RustCrypto `ml-kem`, P-384 via RustCrypto `p384`.
+//! UV-PQ does not modify the construction. ML-KEM via libcrux-ml-kem (formally verified, see mlkem_backend.rs), P-384 via RustCrypto `p384`.
 
-use ml_kem::{Decapsulate, DecapsulationKey1024, EncapsulationKey1024, KeyExport, Seed};
 use p384::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p384::{PublicKey as P384Public, SecretKey as P384Secret};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
+use crate::mlkem_backend::l1024 as mlkem;
 use crate::primitives::{random, sha3_256, shake256};
 use crate::Error;
 
@@ -59,7 +59,7 @@ pub(crate) fn dh(k: &P384Secret, peer: &P384Public) -> Zeroizing<[u8; 48]> {
 }
 
 struct Expanded {
-    dk: DecapsulationKey1024,
+    dk: mlkem::DecapKey,
     k: P384Secret,
     ek_t: [u8; P384_ELEM],
 }
@@ -70,9 +70,8 @@ fn expand(sk: &[u8]) -> Result<Expanded, Error> {
     }
     let mut e = Zeroizing::new([0u8; 64 + P384_SEED]);
     shake256(sk, &mut e[..]);
-    let mut seed = Seed::default();
-    seed.copy_from_slice(&e[..64]);
-    let dk = DecapsulationKey1024::from_seed(seed);
+    let seed: &[u8; 64] = e[..64].try_into().expect("64 bytes");
+    let dk = mlkem::from_seed(seed);
     let k = random_scalar(&e[64..])?;
     let ek_t = element(&k.public_key());
     Ok(Expanded { dk, k, ek_t })
@@ -80,7 +79,7 @@ fn expand(sk: &[u8]) -> Result<Expanded, Error> {
 
 pub fn public_key(sk: &[u8]) -> Result<Vec<u8>, Error> {
     let x = expand(sk)?;
-    let mut pk = x.dk.encapsulation_key().to_bytes().to_vec();
+    let mut pk = x.dk.public_key().to_vec();
     pk.extend_from_slice(&x.ek_t);
     Ok(pk)
 }
@@ -105,18 +104,16 @@ pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES])
         return Err(Error::Key("MLKEM1024-P384 public key must be 1665 bytes"));
     }
     let (pk_m, pk_t) = pk.split_at(MLKEM_PK);
-    let arr = pk_m.try_into().map_err(|_| Error::Key("ML-KEM-1024 public key length"))?;
-    let ek = EncapsulationKey1024::new(arr).map_err(|_| Error::Key("invalid ML-KEM-1024 public key"))?;
-    let peer = decode_element(pk_t).ok_or(Error::Key("invalid P-384 public key"))?;
-    let mut m = ml_kem::B32::default();
+    let mut m = Zeroizing::new([0u8; 32]);
     m.copy_from_slice(&randomness[..32]);
-    let (ct_m, ss_m) = ek.encapsulate_deterministic(&m);
-    m.zeroize();
+    // ML-KEM public-key check first (FIPS 203 §7.2, inside mlkem::encapsulate), then the P-384 point, as before.
+    let (ct_m, ss_m) = mlkem::encapsulate(pk_m, &m)?;
+    let peer = decode_element(pk_t).ok_or(Error::Key("invalid P-384 public key"))?;
     let k_e = random_scalar(&randomness[32..])?;
     let ct_t = element(&k_e.public_key());
     let ss_t = dh(&k_e, &peer);
-    let ss = combine(&ss_m, &ss_t[..], &ct_t, pk_t);
-    let mut ct = ct_m.to_vec();
+    let ss = combine(&ss_m[..], &ss_t[..], &ct_t, pk_t);
+    let mut ct = ct_m;
     ct.extend_from_slice(&ct_t);
     Ok((ss, ct))
 }
@@ -135,7 +132,7 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     let (ct_m, ct_t) = ct.split_at(MLKEM_CT);
     // Explicit rejection of an invalid point: public data only (hybrid-kems-12 §4.2).
     let peer = decode_element(ct_t).ok_or(Error::Kem("P-384 element invalid"))?;
-    let ss_m = x.dk.decapsulate_slice(ct_m).map_err(|_| Error::Kem("ML-KEM ciphertext length"))?;
+    let ss_m = mlkem::decapsulate(&x.dk, ct_m)?;
     let ss_t = dh(&x.k, &peer);
-    Ok(Zeroizing::new(combine(&ss_m, &ss_t[..], ct_t, &x.ek_t)))
+    Ok(Zeroizing::new(combine(&ss_m[..], &ss_t[..], ct_t, &x.ek_t)))
 }

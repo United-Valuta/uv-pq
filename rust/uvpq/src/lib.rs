@@ -15,6 +15,7 @@ pub mod kem_suite;
 pub mod keys;
 pub mod mlkem1024;
 pub mod mlkem1024_p384;
+pub mod mlkem_backend;
 pub mod objects;
 pub mod primitives;
 pub mod provenance;

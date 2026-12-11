@@ -25,6 +25,10 @@ required-features = ["acvp-wrapper"]
 [dependencies]
 # zeroize: without it ml-kem/ml-dsa/slh-dsa do NOT wipe secret state on drop (ml-dsa boxes a copy of the seed
 # xi on the heap). Found by tests/zeroize_heap.rs on CI, 2026-12-11.
+# ML-KEM backend since 2026-12-11: libcrux (hax/F*-verified portable + AVX2 code), see src/mlkem_backend.rs.
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem768", "mlkem1024"] }
+# RustCrypto ml-kem stays for the ACVP wrapper binary and examples/acvp.rs (expanded-key ACVP interface) and as the
+# reference in the byte-for-byte differential test against libcrux (rust/difftest-libcrux).
 ml-kem = { version = "=0.3.4", features = ["zeroize"] }
 ml-dsa = { version = "=0.1.2", features = ["zeroize"] }
 slh-dsa = { version = "=0.2.0", features = ["zeroize"] }

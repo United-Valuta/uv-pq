@@ -1,7 +1,7 @@
 # Parameter levels of the algorithms in UV-PQ — published estimates (2026-12-10)
 
 What this is: the security level of each parameter set UV-PQ uses, as **published by the algorithm teams and NIST**.
-No new attack research and no own estimator run. The figures were read at the primary sources on 2026-12-10 by the
+No new attack research; an own estimator run (2026-12-11) is recorded under "Not verified" below. The figures were read at the primary sources on 2026-12-10 by the
 United Valuta Cryptography Assurance Lab (register 2026.12.3); UV-PQ cites them here and did not re-read every table
 itself. The CI category gate (`tools/assurance/check-uvpq-category.mjs`) checks that the category-5 policies and
 profiles only contain suites whose components are listed below as category 5.
@@ -29,9 +29,23 @@ a flaw in the young post-quantum component. `0x0004` has two post-quantum compon
 (module lattices and plain LWE), so it stays category 5 if either holds (SPEC §3.3).
 
 Not verified (open, recorded honestly):
-- **No own lattice-estimator run.** The figures are the teams' published results, which is what official reviews
-  cite. A run of the open-source lattice-estimator per lattice parameter set, recorded with the estimator commit and
-  date, is an open measurement item.
+- **Own lattice-estimator run: done 2026-12-11** (workflow `lattice-estimator`, GitHub runner, SageMath container;
+  github.com/malb/lattice-estimator at commit 67e4e7d7f658b572128c22698a0fb6226e1e8358; parameter sets as shipped by
+  the estimator; `rough` mode = core-SVP style cost, 2^0.292·b classical sieving). log2 of the cheapest estimated cost:
+
+  | estimator set | used in UV-PQ as | cheapest attack | log2(rop) | others |
+  |---|---|---|---|---|
+  | Kyber768 | ML-KEM-768 (X-Wing, 0x0001) | dual_hybrid | 174.3 | usvp 182.2 |
+  | Kyber1024 | ML-KEM-1024 (0x0002, 0x0003, 0x0004) | dual_hybrid | 241.8 | usvp 255.2 |
+  | Frodo1344 | FrodoKEM-1344 (0x0004) | dual_hybrid | 261.0 | usvp 271.6 |
+  | Dilithium3_MSIS_StrUnf / _WkUnf | ML-DSA-65 (forgery side, MSIS) | lattice | 176.1 / 186.3 | |
+  | Dilithium5_MSIS_StrUnf / _WkUnf | ML-DSA-87 (forgery side, MSIS) | lattice | 253.5 / 265.4 | |
+  | Kyber512, Frodo640, Frodo976, Dilithium2 | not used | | 115.5, 140.3, 201.5, 121.8 | |
+
+  These are core-SVP style numbers under the estimator's cost models (not gate counts), so they sit below the teams'
+  refined gate-count estimates in the table above, as expected; they agree with the published core-SVP figures in
+  order of magnitude and ranking. The ML-DSA key-recovery side (MLWE) is not in the estimator's scheme list and was
+  not run. Re-run monthly by the same workflow; a drop between runs is a watch item (CRYPTO_AGILITY_RUNBOOK §E).
 - **FIPS 204 vs Dilithium v3.1, value by value: checked 2026-12-11** (FIPS 204 Tables 1-2 and Appendix D;
   Dilithium specification v3.1 Tables 1-2, text extracted from the official PDFs). For ML-DSA-65 / Dilithium3 and
   ML-DSA-87 / Dilithium5 every lattice parameter is **equal**: q = 8380417, d = 13, tau = 49 / 60,

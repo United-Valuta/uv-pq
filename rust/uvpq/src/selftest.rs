@@ -5,18 +5,18 @@
 //! service (the C ABI checks `ensure()` before every call). `run()` repeats the tests on demand.
 //!
 //! The known answers in `selftest_kat.bin` were computed by OpenSSL 3.5 (`ts/tools/gen-selftest-kats.ts`), an
-//! implementation independent of the RustCrypto backend tested here. This is readiness work for a future
+//! implementation independent of the backends tested here (libcrux for ML-KEM, RustCrypto for the rest). This is readiness work for a future
 //! FIPS 140-3 validation; UV-PQ is NOT a validated module.
 
 use std::sync::OnceLock;
 
 use ed25519_dalek::{Signer as _, SigningKey as EdSk, VerifyingKey as EdVk};
 use ml_dsa::{MlDsa65, MlDsa87};
-use ml_kem::{Decapsulate, DecapsulationKey1024, DecapsulationKey768, KeyExport, Seed};
 use slh_dsa::{Sha2_128s, Sha2_256s};
 use x25519_dalek::{PublicKey as XPub, StaticSecret};
 
 use crate::encoding::Reader;
+use crate::mlkem_backend::{l1024, l768};
 use crate::primitives::{aes_gcm_open, aes_gcm_seal, ct_eq, hkdf, sha3_256, sha512, shake256};
 use crate::{mlkem1024_p384, sig, Error};
 
@@ -82,20 +82,18 @@ pub fn run_on(kat: &[u8]) -> Result<(), Error> {
     check(aes_gcm_open(&key, &nonce, k[12], &bad).is_err(), "self-test AES-256-GCM tag check")?;
 
     // ML-KEM-768 / ML-KEM-1024: key generation from (d || z) and decapsulation
-    let mut seed = Seed::default();
-    seed.copy_from_slice(k[15]);
-    let dk = DecapsulationKey768::from_seed(seed);
-    check(dk.encapsulation_key().to_bytes()[..] == *k[16], "self-test ML-KEM-768 keygen")?;
-    let ss = dk.decapsulate_slice(k[17]).map_err(|_| fail("self-test ML-KEM-768 ciphertext"))?;
-    check(ct_eq(&ss, k[18]), "self-test ML-KEM-768 decaps")?;
-    check(implicit_rejection_ok(k[17], k[51], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-768 implicit rejection")?;
-    let mut seed = Seed::default();
-    seed.copy_from_slice(k[19]);
-    let dk = DecapsulationKey1024::from_seed(seed);
-    check(dk.encapsulation_key().to_bytes()[..] == *k[20], "self-test ML-KEM-1024 keygen")?;
-    let ss = dk.decapsulate_slice(k[21]).map_err(|_| fail("self-test ML-KEM-1024 ciphertext"))?;
-    check(ct_eq(&ss, k[22]), "self-test ML-KEM-1024 decaps")?;
-    check(implicit_rejection_ok(k[21], k[52], |c| dk.decapsulate_slice(c).ok().map(|s| s.to_vec())), "self-test ML-KEM-1024 implicit rejection")?;
+    let seed: &[u8; 64] = k[15].try_into().map_err(|_| fail("self-test ML-KEM-768 seed"))?;
+    let dk = l768::from_seed(seed);
+    check(dk.public_key()[..] == *k[16], "self-test ML-KEM-768 keygen")?;
+    let ss = l768::decapsulate(&dk, k[17]).map_err(|_| fail("self-test ML-KEM-768 ciphertext"))?;
+    check(ct_eq(&ss[..], k[18]), "self-test ML-KEM-768 decaps")?;
+    check(implicit_rejection_ok(k[17], k[51], |c| l768::decapsulate(&dk, c).ok().map(|s| s.to_vec())), "self-test ML-KEM-768 implicit rejection")?;
+    let seed: &[u8; 64] = k[19].try_into().map_err(|_| fail("self-test ML-KEM-1024 seed"))?;
+    let dk = l1024::from_seed(seed);
+    check(dk.public_key()[..] == *k[20], "self-test ML-KEM-1024 keygen")?;
+    let ss = l1024::decapsulate(&dk, k[21]).map_err(|_| fail("self-test ML-KEM-1024 ciphertext"))?;
+    check(ct_eq(&ss[..], k[22]), "self-test ML-KEM-1024 decaps")?;
+    check(implicit_rejection_ok(k[21], k[52], |c| l1024::decapsulate(&dk, c).ok().map(|s| s.to_vec())), "self-test ML-KEM-1024 implicit rejection")?;
 
     // ML-DSA-65 / ML-DSA-87: key generation from xi, verification KAT, and a changed message must fail
     check(sig::mldsa_pub::<MlDsa65>(k[23]) == k[24], "self-test ML-DSA-65 keygen")?;

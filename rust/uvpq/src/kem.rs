@@ -1,7 +1,7 @@
 //! X-Wing hybrid KEM (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 + X25519,
 //! ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel). UV addition: low-order refusal.
 
-use ml_kem::{DecapsulationKey768, Decapsulate, EncapsulationKey768, KeyExport, Seed};
+use crate::mlkem_backend::l768 as mlkem;
 use x25519_dalek::{PublicKey as XPub, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -16,7 +16,7 @@ const MLKEM_CT: usize = 1088;
 const LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
 struct Expanded {
-    dk: DecapsulationKey768,
+    dk: mlkem::DecapKey,
     sk_x: StaticSecret,
     pk_x: [u8; 32],
 }
@@ -27,9 +27,8 @@ fn expand(sk: &[u8]) -> Result<Expanded, Error> {
     }
     let mut e = Zeroizing::new([0u8; 96]);
     shake256(sk, &mut e[..]);
-    let mut seed = Seed::default();
-    seed.copy_from_slice(&e[..64]);
-    let dk = DecapsulationKey768::from_seed(seed);
+    let seed: &[u8; 64] = e[..64].try_into().expect("64 bytes");
+    let dk = mlkem::from_seed(seed);
     let mut xs = [0u8; 32];
     xs.copy_from_slice(&e[64..]);
     let sk_x = StaticSecret::from(xs);
@@ -40,7 +39,7 @@ fn expand(sk: &[u8]) -> Result<Expanded, Error> {
 
 pub fn public_key(sk: &[u8]) -> Result<Vec<u8>, Error> {
     let x = expand(sk)?;
-    let mut pk = x.dk.encapsulation_key().to_bytes().to_vec();
+    let mut pk = x.dk.public_key().to_vec();
     pk.extend_from_slice(&x.pk_x);
     Ok(pk)
 }
@@ -74,31 +73,24 @@ fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
     sha3_256(&[&combine_preimage(ss_m, ss_x, ct_x, pk_x)[..]])
 }
 
-fn mlkem_ek(pk_m: &[u8]) -> Result<EncapsulationKey768, Error> {
-    let arr = pk_m.try_into().map_err(|_| Error::Key("ML-KEM-768 public key length"))?;
-    EncapsulationKey768::new(arr).map_err(|_| Error::Key("invalid ML-KEM-768 public key"))
-}
-
 /// Deterministic encapsulation (eseed = m (32) || ek_X (32)); for test vectors only.
 pub fn encapsulate_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<([u8; 32], Vec<u8>), Error> {
     if pk.len() != PUBLIC_KEY_BYTES {
         return Err(Error::Key("X-Wing public key must be 1216 bytes"));
     }
     let (pk_m, pk_x) = pk.split_at(MLKEM_PK);
-    let ek = mlkem_ek(pk_m)?;
-    let mut m = ml_kem::B32::default();
+    let mut m = Zeroizing::new([0u8; 32]);
     m.copy_from_slice(&eseed[..32]);
-    let (ct_m, ss_m) = ek.encapsulate_deterministic(&m);
-    m.zeroize();
+    let (ct_m, ss_m) = mlkem::encapsulate(pk_m, &m)?;
     let mut ekx = [0u8; 32];
     ekx.copy_from_slice(&eseed[32..]);
     let ek_x = StaticSecret::from(ekx);
     ekx.zeroize();
     let ct_x = XPub::from(&ek_x).to_bytes();
     let mut ss_x = x25519(&ek_x, pk_x)?;
-    let ss = combine(&ss_m, &ss_x, &ct_x, pk_x);
+    let ss = combine(&ss_m[..], &ss_x, &ct_x, pk_x);
     ss_x.zeroize();
-    let mut ct = ct_m.to_vec();
+    let mut ct = ct_m;
     ct.extend_from_slice(&ct_x);
     Ok((ss, ct))
 }
@@ -115,9 +107,9 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     }
     let x = expand(sk)?;
     let (ct_m, ct_x) = ct.split_at(MLKEM_CT);
-    let ss_m = x.dk.decapsulate_slice(ct_m).map_err(|_| Error::Kem("ML-KEM ciphertext length"))?;
+    let ss_m = mlkem::decapsulate(&x.dk, ct_m)?;
     let mut ss_x = x25519(&x.sk_x, ct_x)?;
-    let ss = combine(&ss_m, &ss_x, ct_x, &x.pk_x);
+    let ss = combine(&ss_m[..], &ss_x, ct_x, &x.pk_x);
     ss_x.zeroize();
     Ok(Zeroizing::new(ss))
 }
