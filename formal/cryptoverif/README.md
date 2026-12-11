@@ -5,12 +5,15 @@ computational: they state the hybrid claim as a reduction with explicit probabil
 
 | Model | Combiner | Attacker controls | Assumptions | Status |
 |---|---|---|---|---|
-| `xwing_classical_broken.ocv` | KEM 0x0001 X-Wing | the whole classical half (chooses ss_X, ct_X, pk_X) | ML-KEM IND-CCA2; SHA3-256 random oracle | first CI run pending |
-| `xwing_pq_broken.ocv` | KEM 0x0001 X-Wing | the whole ML-KEM half (chooses ss_M) | Gap-DH in a prime-order group; SHA3-256 random oracle; ML-KEM C2PRI on paper (see file header) | first CI run pending |
+| `xwing_classical_broken.ocv` | KEM 0x0001 X-Wing | the whole classical half (chooses ss_X, ct_X, pk_X) | ML-KEM IND-CCA2; SHA3-256 random oracle | **proved** (CryptoVerif 2.13, CI run 48737853613): Adv ≤ 2·Penc(t,1,1,Nd) + 10·Nd·Pctxtcoll + 4(NH+Nd)/\|ssm\| |
+| `xwing_pq_broken.ocv` | KEM 0x0001 X-Wing | the whole ML-KEM half (chooses ss_M) | Gap-DH in a prime-order group; SHA3-256 random oracle; ML-KEM C2PRI on paper (see file header) | **proved** (same run): Adv ≤ 2·pGDH(t, 2·NH) + 4·pDistRerandom + 2(NH+Nd)/\|Z\| |
 
-Query in both: the challenge shared secret is indistinguishable from random while every other decapsulation
+Both proofs were found by CryptoVerif's automatic mode, no manual proof steps. Penc is the IND-CCA2 advantage
+against ML-KEM, pGDH the Gap-DH advantage, NH the number of hash queries, Nd the number of decapsulation queries;
+|ssm| = 2^256 and |Z| is the group order. Query in both: the challenge shared secret is indistinguishable from random while every other decapsulation
 is answered (IND-CCA). Run: `bash formal/cryptoverif/check.sh` (needs `cryptoverif`; CI installs it with opam).
 
-Not yet modelled: KEM 0x0002 (ML-KEM-1024 + P-384, same combiner shape, so the same two models apply with
-P-384 for the group), KEM 0x0004 (three components), X25519's cofactor and the low-order refusal, and the
+KEM 0x0002 (ML-KEM-1024 + P-384) has the same combiner shape, SHA3-256(ss_PQ || ss_T || ct_T || ek_T || label), so
+the same two abstract models cover it with ML-KEM-1024 as the KEM and P-384 as the group (a second file would be
+textually identical). Not yet modelled: KEM 0x0004 (three components), X25519's cofactor and the low-order refusal, and the
 C2PRI step as a machine-checked game.
