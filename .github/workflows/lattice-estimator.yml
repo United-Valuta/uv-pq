@@ -1,0 +1,60 @@
+# Copy to .github/workflows/lattice-estimator.yml in the public uv-pq repo (2026-12-11).
+# Own run of the lattice estimator (github.com/malb/lattice-estimator, Albrecht et al.) on the parameter sets
+# the estimator itself ships for ML-KEM/Kyber, FrodoKEM and ML-DSA/Dilithium. docs/PARAMETER_LEVELS.md quotes
+# published estimates; this job reproduces them with the current estimator so the numbers are re-checkable.
+# Output: a Markdown table (log2 of the estimated cost per attack, rough mode = core-SVP style) as an artifact.
+# The estimator is a model, not a proof: results are estimates under its cost models, and are recorded as such.
+name: lattice-estimator
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 1 * *' # monthly: catches estimator model changes
+permissions: { contents: read }
+jobs:
+  estimate:
+    name: lattice-estimator (rough) on Kyber/ML-KEM, Frodo, Dilithium/ML-DSA parameter sets
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Fetch the estimator
+        run: |
+          git clone --depth 1 https://github.com/malb/lattice-estimator.git "$RUNNER_TEMP/le"
+          echo "estimator commit: $(git -C "$RUNNER_TEMP/le" rev-parse HEAD)" | tee "$RUNNER_TEMP/commit.txt"
+      - name: Estimate (SageMath container)
+        run: |
+          cat > "$RUNNER_TEMP/run.py" <<'EOF'
+          import re, sys, traceback
+          sys.path.insert(0, "/le")
+          from estimator import LWE, SIS, schemes
+          from estimator.lwe_parameters import LWEParameters
+          from estimator.sis_parameters import SISParameters
+          from sage.all import log
+          pat = re.compile(r"^(Kyber|MLKEM|ML_KEM|Frodo|Dilithium|MLDSA|ML_DSA)", re.I)
+          rows = []
+          for name in sorted(n for n in dir(schemes) if pat.match(n)):
+              p = getattr(schemes, name)
+              try:
+                  if isinstance(p, LWEParameters):
+                      r = LWE.estimate.rough(p, jobs=2)
+                  elif isinstance(p, SISParameters):
+                      r = SIS.estimate.rough(p, jobs=2)
+                  else:
+                      continue
+                  costs = {a: float(log(c["rop"], 2)) for a, c in r.items() if "rop" in c}
+                  best = min(costs, key=costs.get)
+                  rows.append((name, type(p).__name__[:3], best, costs[best], ", ".join(f"{a} {v:.1f}" for a, v in sorted(costs.items()))))
+              except Exception:
+                  rows.append((name, "-", "error", float("nan"), traceback.format_exc().splitlines()[-1]))
+          print("| parameter set | problem | cheapest attack | log2(rop) | all attacks (log2 rop) |")
+          print("|---|---|---|---|---|")
+          for n, t, b, v, a in rows:
+              print(f"| {n} | {t} | {b} | {v:.1f} | {a} |")
+          EOF
+          docker run --rm -v "$RUNNER_TEMP/le:/le:ro" -v "$RUNNER_TEMP/run.py:/run.py:ro" sagemath/sagemath:latest \
+            sage -python /run.py > "$RUNNER_TEMP/table.md"
+          cat "$RUNNER_TEMP/commit.txt" "$RUNNER_TEMP/table.md" | tee "$RUNNER_TEMP/estimates.md"
+          test "$(grep -c '^| [A-Za-z]' "$RUNNER_TEMP/table.md")" -gt 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lattice-estimates
+          path: ${{ runner.temp }}/estimates.md

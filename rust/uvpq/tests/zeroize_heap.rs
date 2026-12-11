@@ -22,6 +22,8 @@ static FREED: AtomicUsize = AtomicUsize::new(0);
 static N_NEEDLES: AtomicUsize = AtomicUsize::new(0);
 /// Tests in one binary run on parallel threads; the armed window is global, so they take turns.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static IN_HOOK: AtomicBool = AtomicBool::new(false);
+static DETAILS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static mut NEEDLES: [[u8; 32]; MAX_NEEDLES] = [[0; 32]; MAX_NEEDLES];
 
 struct Inspecting;
@@ -31,14 +33,25 @@ unsafe impl GlobalAlloc for Inspecting {
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        if ARMED.load(Ordering::SeqCst) && l.size() >= 32 {
+        if ARMED.load(Ordering::SeqCst) && !IN_HOOK.load(Ordering::SeqCst) && l.size() >= 32 {
             FREED.fetch_add(1, Ordering::Relaxed);
             let block = unsafe { std::slice::from_raw_parts(p, l.size()) };
             let n = N_NEEDLES.load(Ordering::SeqCst);
             // SAFETY: NEEDLES is written only before arming, single-threaded (see `arm`).
             let needles = unsafe { &*std::ptr::addr_of!(NEEDLES) };
-            if needles[..n].iter().any(|nd| block.windows(32).any(|w| w == nd)) {
+            if let Some(i) = needles[..n].iter().position(|nd| block.windows(32).any(|w| w == nd)) {
                 HITS.fetch_add(1, Ordering::SeqCst);
+                // Diagnostics (2026-12-11): where was the block freed? Capturing a backtrace allocates, so the
+                // hook is re-entered; IN_HOOK makes nested frees skip inspection.
+                if !IN_HOOK.swap(true, Ordering::SeqCst) {
+                    let bt = std::backtrace::Backtrace::force_capture().to_string();
+                    let frames: Vec<&str> = bt.lines().filter(|l| l.contains("uvpq") || l.contains("ml_dsa") || l.contains("ml_kem") || l.contains("aes_gcm") || l.contains("aead") || l.contains("ed25519") || l.contains("x25519") || l.contains("sha3") || l.contains("alloc::")).take(24).collect();
+                    let msg = format!("needle {i} in a freed block of {} bytes; frames:\n{}", l.size(), frames.join("\n"));
+                    if let Ok(mut d) = DETAILS.lock() {
+                        d.push(msg);
+                    }
+                    IN_HOOK.store(false, Ordering::SeqCst);
+                }
             }
         }
         unsafe { System.dealloc(p, l) }
@@ -57,6 +70,9 @@ fn arm(needles: &[[u8; 32]]) {
     }
     N_NEEDLES.store(needles.len(), Ordering::SeqCst);
     HITS.store(0, Ordering::SeqCst);
+    if let Ok(mut d) = DETAILS.lock() {
+        d.clear();
+    }
     FREED.store(0, Ordering::SeqCst);
     ARMED.store(true, Ordering::SeqCst);
 }
@@ -107,6 +123,9 @@ fn no_freed_heap_block_keeps_a_seed() {
     }
     let (hits, freed) = disarm();
     eprintln!("heap blocks >= 32 bytes freed while armed: {freed}; still holding a seed: {hits}");
+    for d in DETAILS.lock().map(|d| d.clone()).unwrap_or_default() {
+        eprintln!("--- {d}");
+    }
     assert!(freed > 0, "the allocator saw no frees: the check did not run");
     assert_eq!(hits, 0, "{hits} freed heap block(s) still contained a secret seed");
 }

@@ -1,0 +1,51 @@
+# Copy to .github/workflows/liboqs-vectors.yml in the public uv-pq repo (2026-12-11).
+# Regenerates vectors/liboqs-0.16.0-crosscheck.json with a real liboqs 0.16.0 build (adds the frodo_kem list for
+# suite 0x0004's FrodoKEM-1344-SHAKE component), checks that the existing kem/sig cases come out byte-identical
+# (the generator uses a seeded RNG), runs the Rust reader on the new file, and uploads it as an artifact.
+# Manual only: the file is committed by a maintainer after reading the artifact, never by this job.
+name: liboqs-vectors
+on:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  regenerate:
+    name: liboqs 0.16.0 -> crosscheck vectors (incl. FrodoKEM-1344-SHAKE), Rust reader on the result
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build liboqs 0.16.0 (shared library only)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          git clone --depth 1 --branch 0.16.0 https://github.com/open-quantum-safe/liboqs.git "$RUNNER_TEMP/liboqs"
+          git -C "$RUNNER_TEMP/liboqs" rev-parse HEAD
+          cmake -S "$RUNNER_TEMP/liboqs" -B "$RUNNER_TEMP/liboqs/build" -G Ninja -DBUILD_SHARED_LIBS=ON \
+            -DOQS_BUILD_ONLY_LIB=ON -DCMAKE_BUILD_TYPE=Release
+          ninja -C "$RUNNER_TEMP/liboqs/build"
+      - name: Generate
+        run: python3 -I crosscheck/liboqs_crosscheck.py generate "$RUNNER_TEMP/liboqs/build/lib/liboqs.so" "$RUNNER_TEMP/new.json"
+      - name: Existing kem/sig cases unchanged, frodo_kem present
+        run: |
+          python3 -I - "$RUNNER_TEMP/new.json" vectors/liboqs-0.16.0-crosscheck.json <<'EOF'
+          import json, sys
+          new, old = (json.load(open(p)) for p in sys.argv[1:3])
+          for k in old:
+              if k == "frodo_kem":
+                  continue
+              assert new.get(k) == old[k], f"section {k} differs from the committed file"
+          fk = new.get("frodo_kem", [])
+          assert fk, "no frodo_kem cases generated (algorithm missing in this liboqs build?)"
+          assert all(len(c["ct"]) == 2 * 21696 for c in fk), "unexpected FrodoKEM ciphertext length"
+          print(f"kem/sig sections identical; frodo_kem cases: {len(fk)}")
+          EOF
+      - name: liboqs verifies its own new file (round trip)
+        run: python3 -I crosscheck/liboqs_crosscheck.py verify "$RUNNER_TEMP/liboqs/build/lib/liboqs.so" "$RUNNER_TEMP/new.json"
+      - name: Rust reader on the new file
+        run: |
+          cp "$RUNNER_TEMP/new.json" vectors/liboqs-0.16.0-crosscheck.json
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cd rust/uvpq && cargo test --release --test vectors liboqs -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liboqs-0.16.0-crosscheck
+          path: vectors/liboqs-0.16.0-crosscheck.json
