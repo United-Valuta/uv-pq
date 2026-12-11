@@ -21,7 +21,7 @@ PREPARED (files ready, a maintainer action is needed), OPEN.
 | 12 | Written out-of-scope threats (power, EM, fault) next to the fault-protection design | mlkem-native | OPEN |
 | 13 | Cryptofuzz differential harness | AWS-LC | OPEN |
 | 14 | X25519MLKEM768 interop as a test target | OpenSSL, wolfSSL, Go, BoringSSL | OPEN |
-| 15 | Computational proof of the hybrid KEM combiners (either half intact gives IND-CCA) | X-Wing paper, CryptoVerif | DONE for KEM 0x0001/0x0002 (CryptoVerif, CI run 48737853613); DONE for 0x0004 (CI run 48810323574); C2PRI step of X-Wing OPEN |
+| 15 | Computational proof of the hybrid KEM combiners (either half intact gives IND-CCA) | X-Wing paper, CryptoVerif | DONE for KEM 0x0001/0x0002 (CryptoVerif, CI run 48737853613); DONE for 0x0004 (CI run 48810323574); X-Wing C2PRI step machine-checked via ML-KEM LEAK-BIND-K-CT (CI run 48840086911) |
 
 Not adopted: own primitive implementations (UV-PQ implements no primitives). FrodoKEM, SLH-DSA, P-384 and
 X25519/Ed25519 keep their current crates because no formally verified Rust implementation exists to adopt;

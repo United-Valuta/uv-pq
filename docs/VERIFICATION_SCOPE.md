@@ -38,13 +38,13 @@ assembly, and offers a compile-time secret-independence check for the portable M
 | Appending a record rejected | Kani | `writer_last_is_final` + `final_nonce_not_last_rejected` (composition) | same; ≤ 6 records | proved (CI, 2026-12-11) |
 | KDF labels separate suites and roles | Kani | `kdf_labels_separated` | all labels in the code | proved |
 | Recipient stanza binding injective; X-Wing combiner input layout matches the draft; length checks never panic; decoder panic-free and bounded | Kani | `stanza_binding_injective`, `xwing_*`, `reader_is_panic_free_and_bounded` | bounded inputs as in each harness | running on CI |
-| Hybrid KEM combiner (X-Wing shape: KEM 0x0001, 0x0002) is IND-CCA if EITHER ML-KEM is IND-CCA2 OR the classical group is Gap-DH (SHA3-256 as random oracle) | CryptoVerif 2.13 | `formal/cryptoverif/` | ML-KEM C2PRI step on paper; prime-order group (cofactor not modelled) | proved (CI, 2026-12-11) |
+| Hybrid KEM combiner (X-Wing shape: KEM 0x0001, 0x0002) is IND-CCA if EITHER ML-KEM is IND-CCA2 OR the classical group is Gap-DH (SHA3-256 as random oracle) | CryptoVerif 2.13 | `formal/cryptoverif/` | ML-KEM binding step machine-checked from LEAK-BIND-K-CT (ePrint 2023/1933; `xwing_pq_broken_bind.ocv`); prime-order group (cofactor not modelled) | proved (CI, 2026-12-11) |
 | Hybrid KEM combiner of KEM 0x0004 (universal combiner) is IND-CCA if EITHER FrodoKEM-1344 OR suite 0x0002 is IND-CCA2 (SHA3-256 as random oracle; no C2PRI needed) | CryptoVerif 2.13 | `formal/cryptoverif/frodo_hybrid_*.ocv` | components abstracted as IND-CCA2 KEMs | proved (CI, 2026-12-11) |
 | Combiner and envelope security properties (symbolic model) | ProVerif | `formal/` | Dolev-Yao attacker, perfect primitives | see `formal/` |
 
 Not proved anywhere: the composition of a verified primitive with UV-PQ's glue as one end-to-end theorem; the
-C2PRI step of the X-Wing combiner (argued on paper from the
-published X-Wing and KEM-combiner analyses); anything about the hardware, the operating system's randomness, or side channels other
+X25519 cofactor handling in the combiner proofs (the models use a prime-order group; argued on paper from the
+published X-Wing analysis); anything about the hardware, the operating system's randomness, or side channels other
 than timing.
 
 ## How the two layers meet
