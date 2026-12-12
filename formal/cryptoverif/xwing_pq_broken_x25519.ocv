@@ -4,17 +4,16 @@
    ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
 
    X25519 is modelled with CryptoVerif's library macro DH_X25519: Curve25519 as in RFC 7748, cofactor 8,
-   twist cofactor 4, single-coordinate Montgomery ladder. Secret keys are drawn in Zth, the macro's type of
-   clamped keys without weak keys (multiples of 8 prime to q*q'); clamping maps uniform 32-byte strings to
-   uniform clamped keys (CryptoVerif manual), and the weak-key mass excluded by Zth is below 2^-120.
+   twist cofactor 4, single-coordinate Montgomery ladder, secret keys 32-byte strings clamped at use (the
+   macro's clamp equivalence and weak-key exclusion are part of the proof).
    Gap Diffie-Hellman is assumed on the prime-order subgroup (as the macro requires). UV-PQ refuses an
    all-zero X25519 output (x25519-dalek was_contributory, kem.rs), modelled as a refusal on zeroG.
    ML-KEM is broken: the attacker gets the ML-KEM secret key and chooses the challenge ML-KEM ciphertext.
    ML-KEM binding: LEAK-BIND-K-CT for honest keys (ePrint 2023/1933), as a collision statement.
-   SHA3-256 is a random oracle; the constant label is omitted. The X25519 slot of the hash is typed as a
-   subgroup element (subG): every honest X25519 output lies in the subgroup image, so an attacker hash query
-   with a 32-byte string outside that image never matches an honest query and is answered independently
-   (a standard random-oracle domain restriction, the only step argued outside the tool).
+   SHA3-256 is a random oracle; the constant label is omitted. The attacker's hash oracle takes the X25519
+   slot as a subgroup element and hashes its 32-byte encoding subGtoG(x): every honest X25519 output lies in
+   that image, so a query with a string outside it never matches an honest query and is answered
+   independently (a standard random-oracle domain restriction, the only step argued outside the tool).
    Suite 0x0002 uses P-384, which has cofactor 1, so the prime-order models are exact for it. *)
 
 param Nd.
@@ -42,7 +41,7 @@ proba pGDH.
 proba pDistRerandom.
 expand DH_X25519(G, Z, g, exp, mult, subG, Zth, g_k, exp_div_k, exp_div_k', pow_k, subGtoG, zeroG, zero_subG).
 expand GDH(subG, Zth, g_k, exp_div_k, exp_div_k', mult, pGDH, pDistRerandom).
-expand ROM_hash_large_4(hashkey, ssm, subG, G, G, key, H, hashoracle, NH).
+expand ROM_hash_large_4(hashkey, ssm, G, G, G, key, H, hashoracle, NH).
 
 query secret k_chall.
 
@@ -50,14 +49,14 @@ process
   Ostart() :=
     hk <-R hashkey;
     ks <-R keyseed;
-    skx <-R Zth;
-    pkx: G <- exp(g, ZthtoZ(skx));
+    skx <-R Z;
+    pkx: G <- exp(g, skx);
     return(pkx, skgen(ks));
     ((Ochall(ctm_c: ctm) :=
-        ex <-R Zth;
-        ctx_c: G <- exp(g, ZthtoZ(ex));
-        ssx_c: subG <- exp_div_k(pow_k(pkx), ex);
-        if ssx_c = zero_subG then yield else
+        ex <-R Z;
+        ctx_c: G <- exp(g, ex);
+        ssx_c: G <- exp(pkx, ex);
+        if ssx_c = zeroG then yield else
         k_chall: key <- H(hk, decapf(ctm_c, skgen(ks)), ssx_c, ctx_c, pkx);
         return(ctx_c))
      |
@@ -66,8 +65,9 @@ process
           find suchthat defined(ctm_c, ctx_c) && ctm_d = ctm_c && ctx_d = ctx_c then
             yield
           else
-            let ssx_d: subG = exp_div_k(pow_k(ctx_d), skx) in
-            if ssx_d = zero_subG then yield else
+            let ssx_d: G = exp(ctx_d, skx) in
+            if ssx_d = zeroG then yield else
             return(H(hk, decapf(ctm_d, skgen(ks)), ssx_d, ctx_d, pkx)))
      |
-     run hashoracle(hk))
+     (foreach iH <= NH do
+        OH(x1: ssm, x2: subG, x3: G, x4: G) := return(H(hk, x1, subGtoG(x2), x3, x4))))
