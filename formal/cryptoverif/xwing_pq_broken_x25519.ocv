@@ -4,9 +4,9 @@
    ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || XWingLabel)   (rust/uvpq/src/kem.rs, combine)
 
    X25519 is modelled with CryptoVerif's library macro DH_X25519: Curve25519 as in RFC 7748, cofactor 8,
-   twist cofactor 4, single-coordinate Montgomery ladder (variant DH_X25519_exp_th: secret keys clamped when
-   chosen; the CryptoVerif manual notes clamping maps uniform 32-byte strings to uniform clamped keys, so this
-   equals clamping at use as x25519-dalek does).
+   twist cofactor 4, single-coordinate Montgomery ladder. Secret keys are drawn in Zth, the macro's type of
+   clamped keys without weak keys (multiples of 8 prime to q*q'); clamping maps uniform 32-byte strings to
+   uniform clamped keys (CryptoVerif manual), and the weak-key mass excluded by Zth is below 2^-120.
    Gap Diffie-Hellman is assumed on the prime-order subgroup (as the macro requires). UV-PQ refuses an
    all-zero X25519 output (x25519-dalek was_contributory, kem.rs), modelled as a refusal on zeroG.
    ML-KEM is broken: the attacker gets the ML-KEM secret key and chooses the challenge ML-KEM ciphertext.
@@ -27,8 +27,9 @@ type key [large, fixed].
 type hashkey [fixed].
 
 type G [bounded, large].
-type Z [bounded, large, nonuniform].
+type Z [fixed, large].
 type subG [bounded, large, nonuniform].
+type Zth [bounded, large, nonuniform].
 
 fun skgen(keyseed): skey.
 fun decapf(ctm, skey): ssm.
@@ -39,8 +40,8 @@ collision k <-R keyseed; forall c1: ctm, c2: ctm;
 
 proba pGDH.
 proba pDistRerandom.
-expand DH_X25519_exp_th(G, Z, g, exp, mult, subG, g_k, exp_div_k, exp_div_k', pow_k, subGtoG, zeroG, zero_subG).
-expand GDH(subG, Z, g_k, exp_div_k, exp_div_k', mult, pGDH, pDistRerandom).
+expand DH_X25519(G, Z, g, exp, mult, subG, Zth, g_k, exp_div_k, exp_div_k', pow_k, subGtoG, zeroG, zero_subG).
+expand GDH(subG, Zth, g_k, exp_div_k, exp_div_k', mult, pGDH, pDistRerandom).
 expand ROM_hash_large_4(hashkey, ssm, subG, G, G, key, H, hashoracle, NH).
 
 query secret k_chall.
@@ -49,12 +50,12 @@ process
   Ostart() :=
     hk <-R hashkey;
     ks <-R keyseed;
-    skx <-R Z;
-    pkx: G <- exp(g, skx);
+    skx <-R Zth;
+    pkx: G <- exp(g, ZthtoZ(skx));
     return(pkx, skgen(ks));
     ((Ochall(ctm_c: ctm) :=
-        ex <-R Z;
-        ctx_c: G <- exp(g, ex);
+        ex <-R Zth;
+        ctx_c: G <- exp(g, ZthtoZ(ex));
         ssx_c: subG <- exp_div_k(pow_k(pkx), ex);
         if ssx_c = zero_subG then yield else
         k_chall: key <- H(hk, decapf(ctm_c, skgen(ks)), ssx_c, ctx_c, pkx);
