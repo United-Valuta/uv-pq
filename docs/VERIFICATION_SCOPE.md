@@ -26,7 +26,10 @@ library test suite with SIMD disabled on x86_64 and aarch64, so the verified por
 
 Timing. libcrux states constant-time as best effort: it follows constant-time patterns, inspects the generated
 assembly, and offers a compile-time secret-independence check for the portable ML-KEM code (feature
-`check-secret-independence`). CI runs that check (`verified-portable`, job `secret-independence`). Timing is not part of the F* proofs. UV-PQ's own timing evidence is separate:
+`check-secret-independence`). That feature does not compile in libcrux-ml-kem 0.0.12 (its `Kem` trait impl keeps plain
+`u8` where libcrux-traits 0.0.10 expects the secret type), so the CI job `verified-portable / secret-independence` is
+informational until the next libcrux upgrade. UV-PQ's ct-valgrind taint run covers the shipping libcrux decapsulation
+instead (0 errors on x86 and ARM, run 49022510982). Timing is not part of the F* proofs. UV-PQ's own timing evidence is separate:
 `ct-valgrind` (secret-taint run) and the dudect-style statistical tests in `ci`.
 
 ## Layer 2: UV-PQ's own code (proofs by UV-PQ)

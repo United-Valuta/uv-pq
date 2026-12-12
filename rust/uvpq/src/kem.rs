@@ -121,7 +121,10 @@ mod proofs {
 
     /// The combiner input is exactly ss_M || ss_X || ct_X || pk_X || XWingLabel (draft-11 §5.3), 134 bytes, with
     /// XWingLabel = 0x5c2e2f2f5e5c ("\.//^\"), for all 32-byte inputs. SHA3-256 itself is covered by KATs.
+    // Buffers are at most 134 bytes; the bound keeps CBMC's memcmp/memcpy unwinding finite (checked).
     #[kani::proof]
+    #[kani::unwind(136)]
+    #[kani::solver(cadical)]
     fn xwing_combine_preimage_matches_draft() {
         let (a, b, c, d): ([u8; 32], [u8; 32], [u8; 32], [u8; 32]) = (kani::any(), kani::any(), kani::any(), kani::any());
         let p = combine_preimage(&a, &b, &c, &d);
@@ -135,7 +138,10 @@ mod proofs {
 
     /// Decapsulation input checks never panic: any ciphertext length other than 1120 is a KEM error, and any
     /// peer length other than 32 is refused by the X25519 wrapper.
+    // Buffers are at most 2048 bytes; the bound keeps CBMC's allocation/compare unwinding finite (checked).
     #[kani::proof]
+    #[kani::unwind(2050)]
+    #[kani::solver(cadical)]
     fn xwing_length_checks_do_not_panic() {
         let n: usize = kani::any();
         kani::assume(n <= 2048);

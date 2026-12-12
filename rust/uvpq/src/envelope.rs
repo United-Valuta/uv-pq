@@ -815,7 +815,11 @@ mod proofs {
 
     /// The stanza AAD and the key-wrap HKDF info are injective in (core hash, suite, kid): a KEK derived for one
     /// recipient stanza is never the KEK of another stanza (given the same shared secret).
+    // Every buffer compared here is at most 50 bytes (AAD) or 31 bytes (wrap info); without a bound CBMC unwinds
+    // memcmp without limit (CI run 48840086848 passed 5000 iterations). 52 covers both with unwinding checks on.
     #[kani::proof]
+    #[kani::unwind(52)]
+    #[kani::solver(cadical)]
     fn stanza_binding_injective() {
         let (h1, h2): ([u8; 32], [u8; 32]) = (kani::any(), kani::any());
         let (s1, s2): (u16, u16) = (kani::any(), kani::any());

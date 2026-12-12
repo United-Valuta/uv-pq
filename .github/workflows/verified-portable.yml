@@ -23,8 +23,13 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --release --locked -p uvpq
   secret-independence:
-    name: libcrux-ml-kem compile-time secret-independence check
+    name: libcrux-ml-kem compile-time secret-independence check (informational)
     runs-on: ubuntu-latest
+    # Not gating: in libcrux-ml-kem 0.0.12 this feature does not compile. Its impl of libcrux_traits::kem::arrayref::Kem
+    # (src/lib.rs, impl_kem_trait) keeps plain u8 for dk/ss/rand, while libcrux-traits 0.0.10 switches them to the
+    # secret type U8 under check-secret-independence (E0053 on keygen/encaps/decaps; runs of ee900a6 and dd8acbe).
+    # Re-evaluate at the next libcrux upgrade. Constant-time evidence for the shipping path comes from ct-valgrind.
+    continue-on-error: true
     steps:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # Features cannot be set on a non-workspace package with -p, so a throwaway crate depends on the same pin.
