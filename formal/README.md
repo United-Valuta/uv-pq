@@ -159,11 +159,17 @@ epoch, session or role. The attacker is active on every message and always holds
 
 `quantum` also removes the design's stated non-goal (§0): with the signatures, an active attacker holding the session
 state (but not the identity keys) can no longer substitute the KEM key. Cost estimate (not measured on a device;
-DEVICE_VERIFY_REQUIRED): +64 B per DH ratchet step; per epoch two hybrid signatures, with the pinned ML-DSA-87
-identity 2 x (4627 + 64) B = about 9.4 KB, about 375 B per message at the default 25 messages per epoch (with a
-session subkey on ML-DSA-44, certified once by the identity: about 2 x 2484 B, about 200 B per message). Compute is
-one ML-DSA sign and one verify per side per epoch, small next to the radio cost of the bytes. Constrained routes
-already defer PQR material, so their per-message cost stays 0.
+DEVICE_VERIFY_REQUIRED; the pinned UVChat identity is Ed25519 + ML-DSA-65, per the UVSM lane): +64 B per DH ratchet
+step (in the payload: the header has no room); per epoch 2 x (3309 + 64) B = about 6.7 KB, about 270 B per message at
+25 messages per epoch. A session subkey (certified by both identity keys over the handshake transcript) would need
+ML-DSA-44 in the liboqs build, which is not there today. Compute: one ML-DSA sign and verify per side per epoch.
+
+Open points before any code (UVSM lane, 2026-12-15): (1) **deniability**: signing ratchet keys with the long-term
+identity gives third parties a transferable proof of participation, which Signal avoids and UVSM v1/v2 avoids
+outside the handshake: a Founder decision. A deniable alternative to model next: mix a static-ephemeral term into
+each root step (the fresh ratchet secret against the peer's long-term identity key, a KEM to the peer's identity
+ML-KEM key for the PQ half), which authenticates implicitly without signatures. (2) On constrained routes the
+signature would be deferred like PQR material; until it arrives that DH step counts as attacker-active.
 
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
