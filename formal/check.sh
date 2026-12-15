@@ -77,4 +77,12 @@ run uvsm_hs uvsm_hs_kem_kci_b "false false true false"
 run uvsm_hs uvsm_hs_kem_pq_broken "false false false false"
 run uvsm_hs uvsm_hs_ring_spec "true true true true"
 run uvsm_hs uvsm_hs_ring_kci_b "true false true true"
+# Deniable ratchet, single session per role (no replication): the replicated scenarios above did not terminate
+# within ~1.5 h in run 49654499357. Same expectations; replay across sessions is not covered by these.
+run uvsm_pqr_deniable uvsm_pqrd1_pq_broken "true true false"
+run uvsm_pqr_deniable uvsm_pqrd1_quantum "true true false"
+run uvsm_pqr_deniable uvsm_pqrd1_pq_broken_no_static "false false false"
+run uvsm_pqr_deniable uvsm_pqrd1_kci "false true false"
+run uvsm_pqr_deniable uvsm_pqrd1_all_broken "false false false"
+run uvsm_pqr_deniable uvsm_pqrd1_identity_leaked "false false false"
 exit $fail
