@@ -77,3 +77,6 @@ this shipping path), the heap zeroization test over every suite, and the RustCry
   - The triage step fails if valgrind produces no reports.
 - `test_triage_mldsa.py` (4/4) checks that allowed sites pass and that any other site, or anything outside
   `sign_internal`, is reported as a finding.
+- **Rerun 2026-12-15, CI run 49660301380, with `--vex-guest-max-insns=25`:**
+  - x86-64 AVX2 now completes. All 74 reports sit at the allowed FIPS 204 sites, 0 findings.
+  - ARM64 is unchanged: 27 allowed, 5 open (no line info).
