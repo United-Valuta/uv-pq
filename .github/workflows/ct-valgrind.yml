@@ -58,6 +58,15 @@ jobs:
         continue-on-error: true
         shell: bash
         run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind mldsa 2>&1 | tee memcheck-mldsa.txt; exit ${PIPESTATUS[0]}
+      - name: KyberSlash-class scan - no hardware divide in ML-KEM functions (gates); ML-DSA/FrodoKEM divides listed for triage
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        shell: bash
+        run: bash kyberslash-scan.sh ./target/release/uvpq-ct-valgrind
+      - name: Shipping ML-DSA-65/87 signing - libcrux (informational; FIPS 204 rejection-loop branches are expected, anything else is a finding)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        continue-on-error: true
+        shell: bash
+        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind libcrux-mldsa 2>&1 | tee memcheck-libcrux-mldsa.txt; exit ${PIPESTATUS[0]}
       - name: AES-256-GCM decryption (informational; one branch on the public tag-check result is expected)
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true

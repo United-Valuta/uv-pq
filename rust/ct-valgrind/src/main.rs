@@ -396,6 +396,32 @@ fn libcrux() {
     libcrux_case!("libcrux ML-KEM-1024 decapsulate", mlkem1024, 4, 33);
 }
 
+/// Shipping ML-DSA signing (libcrux). Signing-key layout rho(32) || K(32) || tr(64) || s1 || s2 || t0: rho and tr
+/// are public (rho is in the verification key, tr = H(vk)); K, s1, s2, t0 are tainted. Informational: FIPS 204's
+/// rejection loop branches on values derived from the secret by design (the iteration count is not considered a
+/// leak of the key), so memcheck reports are expected there; the run documents where, and checks the signature.
+macro_rules! libcrux_mldsa_case {
+    ($name:expr, $m:ident, $tag:expr) => {{
+        use libcrux_ml_dsa::$m as m;
+        let kp = m::generate_key_pair(det_bytes::<32>($tag));
+        let msg = b"uv-pq ct check";
+        let reference = m::sign(&kp.signing_key, msg, b"", det_bytes::<32>($tag + 1)).expect("sign");
+        let skb = kp.signing_key.as_ref();
+        secret(&skb[..]);
+        public(&skb[..32]);
+        public(&skb[64..128]);
+        let sig = m::sign(&kp.signing_key, msg, b"", det_bytes::<32>($tag + 1)).expect("sign");
+        public(sig.as_ref());
+        check($name, sig.as_ref() == reference.as_ref());
+        check(concat!($name, " verifies"), m::verify(&kp.verification_key, msg, b"", &sig).is_ok());
+    }};
+}
+
+fn libcrux_mldsa() {
+    libcrux_mldsa_case!("libcrux ML-DSA-65 sign (informational)", ml_dsa_65, 41);
+    libcrux_mldsa_case!("libcrux ML-DSA-87 sign (informational)", ml_dsa_87, 43);
+}
+
 /// Negative control: branches on a secret byte. memcheck MUST report this.
 fn leak() {
     let s = det_bytes::<32>(13);
@@ -419,6 +445,7 @@ fn main() {
         Some("mldsa") => mldsa(),
         Some("frodo") => frodo(),
         Some("libcrux") => libcrux(),
+        Some("libcrux-mldsa") => libcrux_mldsa(),
         Some("aesgcm-open") => aesgcm_open(),
         _ => run_all(),
     }

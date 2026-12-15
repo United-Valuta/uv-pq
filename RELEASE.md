@@ -24,7 +24,7 @@ SBOM generation and build provenance wired up. Publishing happens only after the
    the repo, chat or logs. pub.dev: automated publishing via GitHub OIDC. Maven Central: namespace
    `com.unitedvaluta` verified, GPG signing key outside the repo.
 4. Run `release` with `publish: true`; approve the environment; verify the attestations (`gh attestation verify`).
-5. Release statement signed with the k-of-n roots (SPEC §11), as for earlier previews.
+5. Release statement signed with the k-of-n roots (DEVELOPER_GUIDE, "Release and update signing"), as for earlier previews.
 
 Not part of this: Swift Package (needs a Mac), and the native binaries for Dart/JVM (shipped per platform with
 the GitHub release, reproducible build `reproducible.yml`).
