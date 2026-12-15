@@ -2,7 +2,7 @@
 name = "uvpq"
 version = "0.1.0-preview.10"
 edition = "2024"
-license = "Apache-2.0"
+license = "Apache-2.0 OR MIT"
 description = "United Valuta PQ (UV-PQ v1): hybrid post-quantum KEM, signatures, envelopes and key rotation. Built on NIST FIPS 203/204/205 (RustCrypto); not yet externally audited."
 repository = "https://github.com/United-Valuta/uv-pq"
 homepage = "https://unitedvaluta.com/postquantum"

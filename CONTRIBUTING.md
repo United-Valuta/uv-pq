@@ -17,7 +17,7 @@ Thank you for helping. UV-PQ is cryptographic infrastructure, so the bar is corr
 2. Keep pull requests small and focused. Explain the threat or bug, and how the test proves the fix.
 3. CI must be green. That includes the vector, Wycheproof, ACVP, fuzz, constant-time, zeroization, formal-model and
    supply-chain checks, as listed in `.github/workflows/`.
-4. By contributing you agree that your contribution is licensed under the repository's licence (see LICENSE), with no
+4. By contributing you agree that your contribution is licensed under Apache-2.0 OR MIT (see LICENSE and LICENSE-MIT), with no
    additional terms (the inbound = outbound rule of Apache-2.0 §5).
 
 ## Local checks

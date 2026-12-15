@@ -10,7 +10,7 @@ hybrid with X25519, P-384 or Ed25519. Not yet externally audited.** UV invents n
 UV's contribution is the protocol, API, key management, test vectors and specification.
 
 Status: **preview `0.1.0-preview.10`** — the wire format (UV-PQ v1 objects, envelope format v2 = key-committing by default) is fixed by test vectors, the API may
-still change. Licence: [Apache-2.0](LICENSE). Not "quantum-proof", not certified: it is built on the NIST
+still change. Licence: [Apache-2.0](LICENSE) OR [MIT](LICENSE-MIT), at your option. Not "quantum-proof", not certified: it is built on the NIST
 standards above, tested internally and through a public challenge, and not yet independently audited.
 
 Install from GitHub (source):
