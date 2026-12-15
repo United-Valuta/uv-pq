@@ -1,0 +1,6 @@
+(* UVSM PQ deniable handshake, scenario: uvsm_hs_kem_pq_broken. Sanity: ML-KEM broken. Expected: see README.md. *)
+reduc forall p: pkey, r: bitstring; breakM(ctM(p, r)) = ss(r).
+process
+  new kA: skey; new sA: skey; new kB: skey; new kO: skey; new sB: skey;
+  out(c, (pkM(kA), spk(sA), pkM(kB), pkM(kO), spk(sB)));
+  (  !Init(false, kA, sA, pkM(kB), pkM(kO), spk(sB)) | !Resp(false, kB, kO, sB, pkM(kA), spk(sA)) )

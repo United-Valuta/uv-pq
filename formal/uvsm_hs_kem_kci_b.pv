@@ -1,0 +1,6 @@
+(* UVSM PQ deniable handshake, scenario: uvsm_hs_kem_kci_b. KEM-only, B identity key and prekey stolen (KCI towards B: can A be impersonated to B?). Expected: see README.md. *)
+
+process
+  new kA: skey; new sA: skey; new kB: skey; new kO: skey; new sB: skey;
+  out(c, (pkM(kA), spk(sA), pkM(kB), pkM(kO), spk(sB)));
+  ( out(c, (kB, kO)) | !Init(false, kA, sA, pkM(kB), pkM(kO), spk(sB)) | !Resp(false, kB, kO, sB, pkM(kA), spk(sA)) )

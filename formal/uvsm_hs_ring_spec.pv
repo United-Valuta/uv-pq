@@ -1,0 +1,6 @@
+(* UVSM PQ deniable handshake, scenario: uvsm_hs_ring_spec. With 2-member ring signature, no compromise. Expected: see README.md. *)
+
+process
+  new kA: skey; new sA: skey; new kB: skey; new kO: skey; new sB: skey;
+  out(c, (pkM(kA), spk(sA), pkM(kB), pkM(kO), spk(sB)));
+  (  !Init(true, kA, sA, pkM(kB), pkM(kO), spk(sB)) | !Resp(true, kB, kO, sB, pkM(kA), spk(sA)) )

@@ -202,6 +202,28 @@ Requirement of the implicit variant: every UVChat identity gets a long-term ML-K
 Ed25519 + ML-DSA-65 identity (UVChat pins those since 66fc3d0c), and a long-term X25519 identity DH key if v3 has none.
 Key-compromise impersonation: scenario `uvsm_pqrd_kci` (Q2).
 
+### Design proposal: PQ deniable asynchronous handshake (`uvsm_hs.pvl`, 2026-12-15, not in UVChat code)
+
+The UVSM handshake is signed today (not deniable). Signal's PQXDH keeps mutual authentication on discrete log.
+Proposal, KEM-only: A encapsulates to B's identity ML-KEM key (implicit authentication of B) and B's one-time
+prekey; B's first reply encapsulates to A's identity ML-KEM key, so A is authenticated from its second message on
+(delayed authentication, no signatures, deniable). Variant: a 2-member ring signature {A, B} on A's first message
+(Gandalf/Shadowfax line), which authenticates message 0 too, at the price of key-compromise impersonation.
+PQ half only; the real design hybridises each step with X25519 as in `uvsm_pqr_deniable.pvl`.
+
+| Scenario | Attacker gets | Q1 msg0 secret | Q2 msg0 from A | Q3 msg2 from A | Q4 msg1 from B |
+|---|---|---|---|---|---|
+| `uvsm_hs_kem_spec` | nothing | **true** | false (inherent: anyone can encapsulate to B) | **true** | **true** |
+| `uvsm_hs_kem_kci_a` | A's identity key | **true** | false | false (attacker is A) | **true** (no KCI) |
+| `uvsm_hs_kem_kci_b` | B's identity key + prekey | false | false | **true** (no KCI) | false (attacker is B) |
+| `uvsm_hs_kem_pq_broken` (sanity) | ML-KEM broken | false | false | false | false |
+| `uvsm_hs_ring_spec` | nothing | **true** | **true** | **true** | **true** |
+| `uvsm_hs_ring_kci_b` | only B's ring key | **true** | **false** (KCI: B's key forges "A") | **true** | **true** |
+
+Reading: KEM-only is KCI-free but authenticates the initiator one round trip late; the ring variant authenticates
+the first message but is open to KCI on it. Proposed rule: KEM-only, and the client treats message 0 as
+"unverified sender" until B's reply round completes (shown in the UI), which costs no signature bytes.
+
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
 (STREAM framing, KDF label separation, stanza binding, X-Wing combiner layout, decoder panic-freedom) are in

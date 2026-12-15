@@ -1,0 +1,89 @@
+(* UVChat UVSM asynchronous handshake with post-quantum DENIABLE authentication: design proposal, 2026-12-15.
+   PQ half only (ML-KEM). In the real design every KEM step is hybrid with X25519 terms as in uvsm_pqr_deniable.pvl.
+   KEM-only (no signatures): A (initiator, B offline) encapsulates to B's identity ML-KEM key (ss1: only B can open,
+   implicit authentication of B) and to B's one-time prekey (ss2: forward secrecy); k0 = KDF(ss1, ss2, transcript).
+   B's first reply encapsulates to A's identity ML-KEM key (ss4); k1 = KDF(k0, ss4). From A's second message on,
+   A is authenticated to B (only A can open ss4): DELAYED authentication of the initiator.
+   Optional (process InitRing / RespRing): A adds a 2-member ring signature over the transcript (ring {A, B}), which
+   authenticates A's FIRST message too and stays deniable (B could have made it), at the price of key-compromise
+   impersonation: whoever holds B's ring key can produce it.
+   Queries: Q1 A's first message secret; Q2 B accepts message 0 only from A; Q3 B accepts message 2 only from A;
+   Q4 A accepts B's reply only from B. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun pkM(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+
+(* 2-member ring signature: valid if made by either member of the ring (pk1, pk2). *)
+fun spk(skey): pkey.
+fun rsign(skey, pkey, pkey, bitstring): bitstring.
+reduc forall k: skey, p2: pkey, m: bitstring; rver(spk(k), p2, m, rsign(k, spk(k), p2, m)) = true
+otherwise forall k: skey, p1: pkey, m: bitstring; rver(p1, spk(k), m, rsign(k, p1, spk(k), m)) = true.
+
+fun kdf0(bitstring, bitstring, bitstring): bitstring.
+fun kdf1(bitstring, bitstring, bitstring): bitstring.
+fun dirKey(bitstring, bitstring): bitstring.
+fun h(bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+const dirA: bitstring.
+const dirB: bitstring.
+free msg0: bitstring [private].
+free msg1: bitstring [private].
+free msg2: bitstring [private].
+
+event SentA0(bitstring).
+event AcceptB0(bitstring).
+event SentB1(bitstring).
+event AcceptA1(bitstring).
+event SentA2(bitstring).
+event AcceptB2(bitstring).
+
+query attacker(msg0).
+query x: bitstring; event(AcceptB0(x)) ==> event(SentA0(x)).
+query x: bitstring; event(AcceptB2(x)) ==> event(SentA2(x)).
+query x: bitstring; event(AcceptA1(x)) ==> event(SentB1(x)).
+
+(* useRing = true: A ring-signs the first message and B requires it. kA: A's identity ML-KEM key; sA: A's ring key;
+   pB, pO: B's identity ML-KEM key and one-time prekey (prekey authenticity as in PQXDH, not modelled); pSB: B's
+   ring public key. *)
+let Init(useRing: bool, kA: skey, sA: skey, pB: pkey, pO: pkey, pSB: pkey) =
+  new r1: bitstring; new r2: bitstring;
+  let c1 = ctM(pB, r1) in
+  let c2 = ctM(pO, r2) in
+  let tr = (pkM(kA), pB, pO, c1, c2) in
+  let k0 = kdf0(ss(r1), ss(r2), h(tr)) in
+  let rs = if useRing then rsign(sA, spk(sA), pSB, h(tr)) else h(tr) in
+  event SentA0(msg0);
+  out(c, (pkM(kA), c1, c2, rs, senc(msg0, dirKey(k0, dirA))));
+  in(c, (c4: bitstring, x1: bitstring));
+  let k1 = kdf1(k0, decM(kA, c4), h(c4)) in
+  let m1 = sdec(x1, dirKey(k1, dirB)) in
+  event AcceptA1(m1);
+  event SentA2(msg2);
+  out(c, senc(msg2, dirKey(k1, dirA))).
+
+let Resp(useRing: bool, kB: skey, kO: skey, sB: skey, pA: pkey, pSA: pkey) =
+  in(c, (pA': pkey, c1: bitstring, c2: bitstring, rs: bitstring, x0: bitstring));
+  if pA' = pA then
+  let tr = (pA, pkM(kB), pkM(kO), c1, c2) in
+  let ringOk = if useRing then rver(pSA, spk(sB), h(tr), rs) else true in
+  if ringOk = true then
+  let k0 = kdf0(decM(kB, c1), decM(kO, c2), h(tr)) in
+  let m0 = sdec(x0, dirKey(k0, dirA)) in
+  event AcceptB0(m0);
+  new r4: bitstring;
+  let c4 = ctM(pA, r4) in
+  let k1 = kdf1(k0, ss(r4), h(c4)) in
+  event SentB1(msg1);
+  out(c, (c4, senc(msg1, dirKey(k1, dirB))));
+  in(c, x2: bitstring);
+  let m2 = sdec(x2, dirKey(k1, dirA)) in
+  event AcceptB2(m2).

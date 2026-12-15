@@ -66,4 +66,12 @@ run uvsm_pqr_deniable uvsm_pqrd_pq_broken_no_static "false false false"
 run uvsm_pqr_deniable uvsm_pqrd_kci "false true false"
 run uvsm_pqr_deniable uvsm_pqrd_all_broken "false false false"
 run uvsm_pqr_deniable uvsm_pqrd_identity_leaked "false false false"
+# Design proposal: UVSM asynchronous handshake with PQ deniable authentication (KEM-only vs 2-member ring signature).
+# Q1 msg0 secret, Q2 B accepts msg0 only from A, Q3 B accepts msg2 only from A, Q4 A accepts msg1 only from B.
+run uvsm_hs uvsm_hs_kem_spec "true false true true"
+run uvsm_hs uvsm_hs_kem_kci_a "true false false true"
+run uvsm_hs uvsm_hs_kem_kci_b "false false true false"
+run uvsm_hs uvsm_hs_kem_pq_broken "false false false false"
+run uvsm_hs uvsm_hs_ring_spec "true true true true"
+run uvsm_hs uvsm_hs_ring_kci_b "true false true true"
 exit $fail
