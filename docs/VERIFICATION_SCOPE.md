@@ -61,3 +61,19 @@ UV-PQ calls the primitives only through `src/mlkem_backend.rs` and `src/mldsa_ba
 the verified code does not provide (wiping secret keys, FIPS 203 public-key checks, hedged signing randomness) and
 are themselves covered by tests, not proofs: the official FIPS 203/204 ACVP vectors (ML-KEM-768/1024 run against
 this shipping path), the heap zeroization test over every suite, and the RustCrypto-vs-libcrux differential tests.
+
+### ML-DSA signing memcheck triage (2026-12-15, CI run 49634667470)
+- **ARM64 (portable libcrux): 32 contexts.**
+  - **27 explained.** They sit at five `sign_internal` call sites and one encoder (`rust/ct-valgrind/triage-mldsa.py`):
+    - SampleInBall over the commitment hash, which is public in the returned signature;
+    - the four FIPS 204 rejection checks: ‖z‖∞, ‖r0‖∞, ‖c·t0‖∞ and the hint count;
+    - the encoding of the public hint.
+  - They leak only whether an iteration is rejected, and which coefficient hit the bound, and they match the
+    reference implementation's documented behaviour.
+  - **5 are open.** They are inside `sign_internal`, but the debug info carries no line number.
+- **x86-64 (AVX2 libcrux): no coverage.** Valgrind aborted with "VEX temporary storage exhausted" in the AVX2 norm
+  check, so the earlier informational "success" did **not** cover x86 ML-DSA signing.
+  - The workflow now runs with `--vex-guest-max-insns=25`.
+  - The triage step fails if valgrind produces no reports.
+- `test_triage_mldsa.py` (4/4) checks that allowed sites pass and that any other site, or anything outside
+  `sign_internal`, is reported as a finding.

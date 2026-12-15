@@ -66,7 +66,14 @@ jobs:
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true
         shell: bash
-        run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind libcrux-mldsa 2>&1 | tee memcheck-libcrux-mldsa.txt; exit ${PIPESTATUS[0]}
+        run: valgrind --error-exitcode=1 --track-origins=yes --vex-guest-max-insns=25 ./target/release/uvpq-ct-valgrind libcrux-mldsa 2>&1 | tee memcheck-libcrux-mldsa.txt; exit ${PIPESTATUS[0]}
+      - name: Triage gate unit tests (allowed FIPS 204 sites vs findings)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        run: python3 -I test_triage_mldsa.py
+      - name: ML-DSA signing triage (informational until the 5 ARM contexts without line info are resolved; fails if valgrind produced no reports, e.g. the x86 VEX crash of run 49634667470)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        continue-on-error: true
+        run: python3 -I triage-mldsa.py memcheck-libcrux-mldsa.txt --expect-contexts
       - name: AES-256-GCM decryption (informational; one branch on the public tag-check result is expected)
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true
