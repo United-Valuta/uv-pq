@@ -1,5 +1,7 @@
 # United Valuta PQ (UV-PQ v1)
 
+[![formal](https://github.com/United-Valuta/uv-pq/actions/workflows/formal.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/formal.yml) [![cryptoverif](https://github.com/United-Valuta/uv-pq/actions/workflows/cryptoverif.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/cryptoverif.yml) [![kani](https://github.com/United-Valuta/uv-pq/actions/workflows/kani.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/kani.yml) [![ct-valgrind](https://github.com/United-Valuta/uv-pq/actions/workflows/ct-valgrind.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/ct-valgrind.yml) [![fuzz](https://github.com/United-Valuta/uv-pq/actions/workflows/fuzz.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/fuzz.yml) [![cflite](https://github.com/United-Valuta/uv-pq/actions/workflows/cflite.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/cflite.yml) [![supply-chain](https://github.com/United-Valuta/uv-pq/actions/workflows/supply-chain.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/supply-chain.yml) [![reproducible](https://github.com/United-Valuta/uv-pq/actions/workflows/reproducible.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/reproducible.yml)
+
 Post-quantum security for messages, files, connections, signatures and storage —
 issued by United Valuta, usable by UV products and by other companies.
 
@@ -7,7 +9,7 @@ issued by United Valuta, usable by UV products and by other companies.
 hybrid with X25519, P-384 or Ed25519. Not yet externally audited.** UV invents no primitives;
 UV's contribution is the protocol, API, key management, test vectors and specification.
 
-Status: **preview `0.1.0-preview.9`** — the wire format (UV-PQ v1 objects, envelope format v2 = key-committing by default) is fixed by test vectors, the API may
+Status: **preview `0.1.0-preview.10`** — the wire format (UV-PQ v1 objects, envelope format v2 = key-committing by default) is fixed by test vectors, the API may
 still change. Licence: [Apache-2.0](LICENSE). Not "quantum-proof", not certified: it is built on the NIST
 standards above, tested internally and through a public challenge, and not yet independently audited.
 
@@ -32,6 +34,7 @@ cd ../rust && cargo build --release        # Rust core + C ABI (uvpq, uvpq-ffi)
 | [DESIGN_RATIONALE.md](DESIGN_RATIONALE.md) | why it is built this way, alternatives, costs |
 | [API_STABILITY.md](API_STABILITY.md) | what is fixed, what can change, error codes |
 | [assurance-lab/README.md](assurance-lab/README.md) | public per-commit test report (self-tested, not a validation) |
+| [docs/STATUS.md](docs/STATUS.md) | status matrix: what is proven, tested, designed or planned, generated from the evidence register |
 | [PROVENANCE.md](PROVENANCE.md) | which upstream libraries, which versions, and their verification/audit status |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability |
 | [challenge/RULES.md](challenge/RULES.md) | public "Break UV-PQ" challenge (round 1 open) |
