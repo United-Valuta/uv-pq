@@ -1,0 +1,84 @@
+(* UVChat UVSM PQR with IMPLICIT (deniable) authentication: design proposal, 2026-12-15 (model first, no code).
+   Alternative to uvsm_pqr_auth.pvl (signatures). No signatures anywhere after the handshake.
+   Classical half (X3DH style, real Diffie-Hellman): each root step mixes, next to g^(xy), the static-ephemeral terms
+   g^(bx) (A's fresh ratchet key x against B's identity DH key b) and g^(ay) (B's fresh y against A's identity a).
+   PQ half (KEM-based implicit auth, PQXDH/KEMTLS style): per epoch, the owner A also encapsulates to B's long-term
+   identity ML-KEM key (ss3) and the encapsulator B to A's (ss2); the epoch secret is KDF(ss, ss2, ss3, ...).
+   Session state (authKey_e, RK) is leaked in every scenario; the attacker is ACTIVE on every message.
+   Q3 (owner accepts only the encapsulator's ct) is expected FALSE everywhere: with implicit authentication nothing
+   is accepted explicitly; a substituted ct only yields a key the attacker cannot use (Q1, Q2 carry the claim). *)
+
+free c: channel.
+
+type skey.
+type pkey.
+type G.
+type exponent.
+
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+fun pkM(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+
+fun hp(pkey): bitstring.
+fun h(bitstring): bitstring.
+fun macKey(bitstring, bitstring): bitstring.
+fun hmac(bitstring, bitstring): bitstring.
+fun epochSec(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun rootKdf(G, G, G, bitstring, bitstring, bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+const kindPk: bitstring.
+const kindCt: bitstring.
+free secretMsg: bitstring [private].
+
+event Sent(bitstring).
+event Accept(bitstring).
+event EncapSentCt(bitstring).
+event OwnerAcceptCt(bitstring).
+
+query attacker(secretMsg).
+query x: bitstring; event(Accept(x)) ==> event(Sent(x)).
+query x: bitstring; event(OwnerAcceptCt(x)) ==> event(EncapSentCt(x)).
+
+(* A: epoch owner and holder of the fresh DH ratchet key. a/kA: A's identity DH exponent / identity ML-KEM key;
+   gb/pB: B's pinned identity DH public key / identity ML-KEM public key. *)
+let Owner(ak: bitstring, rk: bitstring, e: bitstring, a: exponent, kA: skey, gb: G, pB: pkey) =
+  new x: exponent;
+  out(c, exp(g, x));
+  new s: skey;
+  let pk = pkM(s) in
+  new r3: bitstring;
+  let ctB = ctM(pB, r3) in
+  let mpk = (kindPk, e, hp(pk), h(ctB)) in
+  out(c, (pk, ctB, hmac(macKey(ak, e), mpk)));
+  in(c, (ct: bitstring, ctA: bitstring, tagCt: bitstring));
+  let mct = (kindCt, e, h(ct), h(ctA)) in
+  if tagCt = hmac(macKey(ak, e), mct) then
+  event OwnerAcceptCt(ct);
+  let es = epochSec(decM(s, ct), decM(kA, ctA), ss(r3), ak, e, hp(pk), h(ct)) in
+  in(c, (Y: G, m: bitstring));
+  let rk2 = rootKdf(exp(Y, x), exp(gb, x), exp(Y, a), es, rk, e) in
+  let msg = sdec(m, rk2) in
+  event Accept(msg).
+
+let Encap(ak: bitstring, rk: bitstring, e: bitstring, b: exponent, kB: skey, ga: G, pA: pkey) =
+  in(c, X: G);
+  in(c, (pk: pkey, ctB: bitstring, tagPk: bitstring));
+  if tagPk = hmac(macKey(ak, e), (kindPk, e, hp(pk), h(ctB))) then
+  new r: bitstring;
+  let ct = ctM(pk, r) in
+  new r2: bitstring;
+  let ctA = ctM(pA, r2) in
+  let es = epochSec(ss(r), ss(r2), decM(kB, ctB), ak, e, hp(pk), h(ct)) in
+  event EncapSentCt(ct);
+  out(c, (ct, ctA, hmac(macKey(ak, e), (kindCt, e, h(ct), h(ctA)))));
+  new y: exponent;
+  let rk2 = rootKdf(exp(X, y), exp(X, b), exp(ga, y), es, rk, e) in
+  event Sent(secretMsg);
+  out(c, (exp(g, y), senc(secretMsg, rk2))).

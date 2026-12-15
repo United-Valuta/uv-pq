@@ -58,4 +58,11 @@ run uvsm_pqr_auth uvsm_pqra_quantum "true true true"
 run uvsm_pqr_auth uvsm_pqra_pq_broken_nosig "false false false"
 run uvsm_pqr_auth uvsm_pqra_all_broken "false false false"
 run uvsm_pqr_auth uvsm_pqra_identity_leaked "false false false"
+# Design proposal: UVSM PQR with implicit (deniable) authentication (static-ephemeral DH + KEM to identity keys);
+# attacker active everywhere, session state leaked. Q3 is false by design (no explicit acceptance).
+run uvsm_pqr_deniable uvsm_pqrd_pq_broken "true true false"
+run uvsm_pqr_deniable uvsm_pqrd_quantum "true true false"
+run uvsm_pqr_deniable uvsm_pqrd_pq_broken_no_static "false false false"
+run uvsm_pqr_deniable uvsm_pqrd_all_broken "false false false"
+run uvsm_pqr_deniable uvsm_pqrd_identity_leaked "false false false"
 exit $fail

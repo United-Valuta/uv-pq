@@ -171,6 +171,37 @@ each root step (the fresh ratchet secret against the peer's long-term identity k
 ML-KEM key for the PQ half), which authenticates implicitly without signatures. (2) On constrained routes the
 signature would be deferred like PQR material; until it arrives that DH step counts as attacker-active.
 
+### Design proposal: implicit (deniable) authentication (`uvsm_pqr_deniable.pvl`, 2026-12-15, not in UVChat code)
+
+No signatures after the handshake. Classical half (X3DH style, real Diffie-Hellman in the model): each root step
+mixes g^(xy) with the static-ephemeral terms g^(bx) and g^(ay) (each side's fresh ratchet key against the other's
+pinned identity DH key). PQ half (PQXDH/KEMTLS style): per epoch the owner also encapsulates to the peer's long-term
+identity ML-KEM key and the encapsulator does the same back; both shared secrets go into the epoch secret.
+Session state leaked, attacker active on every message. Q3 is false by design: nothing is accepted explicitly; a
+substituted ciphertext only produces a key the attacker cannot use, which Q1/Q2 capture.
+
+| Scenario | Attacker gets | Q1 secret | Q2 authentic | Q3 |
+|---|---|---|---|---|
+| `uvsm_pqrd_pq_broken` | state; ML-KEM broken (incl. identity KEM keys) | **true** | **true** | false |
+| `uvsm_pqrd_quantum` | state; X25519 broken (discrete log) | **true** | **true** | false |
+| `uvsm_pqrd_pq_broken_no_static` (baseline) | as `pq_broken`, identity DH secrets public | **false** | **false** | false |
+| `uvsm_pqrd_all_broken` (sanity) | state; both families | **false** | **false** | false |
+| `uvsm_pqrd_identity_leaked` (sanity) | state; identity keys; X25519 broken | **false** | **false** | false |
+
+Comparison with the signed variant (expected results; both still to be confirmed on CI):
+
+| Point | Signed (`uvsm_pqr_auth`) | Implicit (`uvsm_pqr_deniable`) |
+|---|---|---|
+| Authenticity heals when ML-KEM breaks (active attacker) | yes (Ed25519 on DH keys) | yes (static-ephemeral DH terms) |
+| Deniability | lost: signatures are transferable proof of participation | kept: no signatures; both sides can compute every term (X3DH/PQXDH-style offline deniability, argued, not modelled) |
+| Bytes per message (25 per epoch) | +64 B per DH step + about 270 B (ML-DSA-65) | classical 0 B (pinned identity keys); PQ 2 x 1088 B per epoch, about 87 B; one-time: identity ML-KEM-768 public key (1184 B) pinned per contact |
+| Satellite / mesh | signature deferred: DH steps stay unauthenticated until an IP message | classical authentication costs 0 bytes, so it holds on constrained routes at once; PQ part deferred as today |
+
+Requirement of the implicit variant: every UVChat identity gets a long-term ML-KEM-768 key, pinned like the
+Ed25519 + ML-DSA-65 identity (UVChat pins those since 66fc3d0c), and a long-term X25519 identity DH key if v3 has none.
+Key-compromise impersonation: with A's identity key stolen the attacker still cannot impersonate B to A (it needs
+g^(bx)); not modelled as a separate scenario.
+
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
 (STREAM framing, KDF label separation, stanza binding, X-Wing combiner layout, decoder panic-freedom) are in

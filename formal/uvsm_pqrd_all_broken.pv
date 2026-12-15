@@ -1,0 +1,9 @@
+(* UVSM PQR with implicit (deniable) authentication, scenario: uvsm_pqrd_all_broken. Sanity: both families broken. Expected: see README.md. *)
+reduc forall p: pkey, r: bitstring; breakM(ctM(p, r)) = ss(r).
+reduc forall x: exponent; breakDL(exp(g, x)) = x.
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring;
+  new a: exponent; new b: exponent; new kA: skey; new kB: skey;
+  out(c, (e, exp(g, a), exp(g, b), pkM(kA), pkM(kB)));
+  ( out(c, (ak, rk)) | 
+    !Owner(ak, rk, e, a, kA, exp(g, b), pkM(kB)) | !Encap(ak, rk, e, b, kB, exp(g, a), pkM(kA)) )
