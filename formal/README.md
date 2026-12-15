@@ -185,6 +185,7 @@ substituted ciphertext only produces a key the attacker cannot use, which Q1/Q2 
 | `uvsm_pqrd_pq_broken` | state; ML-KEM broken (incl. identity KEM keys) | **true** | **true** | false |
 | `uvsm_pqrd_quantum` | state; X25519 broken (discrete log) | **true** | **true** | false |
 | `uvsm_pqrd_pq_broken_no_static` (baseline) | as `pq_broken`, identity DH secrets public | **false** | **false** | false |
+| `uvsm_pqrd_kci` | state; A's identity keys (DH + ML-KEM) | false (attacker may act as A) | **true**: B cannot be impersonated to A (no key-compromise impersonation, the known weakness of 2-member ring signatures per HDKEM, arXiv 2610.16100) | false |
 | `uvsm_pqrd_all_broken` (sanity) | state; both families | **false** | **false** | false |
 | `uvsm_pqrd_identity_leaked` (sanity) | state; identity keys; X25519 broken | **false** | **false** | false |
 
@@ -199,8 +200,7 @@ Comparison with the signed variant (expected results; both still to be confirmed
 
 Requirement of the implicit variant: every UVChat identity gets a long-term ML-KEM-768 key, pinned like the
 Ed25519 + ML-DSA-65 identity (UVChat pins those since 66fc3d0c), and a long-term X25519 identity DH key if v3 has none.
-Key-compromise impersonation: with A's identity key stolen the attacker still cannot impersonate B to A (it needs
-g^(bx)); not modelled as a separate scenario.
+Key-compromise impersonation: scenario `uvsm_pqrd_kci` (Q2).
 
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself

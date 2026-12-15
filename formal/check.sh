@@ -63,6 +63,7 @@ run uvsm_pqr_auth uvsm_pqra_identity_leaked "false false false"
 run uvsm_pqr_deniable uvsm_pqrd_pq_broken "true true false"
 run uvsm_pqr_deniable uvsm_pqrd_quantum "true true false"
 run uvsm_pqr_deniable uvsm_pqrd_pq_broken_no_static "false false false"
+run uvsm_pqr_deniable uvsm_pqrd_kci "false true false"
 run uvsm_pqr_deniable uvsm_pqrd_all_broken "false false false"
 run uvsm_pqr_deniable uvsm_pqrd_identity_leaked "false false false"
 exit $fail

@@ -1,0 +1,7 @@
+(* UVSM PQR with implicit (deniable) authentication, scenario: uvsm_pqrd_kci. Key-compromise impersonation: A's identity keys (DH a and ML-KEM kA) and the session state are stolen; B's are not. Q2 asks whether the attacker can make A accept a message as coming from B (KCI). Q1 is expected false (holding A's keys, the attacker may act as A towards B). Expected: see README.md. *)
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring;
+  new a: exponent; new b: exponent; new kA: skey; new kB: skey;
+  out(c, (e, exp(g, a), exp(g, b), pkM(kA), pkM(kB)));
+  ( out(c, (ak, rk)) | out(c, (a, kA)) |
+    !Owner(ak, rk, e, a, kA, exp(g, b), pkM(kB)) | !Encap(ak, rk, e, b, kB, exp(g, a), pkM(kA)) )
