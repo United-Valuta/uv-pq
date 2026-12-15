@@ -1,0 +1,9 @@
+(* UVSM PQR with identity-signed ratchet keys, scenario: uvsm_pqra_all_broken. Sanity: every family broken. Expected: see README.md. *)
+reduc forall p: pkey, r: bitstring; breakM(ctM(p, r)) = ss(r).
+reduc forall p: pkey, r: bitstring; breakX(ctX(p, r)) = ss(r).
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring;
+  new eA: skey; new mA: skey; new eB: skey; new mB: skey;
+  out(c, (e, spk(eA), spk(mA), spk(eB), spk(mB)));
+  ( out(c, (ak, rk)) | out(c, (eA, eB, mA, mB)) |
+    !Owner(ak, rk, e, eA, mA, spk(eB), spk(mB)) | !Encap(ak, rk, e, eB, mB, spk(eA), spk(mA)) )

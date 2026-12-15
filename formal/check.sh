@@ -51,4 +51,11 @@ run uvsm_pqr uvsm_pqr_pcs_quantum "true true true"
 run uvsm_pqr uvsm_pqr_pcs_pq_broken "true false true"
 run uvsm_pqr uvsm_pqr_pcs_all_broken "false false true"
 run uvsm_pqr uvsm_pqr_pcs_active "false false false"
+# Design proposal: UVSM PQR with identity-signed ratchet keys (Ed25519 on DH keys, Ed25519+ML-DSA on PQR objects);
+# attacker active everywhere, session state leaked.
+run uvsm_pqr_auth uvsm_pqra_pq_broken "true true true"
+run uvsm_pqr_auth uvsm_pqra_quantum "true true true"
+run uvsm_pqr_auth uvsm_pqra_pq_broken_nosig "false false false"
+run uvsm_pqr_auth uvsm_pqra_all_broken "false false false"
+run uvsm_pqr_auth uvsm_pqra_identity_leaked "false false false"
 exit $fail

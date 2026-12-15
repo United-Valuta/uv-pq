@@ -1,0 +1,8 @@
+(* UVSM PQR with identity-signed ratchet keys, scenario: uvsm_pqra_pq_broken. ML-KEM and ML-DSA broken (same lattice family), X25519 and Ed25519 intact. Expected: see README.md. *)
+reduc forall p: pkey, r: bitstring; breakM(ctM(p, r)) = ss(r).
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring;
+  new eA: skey; new mA: skey; new eB: skey; new mB: skey;
+  out(c, (e, spk(eA), spk(mA), spk(eB), spk(mB)));
+  ( out(c, (ak, rk)) | out(c, (mA, mB)) |
+    !Owner(ak, rk, e, eA, mA, spk(eB), spk(mB)) | !Encap(ak, rk, e, eB, mB, spk(eA), spk(mA)) )

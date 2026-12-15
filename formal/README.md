@@ -138,6 +138,33 @@ Not modelled: chunking and reassembly, the state machine (ACK, `observePeerEpoch
 window), persistence and restarts, groups, the dual-PRF property of HMAC (symbolic HKDF is a random oracle), and
 Dart memory handling. UVChat's own design; not audited (crypto-assurance-lab register, annex §4b).
 
+### Design proposal: identity-signed ratchet keys (`uvsm_pqr_auth.pvl`, 2026-12-15, not in UVChat code)
+
+Goal: real post-compromise healing (secret AND authentic) when ML-KEM breaks, against an ACTIVE attacker.
+Note on `uvsm_pqr.pvl`: there A's DH ratchet key reaches B authentically by assumption. If the attacker may replace
+it, a leaked state plus a broken ML-KEM loses secrecy too, not only authenticity (`uvsm_pqra_pq_broken_nosig`).
+
+Proposal (tiered, for cost): every new DH ratchet contribution is signed with the pinned Ed25519 identity key; every
+PQR object (ML-KEM pk, ct; once per epoch) is signed with Ed25519 AND the pinned ML-DSA identity key, next to the
+existing HMAC. Each signed message carries a kind label and the epoch value, so it cannot be replayed into another
+epoch, session or role. The attacker is active on every message and always holds the session state.
+
+| Scenario | Attacker gets | Q1 secret | Q2 authentic | Q3 ct authentic |
+|---|---|---|---|---|
+| `uvsm_pqra_pq_broken` | state; ML-KEM and ML-DSA broken (same lattice family) | **true** | **true** | **true** |
+| `uvsm_pqra_quantum` | state; X25519 and Ed25519 broken | **true** | **true** | **true** |
+| `uvsm_pqra_pq_broken_nosig` (baseline) | as `pq_broken` plus every identity key (= no signatures) | **false** | **false** | **false** |
+| `uvsm_pqra_all_broken` (sanity) | state; every family broken | **false** | **false** | **false** |
+| `uvsm_pqra_identity_leaked` (sanity) | state; identity keys stolen; X25519 broken | **false** | **false** | **false** |
+
+`quantum` also removes the design's stated non-goal (§0): with the signatures, an active attacker holding the session
+state (but not the identity keys) can no longer substitute the KEM key. Cost estimate (not measured on a device;
+DEVICE_VERIFY_REQUIRED): +64 B per DH ratchet step; per epoch two hybrid signatures, with the pinned ML-DSA-87
+identity 2 x (4627 + 64) B = about 9.4 KB, about 375 B per message at the default 25 messages per epoch (with a
+session subkey on ML-DSA-44, certified once by the identity: about 2 x 2484 B, about 200 B per message). Compute is
+one ML-DSA sign and one verify per side per epoch, small next to the radio cost of the bytes. Constrained routes
+already defer PQR material, so their per-message cost stays 0.
+
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
 (STREAM framing, KDF label separation, stanza binding, X-Wing combiner layout, decoder panic-freedom) are in

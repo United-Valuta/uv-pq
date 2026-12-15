@@ -1,0 +1,98 @@
+(* UVChat UVSM PQR with identity-signed ratchet keys: design proposal, 2026-12-15 (model first, no code).
+   Extends uvsm_pqr.pvl. Every party has a pinned hybrid identity (Ed25519 "E" + ML-DSA "M", pinned since UVChat
+   66fc3d0c). Tiered signing, chosen for cost:
+     - every new DH ratchet contribution (A's ratchet public key, B's response) is signed with Ed25519 only;
+     - every PQR object (owner's ML-KEM pk, encapsulator's ct; once per epoch) is signed with Ed25519 AND ML-DSA
+       (both must verify), next to the existing HMAC under authKey_e.
+   Signed messages carry a kind label and the epoch value e (unique per epoch and session), so a signed key cannot
+   be replayed into another epoch, session or role.
+   Session state (authKey_e, RK) is handed to the attacker in every scenario: post-compromise healing.
+   The attacker is ACTIVE on every message in every scenario. Identity keys are not part of the session state.
+   A broken family: X25519 / ML-KEM via a breaking function, Ed25519 / ML-DSA by leaking the identity keys. *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun pkM(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun pkX(skey): pkey.
+fun ctX(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+reduc forall k: skey, r: bitstring; decX(k, ctX(pkX(k), r)) = ss(r).
+
+fun spk(skey): pkey.
+fun signE(skey, bitstring): bitstring.
+fun signM(skey, bitstring): bitstring.
+reduc forall k: skey, m: bitstring; verE(spk(k), m, signE(k, m)) = true.
+reduc forall k: skey, m: bitstring; verM(spk(k), m, signM(k, m)) = true.
+
+fun hp(pkey): bitstring.
+fun h(bitstring): bitstring.
+fun macKey(bitstring, bitstring): bitstring.
+fun hmac(bitstring, bitstring): bitstring.
+fun epochSec(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun rootKdf(bitstring, bitstring, bitstring, bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+const kindPk: bitstring.
+const kindCt: bitstring.
+const kindXa: bitstring.
+const kindXb: bitstring.
+free secretMsg: bitstring [private].
+
+event Sent(bitstring).
+event Accept(bitstring).
+event EncapSentCt(bitstring).
+event OwnerAcceptCt(bitstring).
+
+query attacker(secretMsg).
+query x: bitstring; event(Accept(x)) ==> event(Sent(x)).
+query x: bitstring; event(OwnerAcceptCt(x)) ==> event(EncapSentCt(x)).
+
+(* A: owner of the epoch and holder of the new DH ratchet key. eA/mA: A's Ed25519 / ML-DSA identity keys;
+   pEb/pMb: B's pinned identity public keys. *)
+let Owner(ak: bitstring, rk: bitstring, e: bitstring, eA: skey, mA: skey, pEb: pkey, pMb: pkey) =
+  new kx: skey;
+  let px = pkX(kx) in
+  let mx = (kindXa, e, hp(px)) in
+  out(c, (px, signE(eA, mx)));
+  new s: skey;
+  let pk = pkM(s) in
+  let mpk = (kindPk, e, hp(pk)) in
+  out(c, (pk, hmac(macKey(ak, e), mpk), signE(eA, mpk), signM(mA, mpk)));
+  in(c, (ct: bitstring, tagCt: bitstring, sEct: bitstring, sMct: bitstring));
+  let mct = (kindCt, e, h(ct)) in
+  if tagCt = hmac(macKey(ak, e), mct) then
+  if verE(pEb, mct, sEct) = true then
+  if verM(pMb, mct, sMct) = true then
+  event OwnerAcceptCt(ct);
+  let es = epochSec(decM(s, ct), ak, e, hp(pk), h(ct)) in
+  in(c, (cx: bitstring, sEcx: bitstring, m: bitstring));
+  if verE(pEb, (kindXb, e, h(cx)), sEcx) = true then
+  let rk2 = rootKdf(decX(kx, cx), es, rk, e) in
+  let msg = sdec(m, rk2) in
+  event Accept(msg).
+
+let Encap(ak: bitstring, rk: bitstring, e: bitstring, eB: skey, mB: skey, pEa: pkey, pMa: pkey) =
+  in(c, (px: pkey, sEx: bitstring));
+  if verE(pEa, (kindXa, e, hp(px)), sEx) = true then
+  in(c, (pk: pkey, tagPk: bitstring, sEpk: bitstring, sMpk: bitstring));
+  let mpk = (kindPk, e, hp(pk)) in
+  if tagPk = hmac(macKey(ak, e), mpk) then
+  if verE(pEa, mpk, sEpk) = true then
+  if verM(pMa, mpk, sMpk) = true then
+  new r: bitstring;
+  let ct = ctM(pk, r) in
+  let es = epochSec(ss(r), ak, e, hp(pk), h(ct)) in
+  let mct = (kindCt, e, h(ct)) in
+  event EncapSentCt(ct);
+  out(c, (ct, hmac(macKey(ak, e), mct), signE(eB, mct), signM(mB, mct)));
+  new rx: bitstring;
+  let cx = ctX(px, rx) in
+  let rk2 = rootKdf(ss(rx), es, rk, e) in
+  event Sent(secretMsg);
+  out(c, (cx, signE(eB, (kindXb, e, h(cx))), senc(secretMsg, rk2))).
