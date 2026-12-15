@@ -124,9 +124,15 @@ the session state (authKey_e, RK) is handed to the attacker before the epoch: th
 | Scenario | Attacker gets | Q1 message secret | Q2 message authentic | Q3 ct authentic |
 |---|---|---|---|---|
 | `uvsm_pqr_pcs_quantum` | state, X25519 key; passive during the KEM round | **true** | **true** | **true** |
-| `uvsm_pqr_pcs_pq_broken` | state, ML-KEM breaking function; passive | **true** | **true** | **true** |
+| `uvsm_pqr_pcs_pq_broken` | state, ML-KEM breaking function; passive during the KEM round | **true** | **false** (see below) | **true** |
 | `uvsm_pqr_pcs_all_broken` (sanity) | state, both families; passive | **false** | **false** | **true** (private delivery) |
 | `uvsm_pqr_pcs_active` (sanity, the design's stated non-goal) | state, X25519 key; ACTIVE during the KEM round | **false** | **false** | **false** |
+
+Finding (CI run 49636733425): with ML-KEM broken and the state leaked, the classical DH step heals secrecy but not
+authenticity. The attacker knows RK and the epoch secret, injects its own DH ratchet key and forges messages under
+the new root key. This is the classical double-ratchet property (healing needs a passive attacker during the healing
+step), not a PQR defect; with ML-KEM intact (`pcs_quantum`) the epoch secret alone restores authenticity even
+against an attacker who is active on the DH step. Reported to the UVChat lane and the assurance-lab register.
 
 Not modelled: chunking and reassembly, the state machine (ACK, `observePeerEpoch`, downgrade check, the 3-epoch
 window), persistence and restarts, groups, the dual-PRF property of HMAC (symbolic HKDF is a random oracle), and
