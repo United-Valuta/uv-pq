@@ -45,4 +45,10 @@ run diverse_kem diverse_all_broken "false false"
 # KEM suite 0x0003 (pure ML-KEM-1024, no combiner): DEK secrecy, payload secrecy.
 run pure_kem pure_mlkem_intact "true true"
 run pure_kem pure_mlkem_broken "false false"
+# UVChat UVSM PQ ratchet, one epoch + hybrid root step (post-compromise healing; Q1 secrecy, Q2 message
+# authenticity, Q3 owner accepts only the encapsulator's ciphertext).
+run uvsm_pqr uvsm_pqr_pcs_quantum "true true true"
+run uvsm_pqr uvsm_pqr_pcs_pq_broken "true true true"
+run uvsm_pqr uvsm_pqr_pcs_all_broken "false false true"
+run uvsm_pqr uvsm_pqr_pcs_active "false false false"
 exit $fail

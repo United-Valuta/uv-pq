@@ -114,6 +114,24 @@ Limits, stated plainly:
   UV-PQ has no replay cache), key states (§7.3), side channels and implementation bugs.
 - This is UV's own model, not an external audit or certification.
 
+## UVChat UVSM post-quantum ratchet (`uvsm_pqr.pvl`)
+
+One PQR epoch (ML-KEM key from the owner, ciphertext from the encapsulator, HMAC tags under `authKey_e`, epoch secret
+from HKDF(ss, salt = authKey_e, info = e, H(pk), H(ct))) and the hybrid root step RK' = HKDF(DH_out || epochSecret,
+salt = RK, info = e), as in UVChat's `UVSM-PQ-RATCHET.md` §1-2. The DH ratchet step is a KEM "X". In every scenario
+the session state (authKey_e, RK) is handed to the attacker before the epoch: the question is post-compromise healing.
+
+| Scenario | Attacker gets | Q1 message secret | Q2 message authentic | Q3 ct authentic |
+|---|---|---|---|---|
+| `uvsm_pqr_pcs_quantum` | state, X25519 key; passive during the KEM round | **true** | **true** | **true** |
+| `uvsm_pqr_pcs_pq_broken` | state, ML-KEM breaking function; passive | **true** | **true** | **true** |
+| `uvsm_pqr_pcs_all_broken` (sanity) | state, both families; passive | **false** | **false** | **true** (private delivery) |
+| `uvsm_pqr_pcs_active` (sanity, the design's stated non-goal) | state, X25519 key; ACTIVE during the KEM round | **false** | **false** | **false** |
+
+Not modelled: chunking and reassembly, the state machine (ACK, `observePeerEpoch`, downgrade check, the 3-epoch
+window), persistence and restarts, groups, the dual-PRF property of HMAC (symbolic HKDF is a random oracle), and
+Dart memory handling. UVChat's own design; not audited (crypto-assurance-lab register, annex §4b).
+
 ## Code-level proofs (Kani)
 The ProVerif models above are symbolic protocol models. Bounded model-checking proofs of the Rust code itself
 (STREAM framing, KDF label separation, stanza binding, X-Wing combiner layout, decoder panic-freedom) are in

@@ -1,0 +1,81 @@
+(* UVChat UVSM post-quantum ratchet (PQR v1), one epoch step plus the hybrid root step.
+   Source design: uvchat-mesh-pq, mobile/android/shared/UVSM-PQ-RATCHET.md §1-2 and uvsm.dart (uvsmPqHybridRootKdf).
+   Symbolic (Dolev-Yao) model for ProVerif, 2026-12-15. Scope: the key schedule and the MACs of one epoch, not the
+   chunking, the state machine timing or persistence (see README.md).
+
+   Owner A generates an ML-KEM key pk and sends pk with tag = HMAC(macKey(authKey, e), kind1 || e || pk).
+   Encapsulator B checks the tag, encapsulates, derives epochSecret and the next authKey from
+   HKDF(ss, salt = authKey, info = e || H(pk) || H(ct)), and returns ct with a kind2 tag. A decapsulates.
+   Root step: RK' = HKDF(DH_out || epochSecret, salt = RK, info = e); B sends a message under RK'.
+   The DH ratchet step is modelled as a KEM "X" (B encapsulates to A's ratchet public key).
+   A "broken" family = the attacker gets its secret key (X) or a breaking function (M, declared per scenario). *)
+
+free c: channel.
+
+type skey.
+type pkey.
+
+fun pkM(skey): pkey.
+fun ctM(pkey, bitstring): bitstring.
+fun pkX(skey): pkey.
+fun ctX(pkey, bitstring): bitstring.
+fun ss(bitstring): bitstring.
+reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
+reduc forall k: skey, r: bitstring; decX(k, ctX(pkX(k), r)) = ss(r).
+
+fun hp(pkey): bitstring.
+fun h(bitstring): bitstring.
+fun macKey(bitstring, bitstring): bitstring.
+fun hmac(bitstring, bitstring): bitstring.
+fun epochSec(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun nextAuth(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun rootKdf(bitstring, bitstring, bitstring, bitstring): bitstring.
+fun senc(bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+const kindPk: bitstring.
+const kindCt: bitstring.
+free secretMsg: bitstring [private].
+
+event Sent(bitstring).
+event Accept(bitstring).
+event EncapSentCt(bitstring).
+event OwnerAcceptCt(bitstring).
+
+(* Q1 the message under the new root key stays secret; Q2 it is authentic;
+   Q3 the owner only accepts a KEM ciphertext the encapsulator produced. *)
+query attacker(secretMsg).
+query x: bitstring; event(Accept(x)) ==> event(Sent(x)).
+query x: bitstring; event(OwnerAcceptCt(x)) ==> event(EncapSentCt(x)).
+
+(* pqIn/pqOut: the channel the PQR objects travel on (public c, or a private channel for a passive attacker,
+   with a copy on c). *)
+let Owner(ak: bitstring, rk: bitstring, e: bitstring, kXa: skey, pqIn: channel, pqOut: channel) =
+  new s: skey;
+  let pk = pkM(s) in
+  let tagPk = hmac(macKey(ak, e), (kindPk, e, hp(pk))) in
+  out(pqOut, (pk, tagPk)); out(c, (pk, tagPk));
+  in(pqIn, (ct: bitstring, tagCt: bitstring));
+  if tagCt = hmac(macKey(ak, e), (kindCt, e, h(ct))) then
+  event OwnerAcceptCt(ct);
+  let ssv = decM(s, ct) in
+  let es = epochSec(ssv, ak, e, hp(pk), h(ct)) in
+  in(c, (cx: bitstring, m: bitstring));
+  let rk2 = rootKdf(decX(kXa, cx), es, rk, e) in
+  let msg = sdec(m, rk2) in
+  event Accept(msg).
+
+let Encap(ak: bitstring, rk: bitstring, e: bitstring, pXa: pkey, pqIn: channel, pqOut: channel) =
+  in(pqIn, (pk: pkey, tagPk: bitstring));
+  if tagPk = hmac(macKey(ak, e), (kindPk, e, hp(pk))) then
+  new r: bitstring;
+  let ct = ctM(pk, r) in
+  let es = epochSec(ss(r), ak, e, hp(pk), h(ct)) in
+  event EncapSentCt(ct);
+  let tagCt = hmac(macKey(ak, e), (kindCt, e, h(ct))) in
+  out(pqOut, (ct, tagCt)); out(c, (ct, tagCt));
+  new rx: bitstring;
+  let cx = ctX(pXa, rx) in
+  let rk2 = rootKdf(ss(rx), es, rk, e) in
+  event Sent(secretMsg);
+  out(c, (cx, senc(secretMsg, rk2))).

@@ -1,0 +1,6 @@
+(* UVSM PQR model, scenario: uvsm_pqr_pcs_quantum. Post-compromise: authKey and RK leaked before the epoch, X25519 broken, ML-KEM intact, attacker passive during the KEM round. Expected: see README.md. *)
+
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring; new kXa: skey; new d1: channel; new d2: channel;
+  out(c, (e, pkX(kXa)));
+  ( out(c, (ak, rk, kXa)) | !Owner(ak, rk, e, kXa, d2, d1) | !Encap(ak, rk, e, pkX(kXa), d1, d2) )

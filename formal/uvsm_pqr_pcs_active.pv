@@ -1,0 +1,6 @@
+(* UVSM PQR model, scenario: uvsm_pqr_pcs_active. Negative control (stated non-goal §0): state leaked, X25519 broken, attacker ACTIVE during the KEM round. Expected: see README.md. *)
+
+process
+  new ak: bitstring; new rk: bitstring; new e: bitstring; new kXa: skey; 
+  out(c, (e, pkX(kXa)));
+  ( out(c, (ak, rk, kXa)) | !Owner(ak, rk, e, kXa, c, c) | !Encap(ak, rk, e, pkX(kXa), c, c) )
