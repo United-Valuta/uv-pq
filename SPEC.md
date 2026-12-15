@@ -13,7 +13,8 @@ Editor: United Valuta. Date: 2026-12-07.
 
 UV-PQ is a protocol, object format, API and key-management layer. It defines
 **no new cryptographic primitive**. Every primitive comes from a standard and
-from an audited, maintained implementation (§10).
+from a maintained upstream implementation; which ones are formally verified or
+independently audited is listed per library in §10 and PROVENANCE.md.
 
 1. **Hybrid always.** Every public-key operation combines a NIST post-quantum
    algorithm with a mature classical one (X25519 / P-384 / Ed25519). An attacker must

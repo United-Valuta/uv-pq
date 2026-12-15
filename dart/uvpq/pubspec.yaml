@@ -1,6 +1,6 @@
 name: uvpq
 description: United Valuta PQ (UV-PQ v1) for Dart/Flutter via the Rust core's C ABI. Built on NIST FIPS 203/204/205 (hybrid); not yet externally audited.
-version: 0.1.0-preview.9
+version: 0.1.0-preview.10
 homepage: https://unitedvaluta.com/postquantum
 repository: https://github.com/United-Valuta/uv-pq/tree/main/dart/uvpq
 issue_tracker: https://github.com/United-Valuta/uv-pq/issues

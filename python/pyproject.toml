@@ -1,6 +1,6 @@
 [project]
 name = "uvpq"
-version = "0.1.0rc9"
+version = "0.1.0rc10"
 description = "UV-PQ: hybrid post-quantum envelopes and signatures on NIST FIPS 203/204/205 (ctypes over the UV-PQ C ABI). Not yet externally audited."
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"

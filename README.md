@@ -32,7 +32,7 @@ cd ../rust && cargo build --release        # Rust core + C ABI (uvpq, uvpq-ffi)
 | [DESIGN_RATIONALE.md](DESIGN_RATIONALE.md) | why it is built this way, alternatives, costs |
 | [API_STABILITY.md](API_STABILITY.md) | what is fixed, what can change, error codes |
 | [assurance-lab/README.md](assurance-lab/README.md) | public per-commit test report (self-tested, not a validation) |
-| [PROVENANCE.md](PROVENANCE.md) | which audited libraries, which versions |
+| [PROVENANCE.md](PROVENANCE.md) | which upstream libraries, which versions, and their verification/audit status |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability |
 | [challenge/RULES.md](challenge/RULES.md) | public "Break UV-PQ" challenge (round 1 open) |
 | [rust/README.md](rust/README.md) | Rust core, C ABI, JNI; tests, fuzzer, timing check |

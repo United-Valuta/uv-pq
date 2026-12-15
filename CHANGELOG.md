@@ -1,7 +1,7 @@
 # Changelog
 
-## Unreleased (toward 0.1.0-preview.10)
-Not tagged. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
+## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
+Release candidate; tag and publication only after the Founder's "ja". Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive.
 - **ML-KEM backend: libcrux-ml-kem 0.0.12** (Cryspen; portable + AVX2 field arithmetic, NTT, serialization and the
   generic algorithms formally verified with hax + F*) replaces RustCrypto `ml-kem` inside the library for X-Wing,

@@ -1,6 +1,6 @@
 [package]
 name = "uvpq-ffi"
-version = "0.1.0-preview.9"
+version = "0.1.0-preview.10"
 edition = "2024"
 license = "Apache-2.0"
 description = "C ABI (and optional JNI) for the UV-PQ v1 Rust core. Not yet externally audited."
@@ -21,7 +21,7 @@ default = []
 jni = ["dep:jni"]
 
 [dependencies]
-uvpq = { path = "../uvpq", version = "=0.1.0-preview.9" }
+uvpq = { path = "../uvpq", version = "=0.1.0-preview.10" }
 zeroize = "1.9.2"
 jni = { version = "=0.21.1", optional = true, default-features = false }
 
