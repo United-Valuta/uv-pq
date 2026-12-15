@@ -1,0 +1,11 @@
+homepage: "https://github.com/United-Valuta/uv-pq"
+language: rust
+main_repo: "https://github.com/United-Valuta/uv-pq"
+# FOUNDER_TO_FILL before submitting: a Google-account e-mail address that receives the bug reports.
+primary_contact: "FOUNDER_TO_FILL"
+auto_ccs: []
+sanitizers:
+  - address
+fuzzing_engines:
+  - libfuzzer
+file_github_issue: false

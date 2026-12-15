@@ -1,0 +1,36 @@
+# ClusterFuzzLite (https://google.github.io/clusterfuzzlite/): continuous fuzzing inside GitHub Actions, no external
+# acceptance needed. Builds every cargo-fuzz target from .clusterfuzzlite/ (ASan, libFuzzer).
+# PRs: code-change mode, 10 min. Pushes to the adoption branch, weekly and manual: batch mode, 30 min.
+name: cflite
+on:
+  pull_request:
+    paths: ['rust/**', '.clusterfuzzlite/**', '.github/workflows/cflite.yml']
+  push:
+    branches: [adoption-20261209]
+    paths: ['rust/**', '.clusterfuzzlite/**', '.github/workflows/cflite.yml']
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+permissions: read-all
+concurrency:
+  group: cflite-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Build fuzzers (address)
+        uses: google/clusterfuzzlite/actions/build_fuzzers@v1
+        with:
+          language: rust
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+      - name: Run fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: ${{ github.event_name == 'pull_request' && 600 || 1800 }}
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}
+          sanitizer: address
+          output-sarif: true
