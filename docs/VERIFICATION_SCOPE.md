@@ -31,6 +31,11 @@ assembly, and offers a compile-time secret-independence check for the portable M
 informational until the next libcrux upgrade. UV-PQ's ct-valgrind taint run covers the shipping libcrux decapsulation
 instead (0 errors on x86 and ARM, run 49022510982). Timing is not part of the F* proofs. UV-PQ's own timing evidence is separate:
 `ct-valgrind` (secret-taint run) and the dudect-style statistical tests in `ci`.
+KyberSlash class (run 49634667470): a disassembly scan finds no hardware divide in any ML-KEM function on x86 or ARM
+(gate); the 16 divides on x86 sit in libcrux ML-DSA `samplex4::matrix_flat` (expansion of the public matrix A from rho).
+Shipping libcrux ML-DSA-65/87 signing under memcheck (informational): signatures correct and verifying; 32 reported
+contexts fall in rejection-loop norm checks, challenge sampling from the published c-tilde and signature encoding,
+which FIPS 204 makes public by design; a line-by-line triage is still open.
 
 ## Layer 2: UV-PQ's own code (proofs by UV-PQ)
 
