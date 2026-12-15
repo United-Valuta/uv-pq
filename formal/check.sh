@@ -4,8 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 fail=0
 run() { # lib scenario "expected results in query order"
-  out=$(proverif -lib "$1" "$2.pv" | grep '^RESULT')
-  echo "== $2"; echo "$out"
+  local t0=$SECONDS
+  # Per-scenario limit (UVPQ_PV_TIMEOUT seconds, default 1200): a scenario that does not terminate is reported as
+  # "timeout" (never as a pass) and the other scenarios still run.
+  out=$(timeout "${UVPQ_PV_TIMEOUT:-1200}" proverif -lib "$1" "$2.pv" | grep '^RESULT' || true)
+  echo "== $2 ($((SECONDS - t0)) s)"; echo "${out:-no RESULT lines (timeout or error)}"
   got=$(echo "$out" | sed -E 's/.* is (true|false)\.$/\1/; t; s/.*/other/' | xargs)
   if [ "$got" != "$3" ]; then echo "UNEXPECTED in $2: got '$got', wanted '$3'"; fail=1; fi
 }

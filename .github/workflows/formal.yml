@@ -9,6 +9,7 @@ jobs:
   proverif:
     name: ProVerif envelope v2 (hybrid secrecy + authenticity, one family broken)
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: ocaml/setup-ocaml@v3
