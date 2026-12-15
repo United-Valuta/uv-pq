@@ -1,0 +1,139 @@
+// Signed suite revocation (deny-list) for UV-PQ verifiers: AI Threat Defense R5, 2026-12-15.
+//
+// A revocation is a canonical JSON statement signed by k distinct roots of the pinned release root set (the same
+// SLH-DSA-256s + Ed25519 quorum that certifies release keys). A verifier that accepts it removes the listed suites
+// from every Policy it uses (`applyRevocation`). Objects made with a revoked suite then fail with POLICY, exactly as
+// if the suite had never been allowed. Fail-closed rules:
+//   - the sequence number is monotonic: a verifier stores the highest sequence it accepted and refuses anything lower
+//     (rollback) or a different statement with the same sequence (equivocation);
+//   - revocations are cumulative: statement n must list every suite statement n-1 listed (no silent un-revoke);
+//     restoring a suite needs a new root set, i.e. a root ceremony;
+//   - unknown keys, non-canonical bytes, unknown suite ids, too few valid root signatures: refused;
+//   - revoking the root suite itself is allowed (the statement is still checked under the current roots), and makes
+//     every later statement unverifiable until a root-set rotation: that is the intended fail-closed outcome.
+// Drill: tools/suite-drill.ts. Nothing here claims a suite is broken; reason "drill" exists for rehearsals.
+import * as uv from '../src/index.ts';
+import type { Policy } from '../src/index.ts';
+import { countQuorum, parseRootSet } from './release-sign.ts';
+
+export const REVOCATION_CONTEXT = 'uv-release/suite-revocation';
+export const REVOCATION_FORMAT = 'uv-suite-revocation/1';
+const KEYS = ['format', 'rootSetVersion', 'sequence', 'issuedAtMs', 'reason', 'kem', 'sig', 'aead'];
+const REASONS = ['break', 'weakness', 'drill'] as const;
+export type RevocationReason = (typeof REASONS)[number];
+const MAX_STATEMENT = 16 * 1024;
+const MAX_SIGS = 64;
+
+export interface SuiteRevocation {
+  rootSetVersion: number;
+  sequence: number;
+  issuedAtMs: number;
+  reason: RevocationReason;
+  kem: number[];
+  sig: number[];
+  aead: number[];
+}
+
+export class RevocationError extends Error {
+  constructor(msg: string) {
+    super(msg);
+    this.name = 'RevocationError';
+  }
+}
+const fail = (m: string): never => { throw new RevocationError(m); };
+
+const KNOWN = {
+  kem: new Set<number>(Object.values(uv.KemSuite)),
+  sig: new Set<number>(Object.values(uv.SigSuite)),
+  aead: new Set<number>(Object.values(uv.AeadSuite)),
+};
+
+function suiteList(v: unknown, kind: 'kem' | 'sig' | 'aead'): number[] {
+  if (!Array.isArray(v) || v.length > 64) return fail(`${kind} must be an array of at most 64 suite ids`);
+  const out = v.map((x) => {
+    if (!Number.isSafeInteger(x) || !KNOWN[kind].has(x as number)) return fail(`unknown ${kind} suite ${String(x)}`);
+    return x as number;
+  });
+  for (let i = 1; i < out.length; i++) if (out[i] <= out[i - 1]) fail(`${kind} suites must be strictly ascending`);
+  return out;
+}
+
+/** Canonical encoding: fixed key order, suites ascending and distinct. */
+export function encodeRevocation(r: SuiteRevocation): Buffer {
+  for (const k of ['rootSetVersion', 'sequence', 'issuedAtMs'] as const) {
+    if (!Number.isSafeInteger(r[k]) || r[k] < 1) fail(`${k} must be a positive integer`);
+  }
+  if (!REASONS.includes(r.reason)) fail('reason');
+  const kem = suiteList(r.kem, 'kem');
+  const sig = suiteList(r.sig, 'sig');
+  const aead = suiteList(r.aead, 'aead');
+  if (kem.length + sig.length + aead.length === 0) fail('a revocation must list at least one suite');
+  return Buffer.from(JSON.stringify({
+    format: REVOCATION_FORMAT, rootSetVersion: r.rootSetVersion, sequence: r.sequence, issuedAtMs: r.issuedAtMs,
+    reason: r.reason, kem, sig, aead,
+  }), 'utf8');
+}
+
+export function parseRevocation(bytes: Uint8Array): SuiteRevocation {
+  if (bytes.length > MAX_STATEMENT) fail('statement too large');
+  let v: Record<string, unknown>;
+  try {
+    v = JSON.parse(Buffer.from(bytes).toString('utf8'));
+  } catch {
+    return fail('statement is not JSON');
+  }
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) fail('statement is not an object');
+  const keys = Object.keys(v);
+  if (keys.length !== KEYS.length || keys.some((k, i) => k !== KEYS[i])) fail('statement keys');
+  if (v.format !== REVOCATION_FORMAT) fail('statement format');
+  const r: SuiteRevocation = {
+    rootSetVersion: v.rootSetVersion as number, sequence: v.sequence as number, issuedAtMs: v.issuedAtMs as number,
+    reason: v.reason as RevocationReason, kem: v.kem as number[], sig: v.sig as number[], aead: v.aead as number[],
+  };
+  if (!encodeRevocation(r).equals(Buffer.from(bytes))) fail('statement is not canonical');
+  return r;
+}
+
+/** One root's signature over a statement (offline ceremony; k of them are needed). */
+export function signRevocation(root: uv.SecretKey, statement: Uint8Array): Buffer {
+  parseRevocation(statement);
+  return uv.sign(root, REVOCATION_CONTEXT, statement);
+}
+
+export interface RevocationState {
+  /** Highest accepted sequence (0 = none) and the exact statement accepted at that sequence. */
+  sequence: number;
+  statement?: Buffer;
+}
+
+/**
+ * Verifies a revocation against the pinned root set and the verifier's stored state. Returns the parsed revocation;
+ * the caller stores { sequence, statement } before applying it. Same sequence + same bytes = idempotent replay.
+ */
+export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState, previous?: SuiteRevocation): SuiteRevocation {
+  if (signatures.length > MAX_SIGS) fail('too many signatures');
+  const set = parseRootSet(rootSetBytes);
+  const r = parseRevocation(statement);
+  if (r.rootSetVersion !== set.version) fail(`statement is for root set ${r.rootSetVersion}, pinned is ${set.version}`);
+  if (r.sequence < state.sequence) fail(`rollback: sequence ${r.sequence} < accepted ${state.sequence}`);
+  if (r.sequence === state.sequence && !(state.statement && state.statement.equals(Buffer.from(statement)))) {
+    fail(`equivocation: a different statement with accepted sequence ${r.sequence}`);
+  }
+  if (previous) {
+    for (const k of ['kem', 'sig', 'aead'] as const) {
+      for (const s of previous[k]) if (!r[k].includes(s)) fail(`un-revoke of ${k} suite ${s} needs a root-set rotation`);
+    }
+  }
+  const got = countQuorum(set, REVOCATION_CONTEXT, statement, signatures);
+  if (got < set.k) fail(`quorum: ${got} of required ${set.k} root signatures`);
+  return r;
+}
+
+/** Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed). */
+export function applyRevocation(policy: Policy, r: SuiteRevocation): Policy {
+  return Object.freeze({
+    kem: Object.freeze(policy.kem.filter((s) => !r.kem.includes(s))),
+    sig: Object.freeze(policy.sig.filter((s) => !r.sig.includes(s))),
+    aead: Object.freeze(policy.aead.filter((s) => !r.aead.includes(s))),
+  });
+}

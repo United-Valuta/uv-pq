@@ -56,3 +56,29 @@ the new key; after it the old key is history (decrypt-only / verify-only for obj
 * **NIST deprecation timeline.** NIST said on 2026-12-04 that it will publish a revised, more aggressive deprecation
   timeline for quantum-vulnerable algorithms. When it appears, re-date the classical-only items in UV's ECC response
   plan (internal) against it.
+
+## F. Turning one suite off everywhere: signed suite revocation and the 72-hour drill
+
+Mechanism: `ts/tools/suite-revocation.ts` (2026-12-15, tests `ts/test/suite-revocation.test.ts` 5/5).
+- A revocation statement lists suite ids to refuse. It is signed by k distinct roots of the pinned release root set,
+  under context `uv-release/suite-revocation`.
+- A verifier applies it with `applyRevocation(policy, r)`. Objects in a revoked suite then fail with `POLICY`.
+- It is refused on: rollback (lower sequence), equivocation (other bytes at the same sequence), a silent un-revoke
+  (each statement must keep every earlier revoked suite), an unknown suite, non-canonical bytes, too few roots, or
+  another root-set version.
+- Restoring a suite needs a root-set rotation, which is a root ceremony.
+- Revoking every suite of one kind refuses everything of that kind. That is the intended fail-closed result.
+
+Drill target: within 72 hours of a decision, no UV verifier accepts the drilled suite.
+1. Who decides: the Founder sets the drill date and the drilled suite.
+2. UV-PQ signs a statement with reason `drill`, so it can never be mistaken for a break. This is LAB/staging first;
+   production only with the Founder's "ja".
+3. Each product lane:
+   - ships or loads the statement;
+   - shows that an object made in the drilled suite is refused with `POLICY`;
+   - shows that the fallback suite still works;
+   - reports the time it took.
+4. The drill passes when every lane reports within 72 hours.
+5. Afterwards: rotate the root set to restore the suite (or keep it off), and record the measured times here.
+
+Not done yet: Rust, Dart and JVM ports of the statement check; distribution of statements to apps; and the first drill.

@@ -3,6 +3,8 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the Founder's "ja". Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive.
+- **Signed suite revocation (deny-list)**: `ts/tools/suite-revocation.ts`, k-of-n release roots, monotonic and cumulative,
+  applied on top of any Policy; 72-hour drill procedure in `CRYPTO_AGILITY_RUNBOOK.md` §F (tests 5/5, TypeScript only).
 - **ML-KEM backend: libcrux-ml-kem 0.0.12** (Cryspen; portable + AVX2 field arithmetic, NTT, serialization and the
   generic algorithms formally verified with hax + F*) replaces RustCrypto `ml-kem` inside the library for X-Wing,
   MLKEM1024-P384, pure ML-KEM-1024 and the FrodoKEM hybrid (`rust/uvpq/src/mlkem_backend.rs`). Outputs are
