@@ -5,7 +5,7 @@ homepage: https://unitedvaluta.com/postquantum
 repository: https://github.com/United-Valuta/uv-pq/tree/main/dart/uvpq
 issue_tracker: https://github.com/United-Valuta/uv-pq/issues
 topics: [cryptography, post-quantum, encryption, signatures]
-# Release-ready, NOT published: remove publish_to only after the Founder's "ja" (RELEASE.md).
+# Release-ready, NOT published: remove publish_to only after the maintainers' release approval (RELEASE.md).
 publish_to: none
 
 environment:

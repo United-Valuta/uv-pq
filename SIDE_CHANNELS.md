@@ -28,7 +28,7 @@ attacks on the device are out of scope (THREAT_MODEL.md) and no check here addre
 
 Also: `ci` runs a dudect-style timing test (informational, noisy on shared runners). Classes (`rust/uvpq/examples/ct_check.rs`): 1-10 as listed in the file; 11 = 0x0004 decapsulation, valid vs FrodoKEM-invalid ciphertext, same key; 12 = ML-DSA-65 signing, two fixed messages (INFO only: the FIPS 204 rejection-loop count is public, permitted variable time); 13 = `primitives::ct_eq`, equal vs first byte different (classes 11-13 added 2026-12-10).
 
-## Known backend issues tracked (docs/PQ_RESEARCH_2026-12-09.md)
+## Known backend issues tracked (an internal research note of 2026-12-09)
 
 - RustCrypto **ml-kem 0.3.5 and 0.3.7** fix timing leaks found on Cortex-M3 and RV32I targets. UV-PQ pins
   0.3.4. UV-PQ does not build for those targets; whether the same code paths matter on WASM is **unknown**.

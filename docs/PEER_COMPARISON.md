@@ -86,7 +86,7 @@ P1
 1. OSS-Fuzz enrollment for the parsers and the C ABI (from BoringSSL, liboqs, Go, CIRCL): continuous external fuzzing, coverage reports, public bug tracking.
 2. Independent third-party review with a published report (from the Go module's Trail of Bits audit [11]): the largest gap for a preview library.
 3. Verified-by-construction ML-KEM, and a stated plan for ML-DSA (from libcrux, mlkem-native [4][7]): finish the libcrux switch, then state in SECURITY docs exactly which parts are verified and the assumptions, as mlkem-native does with SOUNDNESS.md.
-4. CMVP path decision (from AWS-LC and OpenSSL): decide whether to pursue a validated module boundary; this needs a Founder decision and a lab, so it is only a recommendation.
+4. CMVP path decision (from AWS-LC and OpenSSL): decide whether to pursue a validated module boundary; this needs a maintainer decision and a lab, so it is only a recommendation.
 
 P2
 5. Published, reproducible benchmark page with CI history and hardware named (from mlkem-native): fills the empty speed column honestly.

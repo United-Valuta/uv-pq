@@ -1,14 +1,14 @@
 # Copy to .github/workflows/release.yml in the public uv-pq repo (toward preview.10, 2026-12-09). RELEASE.md.
 # Default is a DRY RUN: builds every package, writes CycloneDX SBOMs, attests build provenance (Sigstore,
 # GitHub OIDC) and runs each registry's dry-run. Real publishing needs `publish: true` AND approval of the
-# protected `release` environment (required reviewer: the Founder) AND the registry tokens as environment
+# protected `release` environment (required reviewer: a maintainer) AND the registry tokens as environment
 # secrets. Nothing publishes on push.
 name: release
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish to npm, crates.io, pub.dev and Maven Central (needs the Founder's approval)
+        description: Publish to npm, crates.io, pub.dev and Maven Central (needs the maintainers' approval)
         type: boolean
         default: false
 permissions: { contents: read }
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: uvpq-release, path: dist/ }
   publish:
-    name: Publish (Founder-approved only)
+    name: Publish (maintainer-approved only)
     if: ${{ inputs.publish }}
     needs: build
     runs-on: ubuntu-latest

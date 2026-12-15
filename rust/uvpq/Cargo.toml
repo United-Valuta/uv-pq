@@ -10,7 +10,7 @@ readme = "../README.md"
 keywords = ["post-quantum", "ml-kem", "ml-dsa", "frodokem", "hybrid"]
 categories = ["cryptography"]
 rust-version = "1.85"
-# Release-ready, NOT published: flip to true only after the Founder's "ja" (RELEASE.md).
+# Release-ready, NOT published: flip to true only after the maintainers' release approval (RELEASE.md).
 publish = false
 
 [features]

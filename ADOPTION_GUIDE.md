@@ -15,7 +15,7 @@ the same order United Valuta follows for its own products.
 * **Dates.** NIST IR 8547 (final, 2026-10-27): quantum-vulnerable public-key cryptography is deprecated after 2030
   and disallowed under NIST standards after 2035; hybrids are accommodated. France's ANSSI expects sensitive systems
   to be migrated by the end of 2030 and makes hybrid mandatory in its regulated scope. Sources and other agencies:
-  `docs/PQ_RESEARCH_2026-12-09.md`. Your sector or country may set its own dates.
+  an internal research note of 2026-12-09. Your sector or country may set its own dates.
 
 ## Step 0: know what you have (1–2 days)
 

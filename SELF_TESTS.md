@@ -2,7 +2,7 @@
 
 Status: draft, 2026-12-09, toward 0.1.0-preview.10. UV-PQ is **not** a FIPS 140-3 validated module. This file
 describes readiness work for a future validation; validation itself needs an accredited lab and CMVP review
-(not started, Founder decision).
+(not started, maintainer decision).
 
 ## Pre-operational / power-on: cryptographic algorithm self-tests (CASTs)
 `uvpq::selftest::ensure()` runs once per process; the C ABI runs it before every call (`guard()` in

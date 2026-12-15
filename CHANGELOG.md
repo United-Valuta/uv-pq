@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
-Release candidate; tag and publication only after the Founder's "ja". Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
+Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive.
 - **Signed suite revocation (deny-list)**: `ts/tools/suite-revocation.ts`, k-of-n release roots, monotonic and cumulative,
   applied on top of any Policy; 72-hour drill procedure in `CRYPTO_AGILITY_RUNBOOK.md` §F (tests 5/5, TypeScript only).
@@ -27,7 +27,7 @@ unchanged; everything below is additive.
 - **Performance**: measured-only harness (`perf.rs`, libcrux backend timings, CI `bench`); `PERFORMANCE.md`. No numbers yet.
 - **Crypto agility**: `CRYPTO_AGILITY_RUNBOOK.md`, executed by `ts/test/agility.test.ts` (2/2 pass).
 - **KEM ciphertext byte sweep** for all KEM suites (`ts/test/kem-sweep.test.ts` 3/3 pass; Rust in CI).
-- **Research round 2026-12-09**: `docs/PQ_RESEARCH_2026-12-09.md` (sources dated), threat-model residuals.
+- **Research round 2026-12-09**: an internal research note of 2026-12-09 (sources dated), threat-model residuals.
 - All Rust/Go/Swift additions above are written but not yet compiled or run (no local toolchain; CI after a push).
 - **Release verification: minimum root quorum** (2026-12-10). `verifyRelease({ minQuorum })` / Rust
   `VerifyArgs::min_quorum` refuse a root set whose k is lower (`QUORUM`); both CLIs default to `--min-quorum 2`, so a
@@ -49,7 +49,7 @@ unchanged; everything below is additive.
   `ciphers` is now a guarded option. 8/8 TLS tests pass.
 - **Self-test**: ML-KEM implicit-rejection known answers (records 51, 52; 53 records in total) so the z half of the
   seed is exercised; before, a corrupted z went undetected (found by the corrupted-record test on CI).
-- **Research round 2**: report claims checked against primary sources (`docs/PQ_RESEARCH_2026-12-09.md` §7).
+- **Research round 2**: report claims checked against primary sources (an internal research note of 2026-12-09).
 - **TLS integration** (`TLS_INTEGRATION.md`, `ts/src/tls.ts`, `ts/tools/uvpq-tls-check.ts`): `prefer` / `require`
   profiles over node:tls (OpenSSL 3.5 hybrid groups), negotiated-group check, optional channel binding (UV-PQ
   signature over the TLS 1.3 exporter). `ts/test/tls.test.ts` 7/7 on real loopback handshakes.
@@ -73,13 +73,13 @@ unchanged; everything below is additive.
 - **UV-PQ Assurance Lab** (`assurance-lab/`): one public, attested report per commit over all lab workflows
   (`ts/tools/assurance-report.ts`, tested: PASS only for a green run at the same commit, NOT_RUN / NOT_CONFIGURED
   never upgraded); NIST ACVTS demo job prepared but NOT_CONFIGURED (credentials + module wrapper open). Self-tested,
-  not a validation. `VALIDATION_ROUTES.md`: an official FIPS 140-3 validation needs an independent NVLAP lab; free
+  not a validation. Validation routes: an official FIPS 140-3 validation needs an independent NVLAP lab; free
   external audit routes checked (nothing sent).
 - **Packages release-ready, not published.** Complete metadata for npm (`publishConfig.provenance`), crates
   (`uvpq`, `uvpq-ffi`), pub and a new Maven POM (`com.unitedvaluta:uvpq`); `ts/tools/check-release.ts` (+ test)
   enforces one version, complete metadata, no forbidden claims and the publish guards; `publish/workflows/release.yml`
   (manual, dry run by default) builds all packages, writes CycloneDX SBOMs and a Sigstore build-provenance
-  attestation; real publishing needs the Founder's approval of a protected environment. `RELEASE.md`.
+  attestation; real publishing needs the maintainers' approval of a protected environment. `RELEASE.md`.
 - **Code-level proofs (Kani), written, not yet run.** Seven harnesses on the real Rust functions
   (`formal/KANI.md`): STREAM nonce injectivity; STREAM framing (round trip, truncation, extension, reordering) for
   every length up to 4 chunks + 1 over an ideal AEAD; HKDF label separation; stanza AAD / key-wrap info

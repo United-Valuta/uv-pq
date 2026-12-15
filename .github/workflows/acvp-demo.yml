@@ -3,7 +3,7 @@
 # CAVP certificate (production ACVTS is only for accredited labs). Without credentials the job is SKIPPED and the
 # lab report shows NOT_CONFIGURED, never PASS.
 #
-# Needs (Founder decision, not configured): NIST demo credentials requested by e-mail from the CAVP (see the
+# Needs (maintainer decision, not configured): NIST demo credentials requested by e-mail from the CAVP (see the
 # "How to access ACVTS" page), a CSR whose private key stays in GitHub environment secrets, and the TOTP seed.
 # Secrets (environment `acvp-demo`): ACVP_DEMO_CERT_PEM, ACVP_DEMO_KEY_PEM, ACVP_DEMO_TOTP_SEED. Never in the repo.
 name: acvp-demo

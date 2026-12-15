@@ -1,5 +1,5 @@
 // Release readiness check (RELEASE.md): one version across npm, crates, pub and Maven; required metadata
-// present; publishing guards still in place unless UVPQ_RELEASE=1 (set only in the Founder-approved release commit).
+// present; publishing guards still in place unless UVPQ_RELEASE=1 (set only in the maintainer-approved release commit).
 import * as fs from 'node:fs';
 
 const root = new URL('../../', import.meta.url);

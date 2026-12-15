@@ -165,8 +165,8 @@ step (in the payload: the header has no room); per epoch 2 x (3309 + 64) B = abo
 ML-DSA-44 in the liboqs build, which is not there today. Compute: one ML-DSA sign and verify per side per epoch.
 
 Open points before any code (UVSM lane, 2026-12-15): (1) **deniability**: signing ratchet keys with the long-term
-identity gives third parties a transferable proof of participation, which Signal avoids and UVSM v1/v2 avoids
-outside the handshake: a Founder decision. A deniable alternative to model next: mix a static-ephemeral term into
+identity gives third parties a transferable proof of participation, which deniable messaging protocols avoid and UVSM v1/v2 avoids
+outside the handshake: a maintainer decision. A deniable alternative to model next: mix a static-ephemeral term into
 each root step (the fresh ratchet secret against the peer's long-term identity key, a KEM to the peer's identity
 ML-KEM key for the PQ half), which authenticates implicitly without signatures. (2) On constrained routes the
 signature would be deferred like PQR material; until it arrives that DH step counts as attacker-active.
@@ -204,7 +204,7 @@ Key-compromise impersonation: scenario `uvsm_pqrd_kci` (Q2).
 
 ### Design proposal: PQ deniable asynchronous handshake (`uvsm_hs.pvl`, 2026-12-15, not in UVChat code)
 
-The UVSM handshake is signed today (not deniable). Signal's PQXDH keeps mutual authentication on discrete log.
+The UVSM handshake is signed today (not deniable). Deployed PQ messaging handshakes keep mutual authentication on discrete log.
 Proposal, KEM-only: A encapsulates to B's identity ML-KEM key (implicit authentication of B) and B's one-time
 prekey; B's first reply encapsulates to A's identity ML-KEM key, so A is authenticated from its second message on
 (delayed authentication, no signatures, deniable). Variant: a 2-member ring signature {A, B} on A's first message

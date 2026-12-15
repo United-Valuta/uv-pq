@@ -70,9 +70,9 @@ Mechanism: `ts/tools/suite-revocation.ts` (2026-12-15, tests `ts/test/suite-revo
 - Revoking every suite of one kind refuses everything of that kind. That is the intended fail-closed result.
 
 Drill target: within 72 hours of a decision, no UV verifier accepts the drilled suite.
-1. Who decides: the Founder sets the drill date and the drilled suite.
+1. Who decides: the maintainers set the drill date and the drilled suite.
 2. UV-PQ signs a statement with reason `drill`, so it can never be mistaken for a break. This is LAB/staging first;
-   production only with the Founder's "ja".
+   production only with the maintainers' release approval.
 3. Each product lane:
    - ships or loads the statement;
    - shows that an object made in the drilled suite is refused with `POLICY`;

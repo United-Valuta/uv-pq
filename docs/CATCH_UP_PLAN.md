@@ -16,7 +16,7 @@ PREPARED (files ready, a maintainer action is needed), OPEN.
 | 7 | Benchmarks before/after the backend switch, published with runner CPU (`bench` workflow, PERFORMANCE.md) | mlkem-native | DONE (PERFORMANCE.md: x86 2.6-4.2x faster, ARM 1.8-2.8x; ML-DSA verify on ARM 5-28 % slower) |
 | 8 | OSS-Fuzz enrollment (12 cargo-fuzz targets + seed corpus) | BoringSSL, liboqs, Go, CIRCL | PREPARED (`publish/oss-fuzz/`, maintainer submits) |
 | 9 | Independent review with a published report | Go (Trail of Bits) | PREPARED (audit brief exists; maintainer decides) |
-| 10 | CMVP path decision | AWS-LC, OpenSSL | FOUNDER_DECISION_REQUIRED |
+| 10 | CMVP path decision | AWS-LC, OpenSSL | MAINTAINER_DECISION_REQUIRED |
 | 11 | Constant-time check on compiled output (KyberSlash-style regressions) | mlkem-native, Apple DIT | OPEN |
 | 12 | Written out-of-scope threats (power, EM, fault) next to the fault-protection design | mlkem-native | OPEN |
 | 13 | Cryptofuzz differential harness | AWS-LC | OPEN |

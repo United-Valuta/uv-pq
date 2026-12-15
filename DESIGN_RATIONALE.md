@@ -19,7 +19,7 @@ AWS-LC, liboqs cross-checks, NIST ACVP and Wycheproof vectors, pinned versions w
 
 **Decision.** Every default suite combines a post-quantum algorithm with a classical one (SPEC §3).
 **Why.** ML-KEM and ML-DSA are young as deployed code; side-channel and implementation bugs keep being found
-(`docs/PQ_RESEARCH_2026-12-09.md`). A hybrid stays secure if either half holds. Several European agencies require
+(an internal research note of 2026-12-09). A hybrid stays secure if either half holds. Several European agencies require
 or recommend hybrids during the transition (ANSSI makes it mandatory in its regulated scope).
 **Alternative.** Pure ML-KEM-1024 / ML-DSA-87 is NSA CNSA 2.0's end state. It exists as `PURE_PQ` with its own
 policy (`CNSA2_POLICY`); the default policy refuses pure objects, so a switch is always explicit on both ends.

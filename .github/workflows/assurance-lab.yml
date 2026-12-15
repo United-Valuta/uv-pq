@@ -2,7 +2,7 @@
 # UV-PQ Assurance Lab: collects the result of every lab workflow at one commit into a public report
 # (ASSURANCE_REPORT.md, report.json, index.html), with a Sigstore provenance attestation. Self-tested; never "validated".
 # The public page (job `pages`) is OFF until the repository variable UVPQ_LAB_PAGES is 'on' and GitHub Pages is set
-# to "GitHub Actions" (both are a Founder decision: it publishes).
+# to "GitHub Actions" (both are a maintainer decision: it publishes).
 name: assurance-lab
 on:
   workflow_dispatch:

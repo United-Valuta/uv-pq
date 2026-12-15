@@ -34,7 +34,7 @@ case "$mode" in
   run)
     for v in ACVP_DEMO_CERT_PEM ACVP_DEMO_KEY_PEM ACVP_DEMO_TOTP_SEED; do
       if [ -z "${!v:-}" ]; then
-        echo "NOT_CONFIGURED: $v is not set (NIST demo credentials are a Founder decision)" >&2
+        echo "NOT_CONFIGURED: $v is not set (NIST demo credentials are a maintainer decision)" >&2
         exit 1
       fi
     done

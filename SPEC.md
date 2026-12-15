@@ -99,7 +99,7 @@ different mathematics: FrodoKEM, whose security rests on plain (unstructured) LW
 assessed a new quantum algorithm against some structured (Ring/Module) lattice problems, reported no improvement on
 unstructured lattices, and recommends "hybrids that combine schemes based on different mathematical foundations".
 BSI (1 Oct 2026) recommends preferring ML-KEM and FrodoKEM to Classic McEliece for new developments; HQC has no
-FIPS draft yet (NIST PQC page, 9 Dec 2026). Sources and the checks behind these sentences: docs/PQ_RESEARCH_2026-12-09.md §7.
+FIPS draft yet (NIST PQC page, 9 Dec 2026). Sources and the checks behind these sentences: an internal research note of 2026-12-09.
 
 Construction: the UK framework of draft-irtf-cfrg-hybrid-kems-12 §5.4, unmodified, with KEM_PQ = FrodoKEM-1344-SHAKE
 (standard salted variant, ISO/IEC 18033-2:2006/Amd 2:2026) and KEM_T = UV-PQ suite `0x0002`; PRG = SHAKE256,
@@ -501,7 +501,7 @@ decrease, and an equal size never comes with a different head (fork). Whoever ho
 `head` from the stored entries; a third party with only the public key can check the checkpoints and, with a copy
 held elsewhere (witness), detect a rewritten history. Without the MAC key a third party cannot check the entries.
 
-**Wallet intents** authorise a UV-internal wallet instruction (CLAUDE.md §12: account, wallet, chain, nonce, expiry,
+**Wallet intents** authorise a UV-internal wallet instruction (UV wallet security rules: account, wallet, chain, nonce, expiry,
 destination, amount, asset, payload, policy). `amount` is a decimal base-unit integer (no sign, no leading zeros,
 ≤ 78 digits); the validity window is > 0 and ≤ 15 minutes; the verifier checks account, wallet and chain against
 its own record, `payloadHash` against the exact payload it acts on, the window, and single use of `nonce` (it

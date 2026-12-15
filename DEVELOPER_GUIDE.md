@@ -281,7 +281,7 @@ Notes:
 - A missing state file is "nothing seen yet". Ship the installed release's sequence as the initial state. State files
   from preview.8 (without `rootSetVersion`) are read as root-set version 0.
 - Install exactly the bytes you verified (verify in a private directory, then move), so files cannot change in between.
-- Roots never come online: each custodian keeps one root on offline media. Who holds which root is a Founder decision.
+- Roots never come online: each custodian keeps one root on offline media. Who holds which root is a maintainer decision.
   CI never holds a signing key; its tests generate throwaway keys.
 - Sizes: manifest signature 4,739 bytes; root set with three roots 718 bytes; release-key statement with two root
   signatures about 70 kB (each SLH-DSA-256s root signature is 29.9 kB); manifest about 110 bytes plus about 240 bytes

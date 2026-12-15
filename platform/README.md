@@ -33,7 +33,7 @@ K = HKDF-SHA-512(DEK, "", "UVPQ-v1-PROTECT-HW\0", 32)
 | wrap that the hardware cannot undo | refused at protect time (self-check) |
 | any single bit flip or truncation of the blob | error |
 
-## Consequences the product must handle (Founder/product decisions, not made here)
+## Consequences the product must handle (product decisions, not made here)
 * A device reset or key invalidation makes method-3 blobs permanently unreadable. Recovery must therefore
   come from a separate path (wallet recovery, escrowed method-1/2 copy). Which path is a product decision.
 * The platform byte is a claim. Proof that a key is hardware-backed is Android key attestation / Apple
@@ -58,4 +58,4 @@ Asked for 2026-12-09: keep the classical half (X25519, Ed25519, P-384) in Strong
 * So the classical half stays inside the wrapped secret key object (protected by the hardware-wrapped DEK
   above), like the PQ half. Putting a classical half in hardware would need a new P-256-based suite whose
   classical signature/ECDH is performed by the hardware: a new suite and policy, i.e. a
-  **FOUNDER_DECISION_REQUIRED** item, and a device proof per platform afterwards.
+  **MAINTAINER_DECISION_REQUIRED** item, and a device proof per platform afterwards.

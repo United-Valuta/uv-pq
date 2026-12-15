@@ -1,13 +1,13 @@
 # OSS-Fuzz application (prepared, not submitted)
 
 `projects/uv-pq/` holds the three files that go into a PR at github.com/google/oss-fuzz under `projects/uv-pq/`. The
-Founder submits that PR from their own GitHub account. Before submitting, `primary_contact` in project.yaml must be filled in
+a maintainer submits that PR from the project account. Before submitting, `primary_contact` in project.yaml must be filled in
 with a Google-account e-mail address that receives the bug reports.
 
 The same build runs today, with no acceptance needed, through ClusterFuzzLite (`.clusterfuzzlite/`, workflow `cflite`).
 A green `cflite` run is the evidence that `build.sh` works, because the OSS-Fuzz helper (`infra/helper.py build_fuzzers` /
-`check_build`) needs Docker and the base-builder-rust image. That did not fit the local machine or the Acer
-(2026-12-15: about 1.5 GB RAM free on each, and the Acer disk 93 % full).
+`check_build`) needs Docker and the base-builder-rust image. That did not fit the maintainers' local build machines at the time
+(2026-12-15).
 
 ## PR text
 

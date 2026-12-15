@@ -38,7 +38,7 @@ Status: draft, 2026-12-07; updated 2026-12-09 (toward preview.10: A10, A11, A8 e
 ## Residual risks / non-goals
 - **Physical side channels (power, EM, acoustic) and faults (glitching, laser, Rowhammer) on the device**: out of scope for
   UV-PQ as a software library; named here because published work targets ML-DSA and SLH-DSA this way
-  (docs/PQ_RESEARCH_2026-12-09.md). Nothing in UV-PQ claims resistance. Mitigation, where it matters, is hardware:
+  (an internal research note of 2026-12-09). Nothing in UV-PQ claims resistance. Mitigation, where it matters, is hardware:
   keys that never leave a secure element, which today does not offer ML-DSA (platform/README.md).
   2026 regression cases on record: first-order masked ML-DSA broken with at most 90 power traces and ML-DSA-87
   without masking with 4 (ePrint 2026/1904, CCS 2026), and hedged signing giving no protection in that setting
