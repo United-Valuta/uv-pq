@@ -74,6 +74,16 @@ jobs:
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true
         run: python3 -I triage-mldsa.py memcheck-libcrux-mldsa.txt --expect-contexts
+      - name: Locate ML-DSA findings without line info (disassembly around each address; valgrind loads the PIE at 0x108000)
+        if: matrix.opt == '3' && matrix.backend == 'default'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 -I triage-mldsa.py memcheck-libcrux-mldsa.txt | grep -oE 'at 0x[0-9A-F]+' | awk '{print $2}' | sort -u | while read a; do
+            off=$(( a - 0x108000 )); printf '== %s (file offset 0x%x)\n' "$a" "$off"
+            addr2line -f -i -C -e target/release/uvpq-ct-valgrind $(printf '0x%x' $off) || true
+            objdump -d -l -C --no-show-raw-insn --start-address=$(( off - 48 )) --stop-address=$(( off + 8 )) target/release/uvpq-ct-valgrind | tail -n 24
+          done
       - name: AES-256-GCM decryption (informational; one branch on the public tag-check result is expected)
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true
