@@ -235,7 +235,7 @@ fn adaptive_structure_aware_fuzz() {
                 let keys = [k];
                 let ctx = if t == 0 { "uv-mail/body" } else { "uv-backup/v1" };
                 let signed = t == 0;
-                let o = OpenOptions { context: ctx, keys: &keys, signers: &signers, require_signature: signed, allow_unsigned: !signed, policy: p.clone() };
+                let o = OpenOptions { allow_v1: true, context: ctx, keys: &keys, signers: &signers, require_signature: signed, allow_unsigned: !signed, policy: p.clone() };
                 match open(&m, &o) {
                     Ok(_) => panic!("iter {i}: mutated single-recipient {} accepted (seed {seed})", names[t]),
                     Err(e) => Some(e),

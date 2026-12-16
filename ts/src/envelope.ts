@@ -439,6 +439,12 @@ export interface OpenOptions {
    * explicitly to accept both signed (by a listed signer) and unsigned envelopes.
    */
   requireSignature?: boolean;
+  /**
+   * Accept legacy v1 envelopes, which are NOT key-committing (attack-lab F-01). Default false:
+   * the sender chooses the version, so accepting v1 by default would let a sender pick the weaker
+   * format (red team U1, 2026-12-16). Set true only to read archived v1 data, then re-seal as v2.
+   */
+  allowV1?: boolean;
   policy?: Policy;
 }
 
@@ -454,6 +460,9 @@ export function open(env: Uint8Array, opts: OpenOptions): Opened {
   const policy = opts.policy ?? DEFAULT_POLICY;
   const p = parse(env, policy);
   const version = p.core.version as EnvelopeVersionId;
+  if (version === EnvelopeVersion.V1 && opts.allowV1 !== true) {
+    throw new UvPqError('VERSION', 'envelope v1 is not key-committing; refused unless allowV1 is set');
+  }
   if (!p.core.contextBytes.equals(contextBytes(opts.context, MAX_CONTEXT_BYTES))) throw new UvPqError('CONTEXT', 'envelope context mismatch');
   const signed = (p.core.flags & FLAG_SIGNED) !== 0;
   const requireSignature = opts.requireSignature ?? (opts.signers ?? []).length > 0;

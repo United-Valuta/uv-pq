@@ -34,7 +34,7 @@ fn pt_of(size: usize) -> Vec<u8> {
 }
 
 fn oo<'a>(keys: &'a [&'a SecretKey]) -> OpenOptions<'a> {
-    OpenOptions { context: CTX, keys, signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() }
+    OpenOptions { allow_v1: true, context: CTX, keys, signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() }
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn refusals() {
     assert_eq!(code(open_stream(&v1[..], &mut sink, &oo(&[&a]))), "VERSION");
     let signed = seal(&pt, &SealOptions { context: CTX, recipients: &rec, signer: Some(&s) }).unwrap();
     let signers = [s.public_key.clone()];
-    let with_signers = OpenOptions { context: CTX, keys: &[&a], signers: &signers, require_signature: false, allow_unsigned: false, policy: Policy::default() };
+    let with_signers = OpenOptions { allow_v1: true, context: CTX, keys: &[&a], signers: &signers, require_signature: false, allow_unsigned: false, policy: Policy::default() };
     assert_eq!(code(open_stream(&signed[..], &mut sink, &with_signers)), "DECODE");
     let mut plain = Vec::new();
     seal_stream(&pt[..], &mut plain, &SealOptions { context: CTX, recipients: &rec, signer: None }).unwrap();

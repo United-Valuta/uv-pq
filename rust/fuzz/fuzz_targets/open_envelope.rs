@@ -8,7 +8,7 @@ fuzz_target!(|data: &[u8]| {
     let f = uvpq_fuzz::fixtures();
     let keys: Vec<_> = f.kem_keys.iter().collect();
     for (ctx, signers) in [("uv-test/envelope", &f.sig_publics[..]), ("uv-test/envelope", &[][..])] {
-        let o = OpenOptions { context: ctx, keys: &keys, signers, require_signature: false, allow_unsigned: true, policy: f.policy.clone() };
+        let o = OpenOptions { allow_v1: true, context: ctx, keys: &keys, signers, require_signature: false, allow_unsigned: true, policy: f.policy.clone() };
         if let Ok(a) = open(data, &o) {
             let b = open(data, &o).expect("an envelope that opened once must open again");
             assert_eq!(&a.plaintext[..], &b.plaintext[..], "open is not deterministic");

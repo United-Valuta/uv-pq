@@ -20,7 +20,7 @@ const versions: Record<string, string | undefined> = {
 };
 for (const [f, x] of Object.entries(versions)) need(x === v, `${f}: version ${x} != ${v}`);
 
-need(pkg.license === 'Apache-2.0' && !!pkg.repository?.url && pkg.publishConfig?.provenance === true, 'npm: license/repository/provenance');
+need(pkg.license === 'Apache-2.0 OR MIT' && !!pkg.repository?.url && pkg.publishConfig?.provenance === true, 'npm: license/repository/provenance');
 for (const f of ['rust/uvpq/Cargo.toml', 'rust/uvpq-ffi/Cargo.toml']) {
   const s = cargo(f);
   for (const k of ['license', 'description', 'repository', 'homepage', 'readme', 'rust-version']) need(new RegExp(`^${k} = `, 'm').test(s), `${f}: ${k}`);

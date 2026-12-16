@@ -201,6 +201,10 @@ X25519 secret `e[64:96]`; `ss = SHA3-256(ss_M || ss_X || ct_X || pk_X || 0x5c2e2
 `ct = ct_M (1088) || ct_X (32)`.
 UV addition: an all-zero X25519 output (low-order point) is rejected (RFC 7748 §6.1).
 This only changes behaviour for malicious inputs.
+**Interop difference (recorded 2026-12-16).** The draft itself does not reject a low-order X25519 output; it
+derives a key from it. An implementation that follows the draft to the letter therefore accepts a ciphertext
+that UV-PQ refuses. Honest peers never produce one, so interop between honest parties is unaffected; test
+suites that feed low-order points will see `KEM` from UV-PQ where the draft returns a key.
 
 #### 5.1.2 `0x0002` MLKEM1024-P384
 Exactly as **draft-irtf-cfrg-concrete-hybrid-kems-04** §4.3 (Connolly & Barnes, 6 July 2026), i.e. the
@@ -353,6 +357,16 @@ they saw the same content unless it is signed. Envelope v2 (§6.1, the default s
 A signed envelope can be rewrapped by a recipient to a third party, who then sees it as
 signed by the original sender (surreptitious forwarding); bind recipients in the content
 if that matters.
+
+**Opening v1 is opt-in (since 0.1.0-preview.10).** `open` refuses a v1 envelope with `VERSION` unless the caller
+sets `allow_v1` / `allowV1`: the sender chooses the version, so accepting v1 by default would let a sender choose
+the format without key commitment. Use the opt-in only to read archived v1 data and re-seal it as v2. The C ABI
+(and the language bindings on top of it) still opens v1 for compatibility until a per-call flag lands.
+
+**Unsigned envelopes.** With an empty signer list and `require_signature` false, `open` accepts an
+**unsigned** envelope: it proves only that someone who knew a recipient public key sealed it, not who. Callers
+that expect a particular sender must pass that sender in `signers` (which then requires a signature) or set
+`require_signature`.
 
 ### 6.1 Envelope v2 — key-committing (default)
 

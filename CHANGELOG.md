@@ -2,7 +2,11 @@
 
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
-unchanged; everything below is additive.
+unchanged; everything below is additive except the one breaking API change marked below.
+- **Red-team fixes (2026-12-16).** `open` refuses legacy v1 envelopes (not key-committing) unless `allow_v1` /
+  `allowV1` is set (Rust, TypeScript; the C ABI keeps opening v1 for the bindings until a per-call flag lands).
+  Hybrid KEM combiners return a zeroizing value. SPEC: unsigned-envelope rule and the X-Wing low-order interop
+  difference written down. **Breaking (Rust):** `OpenOptions` has a new field `allow_v1`.
 - **Signed suite revocation (deny-list)**: `ts/tools/suite-revocation.ts`, k-of-n release roots, monotonic and cumulative,
   applied on top of any Policy; 72-hour drill procedure in `CRYPTO_AGILITY_RUNBOOK.md` §F (tests 5/5, TypeScript only).
 - **ML-KEM backend: libcrux-ml-kem 0.0.12** (Cryspen; portable + AVX2 field arithmetic, NTT, serialization and the

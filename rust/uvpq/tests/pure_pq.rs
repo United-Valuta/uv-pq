@@ -11,7 +11,7 @@ fn code<T>(r: Result<T, Error>) -> &'static str {
 }
 
 fn open_opts<'a>(context: &'a str, keys: &'a [&'a SecretKey], signers: &'a [PublicKey], policy: Policy) -> OpenOptions<'a> {
-    OpenOptions { context, keys, signers, require_signature: !signers.is_empty(), allow_unsigned: false, policy }
+    OpenOptions { allow_v1: true, context, keys, signers, require_signature: !signers.is_empty(), allow_unsigned: false, policy }
 }
 
 #[test]

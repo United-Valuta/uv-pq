@@ -17,7 +17,7 @@ fn hex(v: &serde_json::Value) -> Vec<u8> {
 }
 
 fn open_opts<'a>(context: &'a str, keys: &'a [&'a SecretKey], signers: &'a [PublicKey], policy: Policy) -> OpenOptions<'a> {
-    OpenOptions { context, keys, signers, require_signature: !signers.is_empty(), allow_unsigned: false, policy }
+    OpenOptions { allow_v1: true, context, keys, signers, require_signature: !signers.is_empty(), allow_unsigned: false, policy }
 }
 
 /// The FrodoKEM component reproduces the FrodoKEM team's official known answer (KAT 0 of
@@ -75,7 +75,7 @@ fn diverse_envelope_tamper_is_refused() {
     let r = generate_kem_key_suite(KEM_FRODO1344_MLKEM1024_P384).unwrap();
     let env = seal(b"x", &SealOptions { context: "uv-diverse/t", recipients: &[r.public_key.clone()], signer: None }).unwrap();
     let keys = [&r];
-    let o = OpenOptions { context: "uv-diverse/t", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: Policy::diverse_pq() };
+    let o = OpenOptions { allow_v1: true, context: "uv-diverse/t", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: Policy::diverse_pq() };
     assert!(open(&env, &o).is_ok());
     // Any single changed byte anywhere (header, the FrodoKEM / ML-KEM / P-384 ciphertext parts, wrapped key,
     // payload) is refused: a FrodoKEM or ML-KEM change gives a different key (implicit rejection), the rest fails

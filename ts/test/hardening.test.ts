@@ -44,15 +44,15 @@ test('F-02: an injected stanza for our kid is skipped; open and rewrap use the D
     assert.equal(env[4], version);
     for (const lowOrder of [false, true]) {
       const t = prependStanza(env, injectedStanza(env, oldKey.publicKey, nc.randomBytes(32), lowOrder));
-      assert.equal(uv.open(t, { context: ctx, keys: [oldKey] }).plaintext.toString(), 'precious backup');
+      assert.equal(uv.open(t, { context: ctx, keys: [oldKey], allowV1: true }).plaintext.toString(), 'precious backup');
       const moved = uv.rewrap(t, { using: [oldKey], add: [newKey.publicKey], remove: [oldKey.publicKey.kid] });
-      assert.equal(uv.open(moved, { context: ctx, keys: [newKey] }).plaintext.toString(), 'precious backup');
+      assert.equal(uv.open(moved, { context: ctx, keys: [newKey], allowV1: true }).plaintext.toString(), 'precious backup');
     }
     // Only a junk stanza for our kid (the genuine one removed): refused, never a wrong plaintext.
     const other = uv.generateKemKey();
     const env2 = uv.seal(Buffer.from('x'), { context: ctx, recipients: [other.publicKey], version });
     const junk = prependStanza(env2, injectedStanza(env2, oldKey.publicKey, nc.randomBytes(32)));
-    assert.equal(code(() => uv.open(junk, { context: ctx, keys: [oldKey] })), 'AUTH');
+    assert.equal(code(() => uv.open(junk, { context: ctx, keys: [oldKey], allowV1: true })), 'AUTH');
     assert.equal(code(() => uv.rewrap(junk, { using: [oldKey], add: [newKey.publicKey] })), 'AUTH');
   }
 });

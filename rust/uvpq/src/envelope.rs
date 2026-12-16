@@ -417,6 +417,10 @@ pub struct OpenOptions<'a> {
     /// unless `allow_unsigned` is set (SPEC §6).
     pub require_signature: bool,
     pub allow_unsigned: bool,
+    /// Accept legacy v1 envelopes, which are NOT key-committing (attack-lab F-01). The sender picks
+    /// the version, so set this only to read archived v1 data and re-seal it as v2 (red team U1,
+    /// 2026-12-16). There is deliberately no `Default`: every caller states its choice.
+    pub allow_v1: bool,
     pub policy: Policy,
 }
 
@@ -433,6 +437,9 @@ pub fn open(env: &[u8], o: &OpenOptions<'_>) -> Result<Opened, Error> {
         return Err(Error::Context);
     }
     let version = p.core.version;
+    if version == ENVELOPE_V1 && !o.allow_v1 {
+        return Err(Error::Version);
+    }
     let signed = p.core.flags & FLAG_SIGNED != 0;
     let require = o.require_signature || (!o.signers.is_empty() && !o.allow_unsigned);
     if require && !signed {

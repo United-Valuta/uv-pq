@@ -15,7 +15,7 @@ fn signers_imply_signature_required() {
     let bob = generate_kem_key();
     let forged = seal(b"pay Mallory", &SealOptions { context: "uv-mail/body", recipients: &[bob.public_key.clone()], signer: None }).unwrap();
     let signers = [alice.public_key.clone()];
-    let mut o = OpenOptions { context: "uv-mail/body", keys: &[&bob], signers: &signers, require_signature: false, allow_unsigned: false, policy: Policy::default() };
+    let mut o = OpenOptions { allow_v1: true, context: "uv-mail/body", keys: &[&bob], signers: &signers, require_signature: false, allow_unsigned: false, policy: Policy::default() };
     assert_eq!(code(open(&forged, &o)), "UNSIGNED");
     o.allow_unsigned = true;
     assert!(open(&forged, &o).unwrap().signer.is_none());
@@ -31,7 +31,7 @@ fn context_cap_and_reserved_contexts() {
     let ok = "a".repeat(245);
     let env = seal(b"x", &SealOptions { context: &ok, recipients: &[k.public_key.clone()], signer: Some(&s) }).unwrap();
     let signers = [s.public_key.clone()];
-    let o = OpenOptions { context: &ok, keys: &[&k], signers: &signers, require_signature: true, allow_unsigned: false, policy: Policy::default() };
+    let o = OpenOptions { allow_v1: true, context: &ok, keys: &[&k], signers: &signers, require_signature: true, allow_unsigned: false, policy: Policy::default() };
     assert_eq!(&open(&env, &o).unwrap().plaintext[..], b"x");
     assert_eq!(code(seal(b"x", &SealOptions { context: &"a".repeat(246), recipients: &[k.public_key.clone()], signer: None })), "ENCODE");
     assert_eq!(code(sign(&s, "uvpq-rotation", b"x")), "CONTEXT");
@@ -84,7 +84,7 @@ fn f01_keycommit_vectors_v1_equivocates_v2_refuses() {
         for o in c["opens"].as_array().unwrap() {
             let k = key(o["key"].as_str().unwrap());
             let ks = [&k];
-            let oo = OpenOptions { context: c["context"].as_str().unwrap(), keys: &ks, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+            let oo = OpenOptions { allow_v1: true, context: c["context"].as_str().unwrap(), keys: &ks, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
             match o.get("plaintext") {
                 Some(pt) => {
                     let r = open(&obj, &oo).unwrap();
@@ -121,7 +121,7 @@ fn envelope_v2_default_v1_legacy_and_commitment_binding() {
     assert_eq!(v2.len() - v1.len(), 32, "v2 overhead = one 32-byte commitment");
     let p = Policy::default();
     assert_eq!((envelope_version(&v2, &p).unwrap(), envelope_version(&v1, &p).unwrap()), (2, 1));
-    let o = OpenOptions { context: "c", keys: &[&a], signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+    let o = OpenOptions { allow_v1: true, context: "c", keys: &[&a], signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
     assert_eq!(open(&v2, &o).unwrap().version, 2);
     assert_eq!(open(&v1, &o).unwrap().version, 1);
     // unknown version, downgrade v2 -> v1 and upgrade v1 -> v2 of the header byte all fail closed
@@ -145,7 +145,7 @@ fn envelope_v2_default_v1_legacy_and_commitment_binding() {
         for off in [at, at + 31] {
             let mut t = env.clone();
             t[off] ^= 1;
-            let o = OpenOptions { context: "uv-mail/body", keys: &[&a], signers: &signers, require_signature: signer.is_some(), allow_unsigned: true, policy: p.clone() };
+            let o = OpenOptions { allow_v1: true, context: "uv-mail/body", keys: &[&a], signers: &signers, require_signature: signer.is_some(), allow_unsigned: true, policy: p.clone() };
             assert_eq!(code(open(&t, &o)), "NO_KEY");
         }
     }
@@ -165,4 +165,20 @@ fn r01_verify_after_sign_refuses_mismatched_secret() {
             assert_eq!(code(sign(&bad, "r01", b"m")), "BACKEND");
         }
     }
+}
+
+#[test]
+#[allow(deprecated)]
+fn v1_refused_unless_explicitly_allowed() {
+    // Red team U1 (2026-12-16): v1 is not key-committing and the sender picks the version.
+    let a = generate_kem_key();
+    let rec = [a.public_key.clone()];
+    let v1 = seal_v1(b"x", &SealOptions { context: "c", recipients: &rec, signer: None }).unwrap();
+    let mut o = OpenOptions { allow_v1: false, context: "c", keys: &[&a], signers: &[], require_signature: false, allow_unsigned: true, policy: Policy::default() };
+    assert_eq!(code(open(&v1, &o)), "VERSION");
+    o.allow_v1 = true;
+    assert_eq!(open(&v1, &o).unwrap().version, ENVELOPE_V1);
+    let v2 = seal(b"x", &SealOptions { context: "c", recipients: &rec, signer: None }).unwrap();
+    o.allow_v1 = false;
+    assert_eq!(open(&v2, &o).unwrap().version, ENVELOPE_V2);
 }

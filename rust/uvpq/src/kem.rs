@@ -69,8 +69,8 @@ fn combine_preimage(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroi
     v
 }
 
-fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
-    sha3_256(&[&combine_preimage(ss_m, ss_x, ct_x, pk_x)[..]])
+fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(sha3_256(&[&combine_preimage(ss_m, ss_x, ct_x, pk_x)[..]]))
 }
 
 /// Deterministic encapsulation (eseed = m (32) || ek_X (32)); for test vectors only.
@@ -92,7 +92,7 @@ pub fn encapsulate_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<([u8; 32], Vec<
     ss_x.zeroize();
     let mut ct = ct_m;
     ct.extend_from_slice(&ct_x);
-    Ok((ss, ct))
+    Ok((*ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
@@ -111,7 +111,7 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut ss_x = x25519(&x.sk_x, ct_x)?;
     let ss = combine(&ss_m[..], &ss_x, ct_x, &x.pk_x);
     ss_x.zeroize();
-    Ok(Zeroizing::new(ss))
+    Ok(ss)
 }
 
 /// Kani proofs (formal/KANI.md). Compiled only under `cargo kani`.

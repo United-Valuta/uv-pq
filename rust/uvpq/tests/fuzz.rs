@@ -101,7 +101,7 @@ fn fuzz_all_decoders() {
                     _ => &bob,
                 };
                 let keys = [k];
-                let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
+                let o = OpenOptions { allow_v1: true, context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
                 if let Ok(got) = open(&m, &o) {
                     // only possible change: the stanza of the recipient who is not opening
                     let name = e["name"].as_str().unwrap().trim_start_matches("v2-");

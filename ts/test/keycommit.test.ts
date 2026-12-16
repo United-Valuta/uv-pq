@@ -22,8 +22,8 @@ test('F-01 reproduced on v1 (legacy, not key-committing): one envelope, two diff
   const alice = uv.generateKemKey();
   const bob = uv.generateKemKey(uv.KemSuite.MLKEM1024_P384);
   const atk = equivocatingEnvelope(1, 'uvchat/group', alice.publicKey, bob.publicKey, MSG_A, MSG_B);
-  const a = uv.open(atk.envelope, { context: 'uvchat/group', keys: [alice] });
-  const b = uv.open(atk.envelope, { context: 'uvchat/group', keys: [bob] });
+  const a = uv.open(atk.envelope, { context: 'uvchat/group', keys: [alice], allowV1: true });
+  const b = uv.open(atk.envelope, { context: 'uvchat/group', keys: [bob], allowV1: true });
   assert.equal(a.version, 1);
   assert.ok(!a.plaintext.equals(b.plaintext), 'v1 equivocates (known, documented weakness)');
   assert.ok(a.plaintext.includes(Buffer.from('payout of 100 to Carol')));
@@ -72,7 +72,7 @@ test('v2 is the default; v1 can still be written explicitly (deprecated) and bot
   const v2 = uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey] });
   const v1 = uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey], version: 1 });
   assert.equal(v2.length - v1.length, 32, 'v2 overhead = one 32-byte commitment per envelope');
-  assert.equal(uv.open(v1, { context: 'c', keys: [a] }).version, 1);
+  assert.equal(uv.open(v1, { context: 'c', keys: [a], allowV1: true }).version, 1);
   assert.equal(uv.open(v2, { context: 'c', keys: [a] }).version, 2);
   assert.equal(code(() => uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey], version: 3 as 2 })), 'ENCODE');
   // rewrap keeps the version
@@ -88,10 +88,10 @@ test('key-commitment vectors (vectors/uvpq-keycommit-vectors.json): v1 equivocat
   let n = 0;
   for (const c of V.cases) {
     for (const o of c.opens) {
-      const r = code(() => uv.open(Buffer.from(c.object, 'hex'), { context: c.context, keys: [key(o.key)] }));
+      const r = code(() => uv.open(Buffer.from(c.object, 'hex'), { context: c.context, keys: [key(o.key)], allowV1: true }));
       if (o.plaintext !== undefined) {
         assert.equal(r, 'NO_ERROR', `${c.name}/${o.key}`);
-        assert.equal(uv.open(Buffer.from(c.object, 'hex'), { context: c.context, keys: [key(o.key)] }).plaintext.toString('hex'), o.plaintext, `${c.name}/${o.key}`);
+        assert.equal(uv.open(Buffer.from(c.object, 'hex'), { context: c.context, keys: [key(o.key)], allowV1: true }).plaintext.toString('hex'), o.plaintext, `${c.name}/${o.key}`);
       } else {
         assert.equal(r, o.error, `${c.name}/${o.key}`);
       }
@@ -99,4 +99,13 @@ test('key-commitment vectors (vectors/uvpq-keycommit-vectors.json): v1 equivocat
     }
   }
   assert.ok(n >= 6);
+});
+
+test('red team U1: v1 (not key-committing) is refused by default; allowV1 is an explicit opt-in', () => {
+  const alice = uv.generateKemKey();
+  const bob = uv.generateKemKey(uv.KemSuite.MLKEM1024_P384);
+  const atk = equivocatingEnvelope(1, 'uvchat/group', alice.publicKey, bob.publicKey, MSG_A, MSG_B);
+  assert.equal(code(() => uv.open(atk.envelope, { context: 'uvchat/group', keys: [alice] })), 'VERSION');
+  assert.equal(code(() => uv.open(atk.envelope, { context: 'uvchat/group', keys: [alice], allowV1: false })), 'VERSION');
+  assert.equal(uv.open(atk.envelope, { context: 'uvchat/group', keys: [alice], allowV1: true }).version, 1);
 });

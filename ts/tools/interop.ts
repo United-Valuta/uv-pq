@@ -77,7 +77,7 @@ function consume(path: string): void {
   for (const e of j.envelopes) {
     // the rewrapped envelope was moved to bob only; alice must be refused there
     try {
-      const r = open(unhex(e.object), { context: e.context, keys: [alice], signers, requireSignature: e.signer !== null });
+      const r = open(unhex(e.object), { context: e.context, keys: [alice], signers, requireSignature: e.signer !== null, allowV1: true });
       check(r.plaintext.equals(unhex(e.plaintext)), `envelope plaintext (${e.context})`);
       check((r.signer?.suite ?? null) === e.signer, 'envelope signer suite');
     } catch (err) {
@@ -107,7 +107,7 @@ function consume(path: string): void {
     check(carol.suite === KemSuite.MLKEM1024_P384, 'carol is KEM suite 0x0002');
     check(mlkem1024p384Decapsulate(unhex(j.carol_raw.ct), carol.key).equals(unhex(j.carol_raw.ss)), 'MLKEM1024-P384 raw decapsulation');
     const ll = j.long_lived;
-    const r = open(unhex(ll.object), { context: ll.context, keys: [carol], signers, requireSignature: true });
+    const r = open(unhex(ll.object), { context: ll.context, keys: [carol], signers, requireSignature: true, allowV1: true });
     check(r.plaintext.equals(unhex(ll.plaintext)) && r.signer?.suite === ll.signer, 'KEM-0x0002 envelope');
     n += 2;
   } else {

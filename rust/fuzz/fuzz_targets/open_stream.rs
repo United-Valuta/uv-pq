@@ -27,7 +27,7 @@ fuzz_target!(|data: &[u8]| {
     let keys: Vec<_> = f.kem_keys.iter().collect();
     let max = 1 + data.len() % 4093;
     for ctx in ["uv-test/envelope", "uv-test/file", "uv-test/backup"] {
-        let o = OpenOptions { context: ctx, keys: &keys, signers: &[], require_signature: false, allow_unsigned: false, policy: f.policy.clone() };
+        let o = OpenOptions { allow_v1: true, context: ctx, keys: &keys, signers: &[], require_signature: false, allow_unsigned: false, policy: f.policy.clone() };
         let mut whole = Vec::new();
         let a = open_stream(data, &mut whole, &o);
         let mut pieced = Vec::new();

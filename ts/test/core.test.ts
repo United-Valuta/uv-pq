@@ -107,7 +107,7 @@ test('envelope: downgrade/agility guards fail closed', () => {
   assert.notEqual(code(() => uv.open(down, { context: 'c', keys: [a] })), 'NO_ERROR');
   const env1 = uv.seal(Buffer.from('x'), { context: 'c', recipients: [a.publicKey], version: 1 });
   assert.equal(env1[4], 1);
-  assert.equal(uv.open(env1, { context: 'c', keys: [a] }).version, 1);
+  assert.equal(uv.open(env1, { context: 'c', keys: [a], allowV1: true }).version, 1);
   const up = Buffer.from(env1);
   up[4] = 2;
   assert.notEqual(code(() => uv.open(up, { context: 'c', keys: [a] })), 'NO_ERROR');

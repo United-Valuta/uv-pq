@@ -97,7 +97,7 @@ fn consume(path: &str) -> Result<(), uvpq::Error> {
     check(hx(&j["long_lived"]["object"])[4] == 2, "default seal writes envelope v2");
     for (i, e) in envs.iter().enumerate() {
         let keys = [&alice];
-        let o = OpenOptions { context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: !e["signer"].is_null(), allow_unsigned: true, policy: p.clone() };
+        let o = OpenOptions { allow_v1: true, context: e["context"].as_str().unwrap(), keys: &keys, signers: &signers, require_signature: !e["signer"].is_null(), allow_unsigned: true, policy: p.clone() };
         match open(&hx(&e["object"]), &o) {
             Ok(r) => {
                 check(*r.plaintext == hx(&e["plaintext"]), "envelope plaintext");
@@ -134,7 +134,7 @@ fn consume(path: &str) -> Result<(), uvpq::Error> {
     check(ss.to_vec() == hx(&j["carol_raw"]["ss"]), "MLKEM1024-P384 raw decapsulation");
     let ll = &j["long_lived"];
     let ck = [&carol];
-    let o = OpenOptions { context: ll["context"].as_str().unwrap(), keys: &ck, signers: &signers, require_signature: true, allow_unsigned: false, policy: p.clone() };
+    let o = OpenOptions { allow_v1: true, context: ll["context"].as_str().unwrap(), keys: &ck, signers: &signers, require_signature: true, allow_unsigned: false, policy: p.clone() };
     let r = open(&hx(&ll["object"]), &o)?;
     check(*r.plaintext == hx(&ll["plaintext"]) && json!(r.signer.map(|s| s.suite)) == ll["signer"], "KEM-0x0002 envelope");
     n += 2;

@@ -204,7 +204,7 @@ fn main() {
     let tail = env.len() - 1;
     e_first[tail - 1015] ^= 1; // inside the payload ciphertext, near its start
     e_last[tail] ^= 1; // last tag byte
-    let o = OpenOptions { context: "ct/env", keys: &[&rk], signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() };
+    let o = OpenOptions { allow_v1: true, context: "ct/env", keys: &[&rk], signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() };
     all &= measure("envelope open: payload error near start vs last tag byte", n / 3,
         || { black_box(open(black_box(&e_first), &o).is_err()); },
         || { black_box(open(black_box(&e_last), &o).is_err()); });

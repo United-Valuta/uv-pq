@@ -94,8 +94,8 @@ pub fn generate() -> (Zeroizing<[u8; 32]>, Vec<u8>) {
     }
 }
 
-fn combine(ss_pq: &[u8], ss_t: &[u8], ct_t: &[u8], ek_t: &[u8]) -> [u8; 32] {
-    sha3_256(&[ss_pq, ss_t, ct_t, ek_t, LABEL])
+fn combine(ss_pq: &[u8], ss_t: &[u8], ct_t: &[u8], ek_t: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(sha3_256(&[ss_pq, ss_t, ct_t, ek_t, LABEL]))
 }
 
 /// Deterministic encapsulation (draft-irtf-cfrg-hybrid-kems-12 Appendix A); test vectors only.
@@ -115,7 +115,7 @@ pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES])
     let ss = combine(&ss_m[..], &ss_t[..], &ct_t, pk_t);
     let mut ct = ct_m;
     ct.extend_from_slice(&ct_t);
-    Ok((ss, ct))
+    Ok((*ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
@@ -134,5 +134,5 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     let peer = decode_element(ct_t).ok_or(Error::Kem("P-384 element invalid"))?;
     let ss_m = mlkem::decapsulate(&x.dk, ct_m)?;
     let ss_t = dh(&x.k, &peer);
-    Ok(Zeroizing::new(combine(&ss_m[..], &ss_t[..], ct_t, &x.ek_t)))
+    Ok(combine(&ss_m[..], &ss_t[..], ct_t, &x.ek_t))
 }

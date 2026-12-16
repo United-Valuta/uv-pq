@@ -109,11 +109,11 @@ fn no_freed_heap_block_keeps_a_seed() {
         let alice = objects::decode_secret_key(&kem_obj, KIND::KEM_SECRET_KEY, &p).unwrap();
         let signer = objects::decode_secret_key(&sig_obj, KIND::SIG_SECRET_KEY, &p).unwrap();
         let keys = [&alice];
-        let o = OpenOptions { context: &ctx, keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
+        let o = OpenOptions { allow_v1: true, context: &ctx, keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
         let opened = open(&env_obj, &o).expect("vector opens");
         assert!(!opened.plaintext.is_empty());
         let sealed = seal(b"zeroize check", &SealOptions { context: "uv-zeroize/test", recipients: &[alice.public_key.clone()], signer: Some(&signer) }).unwrap();
-        let o2 = OpenOptions { context: "uv-zeroize/test", keys: &keys, signers: &signers, require_signature: true, allow_unsigned: false, policy: p.clone() };
+        let o2 = OpenOptions { allow_v1: true, context: "uv-zeroize/test", keys: &keys, signers: &signers, require_signature: true, allow_unsigned: false, policy: p.clone() };
         assert_eq!(&open(&sealed, &o2).unwrap().plaintext[..], b"zeroize check");
         let _sig = objects::sign(&signer, "uv-zeroize/sig", b"m").unwrap();
         let blob = uvpq::protect_secret_key(&signer, &uvpq::Protector::Kek(&kek), "zeroize").unwrap();
@@ -158,7 +158,7 @@ fn every_suite_leaves_no_secret_on_the_heap() {
             let k = objects::decode_secret_key(&obj, KIND::KEM_SECRET_KEY, &p).unwrap();
             let env = seal(b"per-suite zeroize check", &SealOptions { context: "uv-zeroize/suite", recipients: &[pk.clone()], signer: None }).unwrap();
             let keys = [&k];
-            let o = OpenOptions { context: "uv-zeroize/suite", keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
+            let o = OpenOptions { allow_v1: true, context: "uv-zeroize/suite", keys: &keys, signers: &signers, require_signature: false, allow_unsigned: true, policy: p.clone() };
             assert_eq!(&open(&env, &o).unwrap().plaintext[..], b"per-suite zeroize check");
         }
         let (hits, freed) = disarm();

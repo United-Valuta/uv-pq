@@ -109,7 +109,7 @@ fn run() -> Result<(), String> {
             let context = one("context")?;
             let input = one("in")?;
             let reader = File::open(&input).map_err(|e| format!("{input}: {e}"))?;
-            let o = OpenOptions { context: &context, keys: &key_refs, signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() };
+            let o = OpenOptions { allow_v1: true, context: &context, keys: &key_refs, signers: &[], require_signature: false, allow_unsigned: false, policy: Policy::default() };
             let n = to_file(&one("out")?, |w| open_stream(reader, w, &o))?;
             eprintln!("opened {n} bytes");
         }

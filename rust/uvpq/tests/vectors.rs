@@ -109,11 +109,11 @@ fn profiles_and_suite_0002_objects() {
     assert_eq!(recipients(&env, &p).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), vec![0x0002, 0x0001]);
     for k in [&lk, &xk] {
         let keys = [k];
-        let o = OpenOptions { context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+        let o = OpenOptions { allow_v1: true, context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
         assert_eq!(&open(&env, &o).unwrap().plaintext[..], b"backup");
     }
     let keys = [&xk];
-    let o = OpenOptions { context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: only_xwing };
+    let o = OpenOptions { allow_v1: true, context: "uv-backup/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: only_xwing };
     assert_eq!(open(&env, &o).err().unwrap().code(), "POLICY");
 }
 
@@ -282,7 +282,7 @@ fn uvpq_v1_envelopes() {
         let obj = hx(&e["object"]);
         let ctx = e["context"].as_str().unwrap();
         let keys = [key];
-        let mut o = OpenOptions { context: ctx, keys: &keys, signers: &signers, require_signature: e.get("signer").is_some(), allow_unsigned: true, policy: Policy::default() };
+        let mut o = OpenOptions { allow_v1: true, context: ctx, keys: &keys, signers: &signers, require_signature: e.get("signer").is_some(), allow_unsigned: true, policy: Policy::default() };
         let r = open(&obj, &o).unwrap();
         assert_eq!(*r.plaintext, hx(&e["plaintext"]), "{}", e["name"]);
         let want_version = if e["name"].as_str().unwrap().starts_with("v2-") { uvpq::ENVELOPE_V2 } else { uvpq::ENVELOPE_V1 };

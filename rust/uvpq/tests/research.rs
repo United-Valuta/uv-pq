@@ -85,11 +85,11 @@ fn r07_cat5_policy() {
     let r5 = [k5.public_key.clone()];
     let e5 = seal(b"x", &SealOptions { context: "r07", recipients: &r5, signer: Some(&s5) }).unwrap();
     let signers = [s5.public_key.clone()];
-    let o = OpenOptions { context: "r07", keys: &[&k5], signers: &signers, require_signature: true, allow_unsigned: false, policy: Policy::cat5() };
+    let o = OpenOptions { allow_v1: true, context: "r07", keys: &[&k5], signers: &signers, require_signature: true, allow_unsigned: false, policy: Policy::cat5() };
     assert_eq!(&open(&e5, &o).unwrap().plaintext[..], b"x");
     let r3 = [k3.public_key.clone()];
     let e3 = seal(b"x", &SealOptions { context: "r07", recipients: &r3, signer: None }).unwrap();
-    let o3 = OpenOptions { context: "r07", keys: &[&k3], signers: &[], require_signature: false, allow_unsigned: true, policy: Policy::cat5() };
+    let o3 = OpenOptions { allow_v1: true, context: "r07", keys: &[&k3], signers: &[], require_signature: false, allow_unsigned: true, policy: Policy::cat5() };
     assert_eq!(code(open(&e3, &o3)), "POLICY");
     assert!(uvpq::objects::verify(&s5.public_key, "r07", b"m", &sign(&s5, "r07", b"m").unwrap(), &p).unwrap());
     assert_eq!(code(uvpq::objects::verify(&s3.public_key, "r07", b"m", &sign(&s3, "r07", b"m").unwrap(), &p)), "POLICY");

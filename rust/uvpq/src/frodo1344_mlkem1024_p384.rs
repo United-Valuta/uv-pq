@@ -136,8 +136,8 @@ fn expand(sk: &[u8]) -> Result<Expanded, Error> {
     Ok(Expanded { dk_f, ek_f, sk_t, ek_t })
 }
 
-fn combine(ss_f: &[u8], ss_t: &[u8], ct_f: &[u8], ct_t: &[u8], ek_f: &[u8], ek_t: &[u8]) -> [u8; 32] {
-    sha3_256(&[ss_f, ss_t, ct_f, ct_t, ek_f, ek_t, LABEL])
+fn combine(ss_f: &[u8], ss_t: &[u8], ct_f: &[u8], ct_t: &[u8], ek_f: &[u8], ek_t: &[u8]) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(sha3_256(&[ss_f, ss_t, ct_f, ct_t, ek_f, ek_t, LABEL]))
 }
 
 pub fn public_key(sk: &[u8]) -> Result<Vec<u8>, Error> {
@@ -178,7 +178,7 @@ pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES])
     ss_t.zeroize();
     let mut ct = ct_f.to_vec();
     ct.extend_from_slice(&ct_t);
-    Ok((ss, ct))
+    Ok((*ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
@@ -199,7 +199,7 @@ pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
     mu.zeroize();
     // 0x0002 rejects an invalid P-384 element explicitly (public data only), as on its own.
     let ss_t = t::decapsulate(ct_t, &x.sk_t[..])?;
-    Ok(Zeroizing::new(combine(ss_f.as_ref(), &ss_t[..], ct_f, ct_t, &x.ek_f, &x.ek_t)))
+    Ok(combine(ss_f.as_ref(), &ss_t[..], ct_f, ct_t, &x.ek_f, &x.ek_t))
 }
 
 #[cfg(test)]

@@ -46,6 +46,7 @@ test('v1 vectors: envelopes open to the stated plaintext', () => {
       keys: [kem(e.open_with)],
       signers: e.signer ? [sigPub(e.signer)] : [],
       requireSignature: Boolean(e.signer),
+      allowV1: true,
     });
     assert.equal(o.plaintext.toString('hex'), e.plaintext, e.name);
   }

@@ -25,7 +25,7 @@ fn suite_timings() {
         let so = SealOptions { context: "uv-perf/seal", recipients: &rec, signer: None };
         let env = seal(&msg, &so).unwrap();
         let keys = [&k];
-        let oo = OpenOptions { context: "uv-perf/seal", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
+        let oo = OpenOptions { allow_v1: true, context: "uv-perf/seal", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() };
         assert_eq!(&open(&env, &oo).unwrap().plaintext[..], &msg[..]);
         println!("| {name} | keygen | {:.3} |", med(n, || { std::hint::black_box(generate_kem_key_suite(suite).unwrap()); }));
         println!("| {name} | seal 1 KiB | {:.3} |", med(n, || { std::hint::black_box(seal(&msg, &so).unwrap()); }));
