@@ -13,7 +13,7 @@ export const MLDSA_COSE = {
   'ML-DSA-87': { alg: -50, pub: 2592, oid: '2.16.840.1.101.3.4.3.19' },
 } as const;
 export type MlDsaName = keyof typeof MLDSA_COSE;
-const byAlg = new Map(Object.entries(MLDSA_COSE).map(([n, v]) => [v.alg, n as MlDsaName]));
+const byAlg = new Map<number, MlDsaName>(Object.entries(MLDSA_COSE).map(([n, v]) => [v.alg, n as MlDsaName]));
 
 // ---- minimal deterministic CBOR (RFC 8949 §4.2.1) for the three COSE_Key entries ----
 function head(major: number, n: number): Buffer {
