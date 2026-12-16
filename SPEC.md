@@ -520,8 +520,8 @@ held elsewhere (witness), detect a rewritten history. Without the MAC key a thir
 destination, amount, asset, payload, policy). `amount` is a decimal base-unit integer (no sign, no leading zeros,
 ≤ 78 digits); the validity window is > 0 and ≤ 15 minutes; the verifier checks account, wallet and chain against
 its own record, `payloadHash` against the exact payload it acts on, the window, and single use of `nonce` (it
-records the nonce in the same transaction as the action). An intent does not sign on-chain: the chain's own
-signature (secp256k1 on BSC) is unchanged.
+records the nonce in the same transaction as the action). An intent does not sign on-chain: the settlement
+chain's own signature is unchanged.
 
 ## 8. Secret keys at rest (kind `0x40`)
 ```
