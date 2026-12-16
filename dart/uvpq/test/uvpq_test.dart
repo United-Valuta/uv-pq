@@ -35,7 +35,7 @@ void main() {
     final signer = hx(key('signer_mldsa65_ed25519')['public_object'] as String);
     for (final e in (vectors['envelopes'] as List).cast<Map<String, dynamic>>()) {
       final sk = hx(key(e['open_with'] as String)['secret_object'] as String);
-      final r = uv.open(hx(e['object'] as String), e['context'] as String, [sk], signers: [signer], requireSignature: e.containsKey('signer'));
+      final r = uv.open(hx(e['object'] as String), e['context'] as String, [sk], signers: [signer], requireSignature: e.containsKey('signer'), allowV1: true);
       expect(eq(r.plaintext, hx(e['plaintext'] as String)), isTrue, reason: e['name'] as String);
       expect(r.signerKid != null, e.containsKey('signer'));
       expect(() => uv.open(hx(e['object'] as String), 'uv-test/wrong', [sk]), throwsA(isA<UvPqException>().having((x) => x.code, 'code', 'CONTEXT')));

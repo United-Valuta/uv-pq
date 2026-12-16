@@ -3,7 +3,7 @@
 //! `com.unitedvaluta.pq.UvPqException` whose message is the negative status code.
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jbyteArray, jint, JNI_TRUE};
+use jni::sys::{jbyteArray, jint};
 use jni::JNIEnv;
 use zeroize::Zeroize;
 
@@ -127,7 +127,7 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_seal<'l>(
 /// Returns signerKid(16, zeros if unsigned) || plaintext.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_open<'l>(
-    mut env: JNIEnv<'l>, _c: JClass<'l>, envelope: JByteArray<'l>, ctx: JString<'l>, keys: JByteArray<'l>, signers: JByteArray<'l>, require: jboolean,
+    mut env: JNIEnv<'l>, _c: JClass<'l>, envelope: JByteArray<'l>, ctx: JString<'l>, keys: JByteArray<'l>, signers: JByteArray<'l>, flags: jint,
 ) -> jbyteArray {
     let r = (|| {
         let e = bytes(&mut env, &envelope)?;
@@ -136,7 +136,7 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_open<'l>(
         let s = bytes(&mut env, &signers)?;
         let mut kid = [0u8; 16];
         let r = out_call(|o| unsafe {
-            uvpq_open(p(&e), e.len(), p(&c), c.len(), p(&k), k.len(), p(&s), s.len(), (require == JNI_TRUE) as i32, o, kid.as_mut_ptr())
+            uvpq_open(p(&e), e.len(), p(&c), c.len(), p(&k), k.len(), p(&s), s.len(), flags, o, kid.as_mut_ptr())
         });
         wipe!(k);
         r.map(|mut pt| {

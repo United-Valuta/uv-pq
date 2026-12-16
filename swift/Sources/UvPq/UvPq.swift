@@ -108,9 +108,9 @@ public enum UvPq {
     }
 
     /// requireSignature: nil = default (signers given => required), true = always, false = allow unsigned.
-    public static func open(_ envelope: Data, context: String, keys: [Data], signers: [Data] = [], requireSignature: Bool? = nil) throws -> Opened {
+    public static func open(_ envelope: Data, context: String, keys: [Data], signers: [Data] = [], requireSignature: Bool? = nil, allowV1: Bool = false) throws -> Opened {
         let ctx = Data(context.utf8), ks = frame(keys), ss = frame(signers)
-        let req: Int32 = requireSignature == nil ? 0 : (requireSignature! ? 1 : 2)
+        let req: Int32 = (requireSignature == nil ? 0 : (requireSignature! ? 1 : 2)) | (allowV1 ? 4 : 0)  // v1 refused unless asked
         var kid = [UInt8](repeating: 0, count: 16)
         let pt = try with([envelope, ctx, ks, ss]) { p in
             try out { uvpq_open(p[0], envelope.count, p[1], ctx.count, p[2], ks.count, p[3], ss.count, req, $0, &kid) }

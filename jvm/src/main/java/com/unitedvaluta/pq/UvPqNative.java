@@ -17,7 +17,7 @@ final class UvPqNative {
   static native byte[] keyId(byte[] pub);
   static native byte[] seal(byte[] plaintext, String context, byte[] recipientsFramed, byte[] signerOrNull);
   /** signerKid(16, zeros if unsigned) || plaintext */
-  static native byte[] open(byte[] envelope, String context, byte[] keysFramed, byte[] signersFramed, boolean requireSignature);
+  static native byte[] open(byte[] envelope, String context, byte[] keysFramed, byte[] signersFramed, int flags);
   static native byte[] rewrap(byte[] envelope, byte[] keysFramed, byte[] addFramed, byte[] removeKids);
   static native byte[] sign(byte[] secret, String context, byte[] message);
   static native int verify(byte[] pub, String context, byte[] message, byte[] signature);

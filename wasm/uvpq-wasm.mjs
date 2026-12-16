@@ -198,11 +198,11 @@ export class UvPqWasm {
    * Returns { plaintext, signerKid } (signerKid null when unsigned). Like the TS reference: giving `signers`
    * requires a signature unless `requireSignature: false` is passed explicitly.
    */
-  open(envelope, context, keys, { signers = [], requireSignature } = {}) {
+  open(envelope, context, keys, { signers = [], requireSignature, allowV1 = false } = {}) {
     return this.#run((put, raw) => {
       const out = raw(8), kid = raw(16);
       this.#check(this.x.uvpq_open(...put(envelope), ...put(enc.encode(context)), ...put(frame(keys)), ...put(frame(signers)),
-        requireSignature === true ? 1 : requireSignature === false ? 2 : 0, out, kid), out);
+        (requireSignature === true ? 1 : requireSignature === false ? 2 : 0) | (allowV1 === true ? 4 : 0), out, kid), out);
       const k = new Uint8Array(new Uint8Array(this.x.memory.buffer, kid, 16));
       return { plaintext: this.#take(out), signerKid: k.every((b) => b === 0) ? null : k };
     }, true);

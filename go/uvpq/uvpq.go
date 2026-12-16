@@ -142,7 +142,11 @@ func Seal(plaintext []byte, context string, recipients [][]byte, signer []byte) 
 	return out, check(r)
 }
 
-// RequireSignature: 0 = default (signers given => required), 1 = always, 2 = allow unsigned.
+// OpenAllowV1 may be OR-ed into requireSignature to accept legacy v1 envelopes (not key-committing);
+// without it Open refuses v1 with VERSION.
+const OpenAllowV1 int32 = 4
+
+// RequireSignature: 0 = default (signers given => required), 1 = always, 2 = allow unsigned; | OpenAllowV1.
 func Open(envelope []byte, context string, keys, signers [][]byte, requireSignature int32) (Opened, error) {
 	ctx, ks, ss := []byte(context), Frame(keys), Frame(signers)
 	kid := make([]byte, 16)

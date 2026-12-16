@@ -361,7 +361,8 @@ if that matters.
 **Opening v1 is opt-in (since 0.1.0-preview.10).** `open` refuses a v1 envelope with `VERSION` unless the caller
 sets `allow_v1` / `allowV1`: the sender chooses the version, so accepting v1 by default would let a sender choose
 the format without key commitment. Use the opt-in only to read archived v1 data and re-seal it as v2. The C ABI
-(and the language bindings on top of it) still opens v1 for compatibility until a per-call flag lands.
+takes the opt-in as the flag `UVPQ_OPEN_ALLOW_V1` (4) OR-ed into `require_signature`; every language binding
+exposes it as `allow_v1` / `allowV1` / `OpenAllowV1`, default off.
 
 **Unsigned envelopes.** With an empty signer list and `require_signature` false, `open` accepts an
 **unsigned** envelope: it proves only that someone who knew a recipient public key sealed it, not who. Callers

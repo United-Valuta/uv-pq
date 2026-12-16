@@ -90,9 +90,14 @@ public final class UvPq {
   }
 
   public static Opened open(byte[] envelope, String context, List<byte[]> keys, List<byte[]> signers, boolean requireSignature) {
+    return open(envelope, context, keys, signers, requireSignature, false);
+  }
+
+  /** allowV1: accept legacy v1 envelopes, which are not key-committing; refused (VERSION) unless true. */
+  public static Opened open(byte[] envelope, String context, List<byte[]> keys, List<byte[]> signers, boolean requireSignature, boolean allowV1) {
     byte[] framedKeys = frame(keys);
     try {
-      byte[] r = UvPqNative.open(envelope, context, framedKeys, frame(signers), requireSignature);
+      byte[] r = UvPqNative.open(envelope, context, framedKeys, frame(signers), (requireSignature ? 1 : 0) | (allowV1 ? 4 : 0));
       byte[] kid = Arrays.copyOfRange(r, 0, 16);
       byte[] pt = Arrays.copyOfRange(r, 16, r.length);
       Arrays.fill(r, (byte) 0);

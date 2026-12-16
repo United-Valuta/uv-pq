@@ -167,9 +167,11 @@ class UvPq:
         return self._out(self._l.uvpq_seal, plaintext, len(plaintext), ctx, len(ctx), rec, len(rec), s, len(s))
 
     def open(self, envelope: bytes, context: str, keys: Sequence[bytes], signers: Sequence[bytes] = (),
-             require_signature: Optional[bool] = None) -> Opened:
+             require_signature: Optional[bool] = None, allow_v1: bool = False) -> Opened:
         ctx, ks, ss = context.encode(), frame(keys), frame(signers)
         req = 0 if require_signature is None else (1 if require_signature else 2)
+        if allow_v1:  # legacy v1 is not key-committing; refused unless asked (red team U1b)
+            req |= 4
         kid = (C.c_uint8 * 16)()
         b = _Buf()
         r = self._l.uvpq_open(envelope, len(envelope), ctx, len(ctx), ks, len(ks), ss, len(ss), req, C.byref(b), kid)

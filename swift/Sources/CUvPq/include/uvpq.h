@@ -82,11 +82,12 @@ int32_t uvpq_seal(const uint8_t *plaintext, size_t plaintext_len,
                   const uint8_t *signer, size_t signer_len,          /* optional signature secret key */
                   uvpq_buf *out);
 
+#define UVPQ_OPEN_ALLOW_V1 4  /* uvpq_open: accept legacy v1 envelopes, which are not key-committing */
 int32_t uvpq_open(const uint8_t *envelope, size_t envelope_len,
                   const uint8_t *context, size_t context_len,
                   const uint8_t *keys, size_t keys_len,              /* framed KEM secret keys */
                   const uint8_t *signers, size_t signers_len,        /* framed signature public keys */
-                  int32_t require_signature,                         /* 0 = default: signers given => signature required; 1 = always; 2 = allow unsigned */
+                  int32_t require_signature,                         /* low bits: 0 = default: signers given => signature required; 1 = always; 2 = allow unsigned; | UVPQ_OPEN_ALLOW_V1 to accept legacy v1 (refused otherwise) */
                   uvpq_buf *out,
                   uint8_t *out_signer_kid16);                        /* optional; zeros if unsigned */
 

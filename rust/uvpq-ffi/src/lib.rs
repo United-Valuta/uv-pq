@@ -387,6 +387,9 @@ pub unsafe extern "C" fn uvpq_seal(
 /// # Safety
 /// Input pointer/length pairs must be readable; `out` must be a valid `UvpqBuf*`;
 /// `out_signer_kid16` is NULL or 16 writable bytes.
+/// Flag for `uvpq_open`'s `require_signature` argument: accept legacy v1 envelopes (not key-committing).
+pub const UVPQ_OPEN_ALLOW_V1: i32 = 4;
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uvpq_open(
     envelope: *const u8, envelope_len: usize,
@@ -403,10 +406,15 @@ pub unsafe extern "C" fn uvpq_open(
         let ks = framed(unsafe { input(keys, keys_len) }?)?.into_iter().map(secret_obj).collect::<Result<Vec<_>, _>>().c()?;
         let kr: Vec<&objects::SecretKey> = ks.iter().collect();
         let ss = framed(unsafe { input(signers, signers_len) }?)?.into_iter().map(public_obj).collect::<Result<Vec<_>, _>>().c()?;
-        // 0 = default (a non-empty signer list requires a signature), 1 = always require, 2 = allow unsigned.
-        // allow_v1: true keeps the C ABI behaviour unchanged for the language bindings; a per-call opt-in
-        // flag for the bindings is tracked as red team U1b (the Rust and TS APIs refuse v1 unless asked).
-        let o = OpenOptions { allow_v1: true, context: ctx, keys: &kr, signers: &ss, require_signature: require_signature == 1, allow_unsigned: require_signature == 2, policy: Policy::default() };
+        // Low two bits: 0 = default (a non-empty signer list requires a signature), 1 = always require,
+        // 2 = allow unsigned. Bit UVPQ_OPEN_ALLOW_V1 (4): accept legacy v1 envelopes, which are not
+        // key-committing; without it v1 is refused with UVPQ_ERR_VERSION (red team U1b, 2026-12-16).
+        let mode = require_signature & 3;
+        let allow_v1 = require_signature & UVPQ_OPEN_ALLOW_V1 != 0;
+        if require_signature & !(3 | UVPQ_OPEN_ALLOW_V1) != 0 || mode == 3 {
+            Err::<(), _>(uvpq::Error::Decode("unknown open flags")).c()?;
+        }
+        let o = OpenOptions { allow_v1, context: ctx, keys: &kr, signers: &ss, require_signature: mode == 1, allow_unsigned: mode == 2, policy: Policy::default() };
         let r = uvpq::open(env, &o).c()?;
         if !out_signer_kid16.is_null() {
             let kid = r.signer.as_ref().map(|s| s.kid).unwrap_or([0u8; 16]);

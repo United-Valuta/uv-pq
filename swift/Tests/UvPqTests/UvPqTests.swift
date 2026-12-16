@@ -50,7 +50,7 @@ final class UvPqTests: XCTestCase {
         for e in v["envelopes"] as! [[String: Any]] {
             let sk = hx(keys[e["open_with"] as! String]!["secret_object"])
             let signed = e["signer"] != nil
-            let r = try UvPq.open(hx(e["object"]), context: e["context"] as! String, keys: [sk], signers: [signer], requireSignature: signed)
+            let r = try UvPq.open(hx(e["object"]), context: e["context"] as! String, keys: [sk], signers: [signer], requireSignature: signed, allowV1: true)
             XCTAssertEqual(r.plaintext, hx(e["plaintext"]))
             XCTAssertEqual(r.signerKid != nil, signed)
             XCTAssertEqual(code { try UvPq.open(hx(e["object"]), context: "uv-test/wrong", keys: [sk]) }, "CONTEXT")
