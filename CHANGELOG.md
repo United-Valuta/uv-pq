@@ -3,6 +3,12 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the one breaking API change marked below.
+- **ML-DSA passkeys (experimental, 2026-12-16).** TypeScript `coseKeyMlDsa` / `parseCoseKeyMlDsa` (RFC 9964 COSE_Key,
+  key type AKP, alg -48/-49/-50) and `verifyAssertionMlDsa` (WebAuthn assertion: type, challenge, origin, rpIdHash,
+  UP/UV, counter, ML-DSA signature). The WebAuthn mapping is an individual draft; no FIDO certification is claimed.
+  API: six new exported names.
+- **Supply chain.** `tools/deps-floor.py` in the supply-chain workflow: the libcrux crates that carry cryptography
+  must be at least 0.0.7 (fixes for IACR ePrint 2026/192 / CVE-2026-76234 are not all listed in RustSec).
 - **Red-team fixes (2026-12-16).** `open` refuses legacy v1 envelopes (not key-committing) unless `allow_v1` /
   `allowV1` is set: Rust, TypeScript, the C ABI (`UVPQ_OPEN_ALLOW_V1`) and every binding (Python, Go, Dart, JVM,
   Swift, WASM; JNI `open` now takes int flags).

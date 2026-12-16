@@ -1,4 +1,5 @@
 AeadSuite: object
+AssertionExpectation: type
 ByteSource: type
 CAT5_POLICY: object
 CHECKPOINT_CONTEXT: string
@@ -21,8 +22,10 @@ KmsWrap: type
 LogCheckpoint: type
 MEDIA_CONTEXT: string
 MLDSA65_ED25519_SHA512: object
+MLDSA_COSE: object
 MLKEM1024_P384: object
 MediaManifest: type
+MlDsaName: type
 OpenOptions: type
 Opened: type
 PQ_TLS_CIPHERSUITES: object
@@ -68,6 +71,7 @@ compositeKeyPairFromSecret: function
 compositeMessageRepresentative: function
 compositeSign: function
 compositeVerify: function
+coseKeyMlDsa: function
 decodePublicKey: function
 decodeSecretKey: function
 encodePublicKey: function
@@ -94,6 +98,7 @@ mlkem1024p384KeyPairDerand: function
 open: function
 openFile: function
 openStream: function
+parseCoseKeyMlDsa: function
 parseSignature: function
 pqTlsClientOptions: function
 pqTlsGroups: function
@@ -116,6 +121,7 @@ toolCall: function
 unprotectSecretKey: function
 vaultTransit: function
 verify: function
+verifyAssertionMlDsa: function
 verifyCheckpoint: function
 verifyCheckpointChain: function
 verifyMany: function

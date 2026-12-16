@@ -36,6 +36,16 @@ Also: `ci` runs a dudect-style timing test (informational, noisy on shared runne
 - KyberSlash-class (secret-dependent division) is covered by the ML-KEM taint run above on the targets UV-PQ
   ships (x86-64, arm64); it is not evidence for other targets.
 
+## Physical attacks on ML-DSA signing (2026 literature)
+
+Published 2026 work shows power/EM and fault attacks on ML-DSA signing: a single fault on the challenge sampling of
+*deterministic* ML-DSA (IACR ePrint 2026/1344), fault paths through rejection sampling (2026/2567), key recovery from a
+few power traces including against first-order masking (2026/1904), and leakage from rejected iterations, also in
+hedged mode (2026/056). UV-PQ signs in hedged mode and checks every signature against the public key before
+releasing it, which addresses the deterministic single-fault class. It does not mask its arithmetic and makes no
+claim against power, EM or fault attacks by someone with physical access to the signing device; keys that need that
+protection belong in a signer built for it.
+
 ## Zeroization (`rust/uvpq/tests/zeroize_heap.rs`, runs in `ci`)
 
 A test-only global allocator inspects every heap block freed while the check is armed. The test decodes

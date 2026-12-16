@@ -41,3 +41,5 @@ export {
 export type { PqTlsInfo, PqTlsMode, TlsRole } from './tls.ts';
 export { awsKms, azureKeyVault, gcpKms, kmsContainerInfo, kmsProtectSecretKey, kmsRewrapSecretKey, kmsUnprotectSecretKey, vaultTransit } from './kms.ts';
 export type { KmsWrap } from './kms.ts';
+export { coseKeyMlDsa, parseCoseKeyMlDsa, verifyAssertionMlDsa, MLDSA_COSE } from './webauthn.ts';
+export type { MlDsaName, AssertionExpectation } from './webauthn.ts';

@@ -14,6 +14,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo install cargo-deny --locked
       - run: cargo deny --locked check advisories bans
+      - name: Minimum versions for libcrux (fixes not all in RustSec; ePrint 2026/192, CVE-2026-76234)
+        run: python3 -I ../tools/deps-floor.py Cargo.lock
   npm-advisories:
     name: npm advisories (production dependencies)
     runs-on: ubuntu-latest
