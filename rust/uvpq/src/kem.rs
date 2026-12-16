@@ -50,8 +50,12 @@ pub fn generate() -> (Zeroizing<[u8; 32]>, Vec<u8>) {
     (sk, pk)
 }
 
+fn peer_point(peer: &[u8]) -> Result<[u8; 32], Error> {
+    peer.try_into().map_err(|_| Error::Kem("X25519 point length"))
+}
+
 fn x25519(sk: &StaticSecret, peer: &[u8]) -> Result<[u8; 32], Error> {
-    let p: [u8; 32] = peer.try_into().map_err(|_| Error::Kem("X25519 point length"))?;
+    let p = peer_point(peer)?;
     let ss = sk.diffie_hellman(&XPub::from(p));
     if !ss.was_contributory() {
         return Err(Error::Kem("X25519 low-order point"));
@@ -107,10 +111,15 @@ pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     Ok((Zeroizing::new(ss), ct))
 }
 
-pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
+fn check_ciphertext_len(ct: &[u8]) -> Result<(), Error> {
     if ct.len() != CIPHERTEXT_BYTES {
         return Err(Error::Kem("X-Wing ciphertext must be 1120 bytes"));
     }
+    Ok(())
+}
+
+pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {
+    check_ciphertext_len(ct)?;
     let x = expand(sk)?;
     let (ct_m, ct_x) = ct.split_at(MLKEM_CT);
     let ss_m = mlkem::decapsulate(&x.dk, ct_m)?;
@@ -145,20 +154,21 @@ mod proofs {
 
     /// Decapsulation input checks never panic: any ciphertext length other than 1120 is a KEM error, and any
     /// peer length other than 32 is refused by the X25519 wrapper.
-    // Buffers are at most 2048 bytes; the bound keeps CBMC's allocation/compare unwinding finite (checked).
+    // The guards are proved as the plain functions decapsulate and x25519 call first: the earlier harness built a
+    // symbolic-length Vec and a StaticSecret (zeroize inline asm on drop) and did not finish within the 120-minute
+    // job limit (run 49690518745). Slices of a fixed buffer keep the length symbolic without an allocation loop.
     #[kani::proof]
-    #[kani::unwind(2050)]
-    #[kani::solver(cadical)]
     fn xwing_length_checks_do_not_panic() {
+        static BUF: [u8; 2048] = [0u8; 2048];
         let n: usize = kani::any();
         kani::assume(n <= 2048);
-        if n != CIPHERTEXT_BYTES {
-            let ct = vec![0u8; n];
-            assert!(matches!(decapsulate(&ct, &[0u8; 32]), Err(Error::Kem(_))));
-        }
+        let r = check_ciphertext_len(&BUF[..n]);
+        assert_eq!(r.is_ok(), n == CIPHERTEXT_BYTES);
+        assert!(matches!(r, Ok(()) | Err(Error::Kem(_))));
         let m: usize = kani::any();
-        kani::assume(m <= 64 && m != 32);
-        let sk = StaticSecret::from([1u8; 32]);
-        assert!(x25519(&sk, &vec![9u8; m]).is_err());
+        kani::assume(m <= 64);
+        let p = peer_point(&BUF[..m]);
+        assert_eq!(p.is_ok(), m == 32);
+        assert!(matches!(p, Ok(_) | Err(Error::Kem(_))));
     }
 }

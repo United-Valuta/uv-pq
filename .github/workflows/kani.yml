@@ -28,4 +28,6 @@ jobs:
       - run: cargo kani --features acvp-wrapper --harness stanza_binding_injective
       - run: cargo kani --features acvp-wrapper --harness xwing_combine_preimage_matches_draft
       - run: cargo kani --features acvp-wrapper --harness xwing_length_checks_do_not_panic
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
       - run: cargo kani --features acvp-wrapper --harness reader_is_panic_free_and_bounded
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
