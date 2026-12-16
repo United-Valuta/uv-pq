@@ -11,7 +11,7 @@ preview and not yet externally audited.
 | KANI-STREAM | proven | 2026-12-11 | Bounded model checking (Kani) proves that cut, reordered or extended encrypted streams are detected. |
 | PV-UVSM-PQR | proven | 2026-12-15 | A ProVerif model of the UVChat PQ ratchet confirms that confidentiality recovers after a compromise. It also showed one limit, which led to the authenticated designs below. |
 | PV-UVSM-SIGNED | proven | 2026-12-15 | A ProVerif model shows that, with post-quantum signatures on the ratchet, a UVChat conversation recovers both confidentiality and authenticity after a compromise, even if ML-KEM were broken. |
-| PV-UVSM-AUTH | designed | 2026-12-15 | Models for post-quantum authenticity with deniability are written; ProVerif has not yet finished them. |
+| PV-UVSM-AUTH | designed | 2026-12-16 | Models for post-quantum authenticity with deniability are written; ProVerif has not yet finished them. |
 | KYBERSLASH | tested | 2026-12-15 | Every build is scanned for division instructions in ML-KEM, the timing leak known as KyberSlash. None were found on x86 or ARM. |
 | CT-VALGRIND | tested | 2026-12-15 | Constant-time behaviour is checked in CI. On x86, every ML-DSA signing report matches the rejection steps of the standard. On ARM, five reports are still being analysed. |
 | REVOCATION | tested | 2026-12-15 | If an algorithm is ever broken, a signed revocation can turn it off in every verifier that checks it. The procedure is documented and will be rehearsed. |

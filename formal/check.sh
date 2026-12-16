@@ -7,8 +7,11 @@ run() { # lib scenario "expected results in query order"
   local t0=$SECONDS
   # Per-scenario limit (UVPQ_PV_TIMEOUT seconds, default 1200): a scenario that does not terminate is reported as
   # "timeout" (never as a pass) and the other scenarios still run.
-  out=$(timeout "${UVPQ_PV_TIMEOUT:-1200}" proverif -lib "$1" "$2.pv" | grep '^RESULT' || true)
+  full=$(timeout "${UVPQ_PV_TIMEOUT:-1200}" proverif -lib "$1" "$2.pv" 2>&1 || true)
+  out=$(echo "$full" | grep '^RESULT' || true)
   echo "== $2 ($((SECONDS - t0)) s)"; echo "${out:-no RESULT lines (timeout or error)}"
+  # Without a RESULT line show ProVerif's own last lines, so a parse or type error is visible in the CI log.
+  [ -n "$out" ] || echo "$full" | tail -n 6 | sed 's/^/  proverif: /'
   got=$(echo "$out" | sed -E 's/.* is (true|false)\.$/\1/; t; s/.*/other/' | xargs)
   if [ "$got" != "$3" ]; then echo "UNEXPECTED in $2: got '$got', wanted '$3'"; fail=1; fi
 }

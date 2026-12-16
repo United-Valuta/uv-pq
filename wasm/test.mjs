@@ -31,8 +31,9 @@ test('UV-PQ v1 vectors (made by TS) open and verify in WASM', () => {
   for (const e of V.envelopes) {
     const r = uv.open(hx(e.object), e.context, [hx(V.keys[e.open_with].secret_object)],
       { signers: [hx(V.keys.signer_mldsa65_ed25519.public_object)], requireSignature: 'signer' in e, allowV1: true });
-    assert.throws(() => uv.open(hx(e.object), e.context, [hx(V.keys[e.open_with].secret_object)],
-      { signers: [hx(V.keys.signer_mldsa65_ed25519.public_object)], requireSignature: 'signer' in e }), { code: 'VERSION' });
+    if (e.object.slice(8, 10) === '01') // a v1 envelope is refused unless asked (v2 opens either way)
+      assert.throws(() => uv.open(hx(e.object), e.context, [hx(V.keys[e.open_with].secret_object)],
+        { signers: [hx(V.keys.signer_mldsa65_ed25519.public_object)], requireSignature: 'signer' in e }), { code: 'VERSION' });
     assert.ok(eq(r.plaintext, hx(e.plaintext)), e.name);
     assert.throws(() => uv.open(hx(e.object), 'uv-test/wrong', [hx(V.keys[e.open_with].secret_object)]), { code: 'CONTEXT' });
   }

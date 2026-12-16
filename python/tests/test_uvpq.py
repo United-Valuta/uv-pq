@@ -59,9 +59,10 @@ class Library(unittest.TestCase):
         signer = hx(self.key("signer_mldsa65_ed25519")["public_object"])
         for e in V["envelopes"]:
             sk = hx(self.key(e["open_with"])["secret_object"])
-            with self.assertRaises(UvPqError) as v1:  # red team U1b: v1 is refused unless asked
-                self.uv.open(hx(e["object"]), e["context"], [sk], signers=[signer], require_signature="signer" in e)
-            self.assertEqual(v1.exception.code, "VERSION")
+            if e["object"][8:10] == "01":  # red team U1b: a v1 envelope is refused unless asked (v2 opens either way)
+                with self.assertRaises(UvPqError) as v1:
+                    self.uv.open(hx(e["object"]), e["context"], [sk], signers=[signer], require_signature="signer" in e)
+                self.assertEqual(v1.exception.code, "VERSION")
             r = self.uv.open(hx(e["object"]), e["context"], [sk], signers=[signer], require_signature="signer" in e, allow_v1=True)
             self.assertEqual(r.plaintext, hx(e["plaintext"]), e["name"])
             self.assertEqual(r.signer_kid is not None, "signer" in e)

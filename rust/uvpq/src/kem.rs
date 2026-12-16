@@ -61,11 +61,17 @@ fn x25519(sk: &StaticSecret, peer: &[u8]) -> Result<[u8; 32], Error> {
 
 /// The X-Wing combiner input (draft-connolly-cfrg-xwing-kem-11 §5.3): ss_M || ss_X || ct_X || pk_X || XWingLabel.
 /// Separate from the hash so its layout can be proved against the draft (Kani, formal/KANI.md).
-fn combine_preimage(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroizing<Vec<u8>> {
-    let mut v = Zeroizing::new(Vec::with_capacity(ss_m.len() + ss_x.len() + ct_x.len() + pk_x.len() + LABEL.len()));
+// The layout is a separate plain function so Kani can prove it: dropping a Zeroizing buffer runs zeroize's inline
+// asm optimization barrier, which Kani does not support (harness failed with InlineAsm since run 1ba6329).
+fn write_preimage(v: &mut Vec<u8>, ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) {
     for part in [ss_m, ss_x, ct_x, pk_x, &LABEL[..]] {
         v.extend_from_slice(part);
     }
+}
+
+fn combine_preimage(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut v = Zeroizing::new(Vec::with_capacity(ss_m.len() + ss_x.len() + ct_x.len() + pk_x.len() + LABEL.len()));
+    write_preimage(&mut v, ss_m, ss_x, ct_x, pk_x);
     v
 }
 
@@ -127,7 +133,8 @@ mod proofs {
     #[kani::solver(cadical)]
     fn xwing_combine_preimage_matches_draft() {
         let (a, b, c, d): ([u8; 32], [u8; 32], [u8; 32], [u8; 32]) = (kani::any(), kani::any(), kani::any(), kani::any());
-        let p = combine_preimage(&a, &b, &c, &d);
+        let mut p = Vec::with_capacity(134);
+        write_preimage(&mut p, &a, &b, &c, &d);
         assert_eq!(p.len(), 134);
         assert_eq!(&p[0..32], &a[..]);
         assert_eq!(&p[32..64], &b[..]);

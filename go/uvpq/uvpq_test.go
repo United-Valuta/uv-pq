@@ -88,8 +88,11 @@ func TestTSVectors(t *testing.T) {
 		if signed {
 			req = 1
 		}
-		if _, err := Open(hx(t, e["object"].(string)), e["context"].(string), [][]byte{sk}, [][]byte{signer}, req); code(err) != "VERSION" {
-			t.Fatalf("%s: v1 must be refused without OpenAllowV1: %v", e["name"], err)
+		_, err0 := Open(hx(t, e["object"].(string)), e["context"].(string), [][]byte{sk}, [][]byte{signer}, req)
+		if v1 := e["object"].(string)[8:10] == "01"; v1 && code(err0) != "VERSION" {
+			t.Fatalf("%s: v1 must be refused without OpenAllowV1: %v", e["name"], err0)
+		} else if !v1 && err0 != nil {
+			t.Fatalf("%s: v2 must open without OpenAllowV1: %v", e["name"], err0)
 		}
 		r, err := Open(hx(t, e["object"].(string)), e["context"].(string), [][]byte{sk}, [][]byte{signer}, req|OpenAllowV1)
 		if err != nil || !bytes.Equal(r.Plaintext, hx(t, e["plaintext"].(string))) || (r.SignerKid != nil) != signed {

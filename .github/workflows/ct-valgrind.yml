@@ -70,12 +70,11 @@ jobs:
       - name: Triage gate unit tests (allowed FIPS 204 sites vs findings)
         if: matrix.opt == '3' && matrix.backend == 'default'
         run: python3 -I test_triage_mldsa.py
-      - name: ML-DSA signing triage (informational until the 5 ARM contexts without line info are resolved; fails if valgrind produced no reports, e.g. the x86 VEX crash of run 49634667470)
+      - name: ML-DSA signing triage (gates; contexts without line info are located in the disassembly and allowed only at FIPS 204 norm-check branches; fails if valgrind produced no reports, e.g. the x86 VEX crash of run 49634667470)
         if: matrix.opt == '3' && matrix.backend == 'default'
-        continue-on-error: true
-        run: python3 -I triage-mldsa.py memcheck-libcrux-mldsa.txt --expect-contexts
-      - name: Locate ML-DSA findings without line info (disassembly around each address; valgrind loads the PIE at 0x108000)
-        if: matrix.opt == '3' && matrix.backend == 'default'
+        run: python3 -I triage-mldsa.py memcheck-libcrux-mldsa.txt --expect-contexts --locate target/release/uvpq-ct-valgrind
+      - name: Locate ML-DSA findings without line info (diagnostics; disassembly around each address; valgrind loads the PIE at 0x108000)
+        if: always() && matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true
         shell: bash
         run: |

@@ -23,5 +23,35 @@ class T(unittest.TestCase):
         text = block('Conditional jump or move depends on uninitialised value(s)', [SIGN.format(326), ' Uninitialised value was created by a client request', 'at 0x9: uvct_secret (memcheck_shim.c:5)', SIGN.format(999)])
         self.assertEqual(t.triage(text), (1, []))
 
+    # ARM opt-level 3 shapes from run 49666884613 (objdump windows, shortened).
+    NORM = """libcrux_ml_dsa::arithmetic::vector_infinity_norm_exceeds::<P>:
+/x/libcrux-ml-dsa-0.0.12/src/arithmetic.rs:33
+   4c3f0:	tbz	w10, #0, 4bdac <sign+0x5450>
+   4c3f4:	cbz	x9, 485a4 <sign+0x1c48>
+   4c400:	tbnz	w10, #0, 485a4 <sign+0x1c48>
+   4c404:	add	x0, sp, #0x18, lsl #12"""
+    HEADW = """libcrux_ml_dsa::ml_dsa_generic::ml_dsa_65::sign_internal::<P>:
+   4859c:	b	485b0 <sign+0x1c54>
+   485a0:	tbz	w10, #0, 4bd90 <sign+0x5434>
+   485a4:	ldr	x8, [sp, #296]"""
+    def test_classify_norm_branch(self):
+        self.assertEqual(t.classify(0x4c400, self.NORM), ('N', 'w10', {0x485a4}))
+    def test_classify_loop_head_needs_a_norm_target(self):
+        self.assertEqual(t.classify(0x485a0, self.HEADW)[:2], ('L?', 'w10'))
+    def test_non_branch_is_not_allowed(self):
+        self.assertEqual(t.classify(0x4c404, self.NORM)[0], None)
+    def test_locate_end_to_end(self):
+        wins = {0x4c400: self.NORM, 0x485a0: self.HEADW, 0x9000: self.HEADW.replace('485a0', '9000')}
+        orig = t.subprocess.run
+        class R:
+            def __init__(s, o): s.stdout = o
+        t.subprocess.run = lambda args, **k: R(wins[int(args[5].split('=')[1]) + 48])
+        try:
+            f = ['at 0x%X: sign_internal<P>' % (a + t.PIE_BASE) for a in (0x4c400, 0x485a0, 0x9000)]
+            self.assertEqual(t.locate(f, 'bin'), [f[2]])  # loop head without a norm branch into it stays a finding
+            self.assertEqual(t.locate(f[1:2], 'bin'), f[1:2])  # loop head alone: no norm target, stays a finding
+        finally:
+            t.subprocess.run = orig
+
 if __name__ == '__main__':
     unittest.main()
