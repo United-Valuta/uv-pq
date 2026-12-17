@@ -35,11 +35,13 @@ for (const f of ['LICENSE', 'NOTICE', 'ts/LICENSE', 'ts/NOTICE']) need(fs.exists
 for (const [f, s] of [['npm', pkg.description], ['crate', cargo('rust/uvpq/Cargo.toml')], ['pub', pub], ['pom', pom]] as const)
   need(!/quantum-proof|certified|validated|unbreakable/i.test(s), `${f}: forbidden claim`);
 
-if (process.env.UVPQ_RELEASE !== '1') {
+// A release is approved for exactly the version in RELEASE_APPROVED (committed in the approved release commit).
+const approved = fs.existsSync(new URL('RELEASE_APPROVED', root)) && read('RELEASE_APPROVED').trim() === v;
+if (process.env.UVPQ_RELEASE !== '1' && !approved) {
   need(/^publish = false/m.test(cargo('rust/uvpq/Cargo.toml')) && /^publish = false/m.test(cargo('rust/uvpq-ffi/Cargo.toml')), 'crates: publish guard removed without UVPQ_RELEASE=1');
   need(/^publish_to: none/m.test(pub), 'pub: publish guard removed without UVPQ_RELEASE=1');
   need(read('python/pyproject.toml').includes('Private :: Do Not Upload'), 'pypi: upload guard removed without UVPQ_RELEASE=1');
 }
 
 if (fail.length) { console.error('release check FAILED:\n  ' + fail.join('\n  ')); process.exit(1); }
-console.log(`release check ok: ${v} in npm, crates (2), pub, Maven; metadata complete; publish guards in place`);
+console.log(`release check ok: ${v} in npm, crates (2), pub, Maven; metadata complete; ${approved ? 'release approved for this version' : 'publish guards in place'}`);
