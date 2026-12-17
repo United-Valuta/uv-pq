@@ -1,0 +1,15 @@
+name: Feature or binding request
+description: A new capability, binding or integration
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: "UV-PQ composes standardised algorithms only. Requests for home-made primitives or parameter sets are declined (CONTRIBUTING.md)."
+  - type: textarea
+    id: problem
+    attributes: { label: What problem does it solve?, description: "Who needs it, and what do they do today?" }
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes: { label: Proposal, description: "API sketch, standards referenced (FIPS/RFC/draft), how it would be tested." }
+    validations: { required: true }

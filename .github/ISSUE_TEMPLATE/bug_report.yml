@@ -1,0 +1,25 @@
+name: Bug report
+description: Something does not work as documented (NOT for security vulnerabilities, see SECURITY.md)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security vulnerability?** Do not open a public issue. Email security@unitedvaluta.com (see SECURITY.md)."
+  - type: input
+    id: version
+    attributes: { label: Version or commit, placeholder: "0.1.0-preview.10 / abc1234" }
+    validations: { required: true }
+  - type: dropdown
+    id: binding
+    attributes:
+      label: Language / binding
+      options: [TypeScript, Rust, C ABI, Python, Go, Swift, Kotlin/Java, Dart, WebAssembly, other]
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes: { label: Steps to reproduce, description: "Minimal code, input and the exact error. No real keys." }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Expected vs actual }
+    validations: { required: true }

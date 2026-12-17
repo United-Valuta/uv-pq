@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/United-Valuta/uv-pq/blob/adoption-20261209/SECURITY.md
+    about: Email security@unitedvaluta.com. Please do not open a public issue for vulnerabilities.
+  - name: Break UV-PQ challenge
+    url: https://github.com/United-Valuta/uv-pq/blob/adoption-20261209/challenge/RULES.md
+    about: Rules, scope and safe harbour for the public challenge.
