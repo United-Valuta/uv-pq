@@ -85,6 +85,12 @@ UV-PQ: shared custody of keys that is post-quantum and checks every participant 
 
 ⭐ **Watch or star this repo to follow it.**
 
+### Beyond post-quantum
+
+We are already researching, analysing and modelling what may come after the post-quantum era: new attack classes
+(including AI-driven cryptanalysis), hybrids built on different mathematical foundations, and cryptographic agility,
+so systems can switch quickly when an assumption breaks.
+
 ## Status (honest)
 
 - **Preview `0.1.0-preview.10`.** The wire format is fixed by test vectors; the API may still change.
