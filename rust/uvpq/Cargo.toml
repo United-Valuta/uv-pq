@@ -10,8 +10,6 @@ readme = "../README.md"
 keywords = ["post-quantum", "ml-kem", "ml-dsa", "frodokem", "hybrid"]
 categories = ["cryptography"]
 rust-version = "1.85"
-# Release-ready, NOT published: flip to true only after the maintainers' release approval (RELEASE.md).
-publish = false
 
 [features]
 # NIST ACVTS demo wrapper (assurance-lab); not part of the library API.

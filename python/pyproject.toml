@@ -9,8 +9,7 @@ authors = [{ name = "United Valuta" }]
 keywords = ["post-quantum", "ml-kem", "ml-dsa", "slh-dsa", "hybrid", "encryption", "signatures"]
 requires-python = ">=3.9"
 dependencies = []
-# "Private :: Do Not Upload" blocks any upload; it is removed only in the release commit after release approval (RELEASE.md).
-classifiers = ["Private :: Do Not Upload", "Development Status :: 4 - Beta", "Topic :: Security :: Cryptography",
+classifiers = ["Development Status :: 4 - Beta", "Topic :: Security :: Cryptography",
                "Programming Language :: Python :: 3", "Operating System :: OS Independent"]
 
 [project.urls]

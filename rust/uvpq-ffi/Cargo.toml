@@ -10,8 +10,6 @@ readme = "../README.md"
 keywords = ["post-quantum", "ml-kem", "ml-dsa", "x-wing", "ffi"]
 categories = ["cryptography"]
 rust-version = "1.85"
-# Release-ready, NOT published: flip to true only after the maintainers' release approval (RELEASE.md).
-publish = false
 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]

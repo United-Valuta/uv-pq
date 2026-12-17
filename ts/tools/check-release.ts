@@ -38,6 +38,7 @@ for (const [f, s] of [['npm', pkg.description], ['crate', cargo('rust/uvpq/Cargo
 if (process.env.UVPQ_RELEASE !== '1') {
   need(/^publish = false/m.test(cargo('rust/uvpq/Cargo.toml')) && /^publish = false/m.test(cargo('rust/uvpq-ffi/Cargo.toml')), 'crates: publish guard removed without UVPQ_RELEASE=1');
   need(/^publish_to: none/m.test(pub), 'pub: publish guard removed without UVPQ_RELEASE=1');
+  need(read('python/pyproject.toml').includes('Private :: Do Not Upload'), 'pypi: upload guard removed without UVPQ_RELEASE=1');
 }
 
 if (fail.length) { console.error('release check FAILED:\n  ' + fail.join('\n  ')); process.exit(1); }
