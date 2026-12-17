@@ -1,0 +1,15 @@
+# pub.dev automated publishing (OIDC, no token). pub.dev only accepts it from a tag push, configured in the
+# package admin on pub.dev (repository United-Valuta/uv-pq, tag pattern dart-v{{version}}, environment release).
+# A tag is pushed only after release approval; the release environment needs a maintainer's approval as well.
+name: dart-publish
+on:
+  push:
+    tags: ['dart-v[0-9]+.[0-9]+.[0-9]+*']
+permissions: { contents: read }
+jobs:
+  publish:
+    permissions: { id-token: write }
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+    with:
+      environment: release
+      working-directory: dart/uvpq

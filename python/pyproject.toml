@@ -2,13 +2,25 @@
 name = "uvpq"
 version = "0.1.0rc10"
 description = "UV-PQ: hybrid post-quantum envelopes and signatures on NIST FIPS 203/204/205 (ctypes over the UV-PQ C ABI). Not yet externally audited."
-license = { text = "Apache-2.0 OR MIT" }
+license = "Apache-2.0 OR MIT"
+license-files = ["LICENSE", "LICENSE-MIT"]
+readme = "README.md"
+authors = [{ name = "United Valuta" }]
+keywords = ["post-quantum", "ml-kem", "ml-dsa", "slh-dsa", "hybrid", "encryption", "signatures"]
 requires-python = ">=3.9"
 dependencies = []
-classifiers = ["Private :: Do Not Upload"]
+# "Private :: Do Not Upload" blocks any upload; it is removed only in the release commit after release approval (RELEASE.md).
+classifiers = ["Private :: Do Not Upload", "Development Status :: 4 - Beta", "Topic :: Security :: Cryptography",
+               "Programming Language :: Python :: 3", "Operating System :: OS Independent"]
+
+[project.urls]
+Homepage = "https://unitedvaluta.com/postquantum"
+Repository = "https://github.com/United-Valuta/uv-pq"
+Issues = "https://github.com/United-Valuta/uv-pq/issues"
+Security = "https://github.com/United-Valuta/uv-pq/blob/adoption-20261209/SECURITY.md"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

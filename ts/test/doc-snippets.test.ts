@@ -1,4 +1,4 @@
-// Every ```ts block in the integration docs whose first line is `// tested: <name>` is run here, with `'uvpq'`
+// Every ```ts block in the integration docs whose first line is `// tested: <name>` is run here, with `'@united-valuta/uvpq'`
 // resolved to this source tree. If a snippet breaks, the docs are wrong: fix the docs, not this test.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ for (const rel of DOCS) {
     const [, name, body] = m;
     test(`${rel.replace('../../', '')}: ${name}`, async () => {
       const file = `${tmp}${name}.ts`;
-      writeFileSync(file, body!.replace(/from 'uvpq'/g, "from '../../src/index.ts'"));
+      writeFileSync(file, body!.replace(/from '(?:@united-valuta\/)?uvpq'/g, "from '../../src/index.ts'"));
       await import(pathToFileURL(file).href);
     });
   }

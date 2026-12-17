@@ -51,7 +51,7 @@ The IAM policy for the service needs only `kms:Encrypt` and `kms:Decrypt` on tha
 ```ts
 // tested: kms-custom-adapter
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import * as uv from 'uvpq';
+import * as uv from '@united-valuta/uvpq';
 
 // Example only: an in-memory AES-256-GCM key standing in for your KMS key.
 const kmsKey = randomBytes(32);

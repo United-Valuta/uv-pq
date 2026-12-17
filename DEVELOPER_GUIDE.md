@@ -295,7 +295,7 @@ For data that does not fit in memory (backups, archives, large objects) use the 
 writes the same v2 envelope as `seal` (SPEC §6.2), with memory bounded by about two 64 KiB chunks.
 
 ```ts
-import { sealFile, openFile } from 'uvpq';
+import { sealFile, openFile } from '@united-valuta/uvpq';
 await sealFile('mail.tar', 'mail.tar.uvpq', { context: 'uv-mail/backup', recipients: [offlinePk, drPk] });
 await openFile('mail.tar.uvpq', 'mail.tar', { context: 'uv-mail/backup', keys: [offlineSk] });
 ```

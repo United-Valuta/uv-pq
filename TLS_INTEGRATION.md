@@ -26,7 +26,7 @@ refuses a session whose suite is not in the list.
 ```ts
 // tested: tls-profile
 import { createServer } from 'node:tls';
-import * as uv from 'uvpq';
+import * as uv from '@united-valuta/uvpq';
 
 // Your certificate and key as usual; the profile sets protocol and groups and refuses to be weakened.
 const serverOptions = uv.pqTlsServerOptions('prefer', { /* key, cert, ALPNProtocols, ... */ });

@@ -37,7 +37,7 @@ No package-registry release yet; see [RELEASE.md](RELEASE.md).
 ## Example (TypeScript)
 
 ```ts
-import * as uv from 'uvpq';
+import * as uv from '@united-valuta/uvpq';
 
 const kem = uv.generateKemKeyForProfile(uv.Profile.LONG_LIVED);     // ML-KEM-1024 + P-384
 const signer = uv.generateSigKeyForProfile(uv.Profile.INTERACTIVE); // ML-DSA-65 + Ed25519

@@ -33,7 +33,7 @@ not run by UV-PQ.
 ```ts
 // tested: node-basics
 import { randomBytes } from 'node:crypto';
-import * as uv from 'uvpq';
+import * as uv from '@united-valuta/uvpq';
 
 // 1. keys (store the secret key protected, publish the public key)
 const kem = uv.generateKemKeyForProfile(uv.Profile.LONG_LIVED);    // ML-KEM-1024 + P-384

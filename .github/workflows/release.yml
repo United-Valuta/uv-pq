@@ -1,56 +1,15 @@
 # Copy to .github/workflows/release.yml in the public uv-pq repo (toward preview.10, 2026-12-09). RELEASE.md.
 # Default is a DRY RUN: builds every package, writes CycloneDX SBOMs, attests build provenance (Sigstore,
 # GitHub OIDC) and runs each registry's dry-run. Real publishing needs `publish: true` AND approval of the
-# protected `release` environment (required reviewer: a maintainer) AND the registry tokens as environment
-# secrets. Nothing publishes on push.
+# protected `release` environment (required reviewer: a maintainer). Registries authenticate this workflow by
+# OIDC trusted publishing (npm, PyPI, crates.io; pub.dev via dart-publish.yml on a tag): NO long-lived tokens.
+# Nothing publishes on push.
 name: release
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish to npm, crates.io, pub.dev and Maven Central (needs the maintainers' approval)
-        type: boolean
-        default: false
-permissions: { contents: read }
-jobs:
-  build:
-    name: Build packages, SBOMs, provenance (dry run)
-    runs-on: ubuntu-latest
-    permissions: { contents: read, id-token: write, attestations: write }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
-      - uses: dart-lang/setup-dart@v1
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - run: node ts/tools/check-release.ts
-      # npm
-      - run: npm ci && npm pack
-        working-directory: ts
-      - run: npx --yes @cyclonedx/cyclonedx-npm@4 --omit dev --output-file ../dist/uvpq-npm.cdx.json
-        working-directory: ts
-      # crates
-      - run: cargo install cargo-cyclonedx --locked
-      - run: cargo package -p uvpq --locked --allow-dirty && cargo cyclonedx --format json --spec-version 1.5
-        working-directory: rust
-      # pub
-      - run: dart pub get && dart pub publish --dry-run
-        working-directory: dart/uvpq
-      # Maven (jar, sources, javadoc, CycloneDX)
-      - run: mvn -B -q package
-        working-directory: jvm
-      - run: |
-          mkdir -p dist
-          cp ts/uvpq-*.tgz rust/target/package/*.crate jvm/target/*.jar dist/
-          cp rust/uvpq/*.cdx.json rust/uvpq-ffi/*.cdx.json jvm/target/bom.json dist/ 2>/dev/null || true
-          (cd dist && sha256sum * > SHA256SUMS)
-      - uses: actions/attest-build-provenance@v2
-        with: { subject-path: 'dist/*' }
-      - uses: actions/upload-artifact@v4
-        with: { name: uvpq-release, path: dist/ }
-  publish:
-    name: Publish (maintainer-approved only)
+    name: Publish (maintainer-approved only; OIDC trusted publishing)
     if: ${{ inputs.publish }}
     needs: build
     runs-on: ubuntu-latest
@@ -60,11 +19,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
-      - run: npm ci && npm publish --provenance --access public
+      # npm trusted publishing: the npm CLI exchanges the GitHub OIDC token itself (npm >= 11.5.1); provenance attached
+      - run: npm install -g npm@11 && npm ci && npm publish --provenance --access public
         working-directory: ts
-        env: { NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+      # PyPI trusted publisher (OIDC); configure the publisher on pypi.org first
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m pip install build==1.2.2 && python -m build
+        working-directory: python
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with: { packages-dir: python/dist }
+      # crates.io trusted publishing: short-lived token from the OIDC exchange, valid for this job only
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: crates
       - run: cargo publish -p uvpq --locked && cargo publish -p uvpq-ffi --locked
         working-directory: rust
-        env: { CARGO_REGISTRY_TOKEN: '${{ secrets.CRATES_TOKEN }}' }
-      # pub.dev (OIDC publishing) and Maven Central (namespace + signing key) are configured at release time;
-      # see RELEASE.md. The `publish = false` / `publish_to: none` guards must be removed in the release commit.
+        env: { CARGO_REGISTRY_TOKEN: '${{ steps.crates.outputs.token }}' }
+      # The `Private :: Do Not Upload` / `publish = false` / `publish_to: none` guards are removed only in the
+      # release commit after release approval (RELEASE.md). Maven Central is not part of this release.
