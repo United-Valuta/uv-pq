@@ -180,7 +180,12 @@ identity ML-KEM key and the encapsulator does the same back; both shared secrets
 Session state leaked, attacker active on every message. Q3 is false by design: nothing is accepted explicitly; a
 substituted ciphertext only produces a key the attacker cannot use, which Q1/Q2 capture.
 
-| Scenario | Attacker gets | Q1 secret | Q2 authentic | Q3 |
+**No result yet (2026-12-24).** None of these scenarios has terminated in ProVerif (20 min each, and about 1.5 h
+for the replicated ones), so the table below gives the DESIGN EXPECTATIONS, not results. They are not part of the
+gating `check.sh`; `research_check.sh` (workflow `formal-research`, manual and weekly) runs each query alone with a
+long limit, and only a printed ProVerif result counts.
+
+| Scenario | Attacker gets | Q1 secret (expected) | Q2 authentic (expected) | Q3 (expected) |
 |---|---|---|---|---|
 | `uvsm_pqrd_pq_broken` | state; ML-KEM broken (incl. identity KEM keys) | **true** | **true** | false |
 | `uvsm_pqrd_quantum` | state; X25519 broken (discrete log) | **true** | **true** | false |
@@ -203,6 +208,10 @@ Ed25519 + ML-DSA-65 identity (UVChat pins those since 66fc3d0c), and a long-term
 Key-compromise impersonation: scenario `uvsm_pqrd_kci` (Q2).
 
 ### Design proposal: PQ deniable asynchronous handshake (`uvsm_hs.pvl`, 2026-12-15, not in UVChat code)
+
+**Correction (2026-12-24).** Results for these models exist only since run 51462697147 (2026-12-24). Before that, a
+syntax error in `uvsm_hs.pvl` (`otherwise` in a standalone `reduc`) meant that no handshake model ever ran, so earlier
+tables and earlier green runs said nothing about the handshake or the deniable models. The error is fixed.
 
 The UVSM handshake is signed today (not deniable). Deployed PQ messaging handshakes keep mutual authentication on discrete log.
 Proposal, KEM-only: A encapsulates to B's identity ML-KEM key (implicit authentication of B) and B's one-time

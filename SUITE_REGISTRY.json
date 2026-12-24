@@ -1,0 +1,138 @@
+{
+  "registry": "uvpq-suites",
+  "formatVersion": 1,
+  "rule": "a changed algorithm or combiner gets a new suite id; ids are never reused",
+  "suites": [
+    {
+      "id": "0x0001",
+      "role": "kem",
+      "name": "UVPQ-KEM-XWING",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0002",
+      "role": "kem",
+      "name": "UVPQ-KEM-MLKEM1024-P384",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "cat5",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0003",
+      "role": "kem",
+      "name": "UVPQ-KEM-MLKEM1024",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "cnsa2",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0004",
+      "role": "kem",
+      "name": "UVPQ-KEM-FRODO1344-MLKEM1024-P384",
+      "implementations": [
+        "rust"
+      ],
+      "policies": []
+    },
+    {
+      "id": "0x0101",
+      "role": "sig",
+      "name": "UVPQ-SIG-MLDSA65-ED25519",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0102",
+      "role": "sig",
+      "name": "UVPQ-SIG-MLDSA87-ED25519",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "cat5",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0103",
+      "role": "sig",
+      "name": "UVPQ-SIG-SLHDSA128S-ED25519",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0104",
+      "role": "sig",
+      "name": "UVPQ-SIG-SLHDSA256S-ED25519",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "cat5",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0105",
+      "role": "sig",
+      "name": "UVPQ-SIG-MLDSA87",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "cnsa2",
+        "all"
+      ]
+    },
+    {
+      "id": "0x0201",
+      "role": "aead",
+      "name": "UVPQ-AEAD-AES256GCM-STREAM64K",
+      "implementations": [
+        "rust",
+        "typescript"
+      ],
+      "policies": [
+        "default",
+        "cat5",
+        "cnsa2",
+        "all"
+      ]
+    }
+  ]
+}

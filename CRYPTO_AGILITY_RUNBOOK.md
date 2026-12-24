@@ -82,3 +82,12 @@ Drill target: within 72 hours of a decision, no UV verifier accepts the drilled 
 5. Afterwards: rotate the root set to restore the suite (or keep it off), and record the measured times here.
 
 Not done yet: Rust, Dart and JVM ports of the statement check; distribution of statements to apps; and the first drill.
+
+## Servers that decapsulate attacker-chosen ciphertexts (2026-12-23)
+
+A decryption-failure oracle needs many failed decapsulations under ONE long-term key (Lund, USENIX Security 2026:
+about 2,950 queries for ML-KEM-768 in their setting). Where a server opens envelopes or KEM ciphertexts from
+untrusted senders with a long-term key: rotate that key on a schedule (steps 1-5 above, same suite), count failed
+opens (`NO_KEY` / `AUTH`) per sender and per key, and throttle or block a sender that exceeds a small budget. Prefer
+ephemeral or per-session KEM keys where the protocol allows it. These are deployment rules; the library does not
+rate-limit by itself.

@@ -38,6 +38,12 @@ jobs:
         # Throwaway keys generated inside the test only. No signing key is stored in CI: real releases are signed offline.
         run: node --test test/release-sign.test.ts
       - run: npm run build
+      - name: Release artefact has no verifier override (round 25 C-c; T-NOHOOK now also covers dist/)
+        # Deliberately broad pattern (any ForTest): a false hit fails closed and is fixed by renaming, not by narrowing.
+        run: |
+          node --test test/sidechannel.test.ts --test-name-pattern=T-NOHOOK
+          npm pack --silent && f=$(ls uvpq-*.tgz united-valuta-uvpq-*.tgz 2>/dev/null | head -1) && mkdir -p /tmp/pk && tar -xzf "$f" -C /tmp/pk
+          ! grep -rEl 'ForTest|pqVerifyImpl|setPqVerify' /tmp/pk/package
       - name: Fuzz (short)
         run: npm run fuzz
 

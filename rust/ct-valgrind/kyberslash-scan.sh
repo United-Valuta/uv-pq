@@ -4,8 +4,17 @@
 # disassemble the release binary and list every hardware divide inside ML-KEM / ML-DSA / FrodoKEM functions.
 # Usage: kyberslash-scan.sh <binary>. Exit 1 if any divide is found in an ML-KEM function (the KyberSlash
 # surface); divides elsewhere are printed for triage (division by a public constant is fine, by secret is not).
+# kyberslash-scan.sh <binary> --control: negative control (T-NODIV, block C); exit 0 only if the scan FINDS the
+# deliberate divide in uvpq_nodiv_control (so a broken objdump pattern cannot pass silently).
 set -euo pipefail
 bin="$1"
+if [ "${2:-}" = "--control" ]; then
+  n=$(objdump -d --no-show-raw-insn "$bin" | awk '/^[0-9a-f]+ <uvpq_nodiv_control>:$/ {p=1; next} /^[0-9a-f]+ <.*>:$/ {p=0}
+      p && /\t(div|idiv|divl|divq|idivl|idivq|udiv|sdiv)[ \t]/ {c++} END {print c+0}')
+  echo "divides found in the control function: $n"
+  [ "$n" -gt 0 ] || { echo "CONTROL FAILED: the scan did not find the deliberate divide"; exit 1; }
+  echo "control divide found, as required"; exit 0
+fi
 objdump -d --no-show-raw-insn --demangle "$bin" | awk '
   /^[0-9a-f]+ <.*>:$/ { fn=$0; next }
   /\t(div|idiv|divl|divq|idivl|idivq|udiv|sdiv)[ \t]/ {

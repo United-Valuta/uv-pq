@@ -83,6 +83,17 @@ export function sigSign(kp: { suite: number; secretKey: Uint8Array }, context: U
   return Buffer.concat([pqSig, edSig]);
 }
 
+export type PqVerify = (mp: Buffer, key: nc.KeyObject, context: Buffer, sig: Uint8Array) => boolean;
+const realPqVerify: PqVerify = (mp, key, context, sig) => nc.verify(null, mp, { key, context }, sig);
+/**
+ * Fault countermeasure (ePrint 2025/2029: one fault in ML-DSA verify can let a forgery pass): run the PQ check twice,
+ * independently; both runs must return exactly `true`. Does not cover a fault that hits both runs alike.
+ * A pure function of its arguments (round 25, C-c): there is NO global switch that could replace the verifier.
+ */
+export function pqVerifyTwice(verify: PqVerify, mp: Buffer, key: nc.KeyObject, context: Buffer, sig: Uint8Array): boolean {
+  return verify(mp, key, context, sig) === true && verify(mp, key, context, sig) === true;
+}
+
 export function sigVerify(suite: number, publicKey: Uint8Array, context: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   const p = params(suite);
   if (publicKey.length !== p.pqPublicKeyBytes + edKeyBytes(p)) return false;
@@ -92,7 +103,7 @@ export function sigVerify(suite: number, publicKey: Uint8Array, context: Uint8Ar
   let edOk = !p.ed25519; // pure PQ: no classical component to check
   try {
     const pq = rawPublic(p.pqOid, publicKey.subarray(0, p.pqPublicKeyBytes));
-    pqOk = nc.verify(null, mp, { key: pq, context: utf8(p.name) }, signature.subarray(0, p.pqSignatureBytes));
+    pqOk = pqVerifyTwice(realPqVerify, mp, pq, utf8(p.name), signature.subarray(0, p.pqSignatureBytes));
   } catch {
     pqOk = false;
   }

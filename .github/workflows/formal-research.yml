@@ -1,0 +1,24 @@
+# Copy to .github/workflows/formal-research.yml in the public uv-pq repo.
+# Non-gating: ProVerif models that have NOT yet terminated (UVSM deniable ratchet design proposal), one query per
+# process, long limit. Manual and weekly only, so a model without a result never marks a commit; README.md states
+# that these models have no result yet. The gating job is formal.yml.
+name: formal-research
+on:
+  workflow_dispatch:
+    inputs:
+      only: { description: 'scenario prefix, e.g. pqrd1_ (empty = all)', required: false, default: '' }
+  schedule: [{ cron: '17 3 * * 0' }]
+permissions: { contents: read }
+jobs:
+  deniable:
+    name: ProVerif UVSM deniable ratchet (no result yet, per query)
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with: { ocaml-compiler: 5 }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libgtk2.0-dev
+      - run: opam install -y proverif
+      - run: opam exec -- bash formal/research_check.sh
+        env: { UVPQ_PV_TIMEOUT: '19800', UVPQ_RESEARCH_ONLY: '${{ inputs.only }}' }

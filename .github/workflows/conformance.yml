@@ -3,7 +3,8 @@
 #   Crucible has no LICENSE file: it is cloned and built here at a pinned commit, never vendored.
 # - Wycheproof (C2SP, Apache-2.0) ML-KEM / ML-DSA vectors, and NIST ACVP vectors (usnistgov/ACVP-Server,
 #   no LICENSE file, NIST software notice in its README: clone-only, never vendored) for ML-KEM,
-#   ML-DSA and SLH-DSA (SHA2-128s/256s), both fetched at pinned commits.
+#   ML-DSA and SLH-DSA (SHA2-128s/256s), both fetched at pinned commits. ACVP runs against the Rust backends AND
+#   (job acvp-ts) against the TypeScript library's backend, node:crypto over OpenSSL.
 # - The FrodoKEM team's full known-answer test file for FrodoKEM-1344-SHAKE (microsoft/PQCrypto-LWEKE, MIT,
 #   salted ISO/IEC 18033-2 Amd 2 variant), all entries, against the FrodoKEM half of KEM suite 0x0004.
 #   Pinned commit, sparse clone of one file, never vendored.
@@ -127,6 +128,35 @@ jobs:
         run: |
           echo "NIST ACVP usnistgov/ACVP-Server@$ACVP_COMMIT (internalProjection.json per vector set)" | tee -a "$GITHUB_STEP_SUMMARY"
           "$GITHUB_WORKSPACE/rust/target/release/examples/acvp" "$RUNNER_TEMP/acvp/gen-val/json-files" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  acvp-ts:
+    name: NIST ACVP ML-KEM keyGen/decaps, ML-DSA keyGen/sigVer, SLH-DSA sigVer vs the TypeScript backend (node:crypto, OpenSSL >= 3.5)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Fetch the ACVP-Server vector sets at the pinned commit (sparse, not vendored)
+        run: |
+          git init -q "$RUNNER_TEMP/acvp"
+          cd "$RUNNER_TEMP/acvp"
+          git remote add origin https://github.com/usnistgov/ACVP-Server
+          git sparse-checkout set --no-cone $(for d in ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-DSA-keyGen-FIPS204 ML-DSA-sigVer-FIPS204 SLH-DSA-sigVer-FIPS205; do
+              echo "/gen-val/json-files/$d/internalProjection.json"; done)
+          git fetch -q --depth 1 --filter=blob:none origin "$ACVP_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$ACVP_COMMIT"
+      - name: Runner self-test (synthetic sets with one wrong expected value each must FAIL)
+        working-directory: ts
+        run: |
+          node tools/acvp-selftest.ts "$RUNNER_TEMP/selftest-bad" bad
+          if node tools/acvp-node.ts "$RUNNER_TEMP/selftest-bad"; then echo "runner accepted wrong expected values"; exit 1; fi
+      - name: Run vectors
+        working-directory: ts
+        run: |
+          echo "NIST ACVP usnistgov/ACVP-Server@$ACVP_COMMIT vs node:crypto" | tee -a "$GITHUB_STEP_SUMMARY"
+          node tools/acvp-node.ts "$RUNNER_TEMP/acvp/gen-val/json-files" | tee -a "$GITHUB_STEP_SUMMARY"
 
   frodokem-kat:
     name: FrodoKEM-1344-SHAKE official KAT (all entries) vs the KEM 0x0004 FrodoKEM component (RustCrypto frodo-kem 0.1.0)

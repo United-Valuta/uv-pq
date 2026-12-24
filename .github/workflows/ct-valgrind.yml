@@ -58,10 +58,12 @@ jobs:
         continue-on-error: true
         shell: bash
         run: valgrind --error-exitcode=1 --track-origins=yes ./target/release/uvpq-ct-valgrind mldsa 2>&1 | tee memcheck-mldsa.txt; exit ${PIPESTATUS[0]}
-      - name: KyberSlash-class scan - no hardware divide in ML-KEM functions (gates); ML-DSA/FrodoKEM divides listed for triage
-        if: matrix.opt == '3' && matrix.backend == 'default'
+      - name: KyberSlash-class scan (T-NODIV) - no hardware divide in ML-KEM functions (gates, every opt-level and target); ML-DSA/FrodoKEM divides listed for triage
         shell: bash
-        run: bash kyberslash-scan.sh ./target/release/uvpq-ct-valgrind
+        run: |
+          bash kyberslash-scan.sh ./target/release/uvpq-ct-valgrind --control
+          ./target/release/uvpq-ct-valgrind nodiv-control >/dev/null
+          bash kyberslash-scan.sh ./target/release/uvpq-ct-valgrind
       - name: Shipping ML-DSA-65/87 signing - libcrux (informational; FIPS 204 rejection-loop branches are expected, anything else is a finding)
         if: matrix.opt == '3' && matrix.backend == 'default'
         continue-on-error: true

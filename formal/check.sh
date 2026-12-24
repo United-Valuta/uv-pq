@@ -64,14 +64,9 @@ run uvsm_pqr_auth uvsm_pqra_quantum "true true true"
 run uvsm_pqr_auth uvsm_pqra_pq_broken_nosig "false false false"
 run uvsm_pqr_auth uvsm_pqra_all_broken "false false false"
 run uvsm_pqr_auth uvsm_pqra_identity_leaked "false false false"
-# Design proposal: UVSM PQR with implicit (deniable) authentication (static-ephemeral DH + KEM to identity keys);
-# attacker active everywhere, session state leaked. Q3 is false by design (no explicit acceptance).
-run uvsm_pqr_deniable uvsm_pqrd_pq_broken "true true false"
-run uvsm_pqr_deniable uvsm_pqrd_quantum "true true false"
-run uvsm_pqr_deniable uvsm_pqrd_pq_broken_no_static "false false false"
-run uvsm_pqr_deniable uvsm_pqrd_kci "false true false"
-run uvsm_pqr_deniable uvsm_pqrd_all_broken "false false false"
-run uvsm_pqr_deniable uvsm_pqrd_identity_leaked "false false false"
+# Design proposal: UVSM PQR with implicit (deniable) authentication. NOT gated here: none of its 12 scenarios (with or
+# without replication) has ever terminated (20 min each in public run 49951932279, ~1.5 h in run 49654499357), so
+# they have NO result yet. They run per query with a long limit in research_check.sh (workflow formal-research).
 # Design proposal: UVSM asynchronous handshake with PQ deniable authentication (KEM-only vs 2-member ring signature).
 # Q1 msg0 secret, Q2 B accepts msg0 only from A, Q3 B accepts msg2 only from A, Q4 A accepts msg1 only from B.
 run uvsm_hs uvsm_hs_kem_spec "true false true true"
@@ -80,12 +75,4 @@ run uvsm_hs uvsm_hs_kem_kci_b "false false true false"
 run uvsm_hs uvsm_hs_kem_pq_broken "false false false false"
 run uvsm_hs uvsm_hs_ring_spec "true true true true"
 run uvsm_hs uvsm_hs_ring_kci_b "true false true true"
-# Deniable ratchet, single session per role (no replication): the replicated scenarios above did not terminate
-# within ~1.5 h in run 49654499357. Same expectations; replay across sessions is not covered by these.
-run uvsm_pqr_deniable uvsm_pqrd1_pq_broken "true true false"
-run uvsm_pqr_deniable uvsm_pqrd1_quantum "true true false"
-run uvsm_pqr_deniable uvsm_pqrd1_pq_broken_no_static "false false false"
-run uvsm_pqr_deniable uvsm_pqrd1_kci "false true false"
-run uvsm_pqr_deniable uvsm_pqrd1_all_broken "false false false"
-run uvsm_pqr_deniable uvsm_pqrd1_identity_leaked "false false false"
 exit $fail

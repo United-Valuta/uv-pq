@@ -30,6 +30,9 @@ jobs:
       # npm
       - run: npm ci && npm pack && npm publish --dry-run --access public --tag latest
         working-directory: ts
+      - name: Packed npm artefact has no verifier override (fail closed)
+        working-directory: ts
+        run: mkdir -p /tmp/pk && tar -xzf "$(ls *.tgz | head -1)" -C /tmp/pk && ! grep -rEl 'ForTest|pqVerifyImpl|setPqVerify' /tmp/pk/package
       # PyPI
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }

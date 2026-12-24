@@ -23,8 +23,8 @@ reduc forall k: skey, r: bitstring; decM(k, ctM(pkM(k), r)) = ss(r).
 (* 2-member ring signature: valid if made by either member of the ring (pk1, pk2). *)
 fun spk(skey): pkey.
 fun rsign(skey, pkey, pkey, bitstring): bitstring.
-reduc forall k: skey, p2: pkey, m: bitstring; rver(spk(k), p2, m, rsign(k, spk(k), p2, m)) = true
-otherwise forall k: skey, p1: pkey, m: bitstring; rver(p1, spk(k), m, rsign(k, p1, spk(k), m)) = true.
+reduc forall k: skey, p2: pkey, m: bitstring; rver(spk(k), p2, m, rsign(k, spk(k), p2, m)) = true;
+forall k: skey, p1: pkey, m: bitstring; rver(p1, spk(k), m, rsign(k, p1, spk(k), m)) = true.
 
 fun kdf0(bitstring, bitstring, bitstring): bitstring.
 fun kdf1(bitstring, bitstring, bitstring): bitstring.
