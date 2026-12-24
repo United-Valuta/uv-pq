@@ -36,6 +36,7 @@ const cases: Case[] = [
   { name: 'equivocation', statement: hex(r1), signatures: s1.map(hex), state: { sequence: 1, statement: hex(r2) }, expect: 'equivocation' },
   { name: 'un-revoke (previous taken from state)', statement: hex(r3), signatures: [], state: { sequence: 2, statement: hex(r2) }, expect: 'un-revoke' },
   { name: 'state with sequence but no statement', statement: hex(r2), signatures: s2.map(hex), state: { sequence: 1 }, expect: 'state' },
+  { name: 'state statement sequence differs from state sequence (R29-2)', statement: hex(r2), signatures: s2.map(hex), state: { sequence: 1, statement: hex(r2) }, expect: 'state' },
   { name: 'root-set version mismatch', statement: hex(rV2), signatures: s1.map(hex), state: { sequence: 0 }, expect: 'version' },
   { name: 'more than 64 signatures', statement: hex(r1), signatures: Array(65).fill(hex(s1[0]!)), state: { sequence: 0 }, expect: 'size' },
   { name: 'statement over 16 KiB', statement: hex(Buffer.concat([r1, Buffer.alloc(16 * 1024 + 1 - r1.length, 0x20)])), signatures: s1.map(hex), state: { sequence: 0 }, expect: 'size' },

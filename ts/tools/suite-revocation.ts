@@ -123,6 +123,7 @@ export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array
   }
   if (state.sequence > 0 && !state.statement) fail('state has an accepted sequence but no statement');
   const previous = state.statement ? parseRevocation(state.statement) : undefined;
+  if (previous && previous.sequence !== state.sequence) fail('state has a statement whose sequence differs from the accepted sequence');
   if (previous) {
     for (const k of ['kem', 'sig', 'aead'] as const) {
       for (const s of previous[k]) if (!r[k].includes(s)) fail(`un-revoke of ${k} suite ${s} needs a root-set rotation`);

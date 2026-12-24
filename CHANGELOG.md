@@ -3,6 +3,13 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the one breaking API change marked below.
+- **Divide scan triage (2026-12-24).** On arm at opt-level s the KyberSlash-class scan found two `udiv` in core's
+  `Zip::new` over slice `Chunks`/`ChunksMut`, instantiated by RustCrypto ml-kem 0.3.4 (not the shipping libcrux
+  backend). The machine code divides the slice length by the chunk size (public lengths, zero-checked). That exact
+  constructor shape is now listed as a reviewed exception; every other divide in ML-KEM code still fails the gate.
+- **Lab round 29 LOWs (2026-12-24).** The verify-twice scan drops a holder on any write to it and clears all
+  caller-saved registers after each call (fail closed). Suite revocation refuses a stored statement whose sequence
+  differs from the stored sequence (23 vectors).
 - **Lab round 28 (2026-12-24).** The verify-twice scan counts an indirect call only when its target provably holds
   the backend address, with a second control (one backend call plus an unrelated indirect call must be rejected).
   `verifyRevocation`/`verify_revocation` take the previous statement from the stored state instead of an optional
@@ -11,7 +18,7 @@ unchanged; everything below is additive except the one breaking API change marke
   verified (design) / tested / assumed), suite revocation is tested, and the ECC section attributes each report to
   its source.
 - **Suite revocation in Rust (2026-12-24).** Port of the signed suite revocation (`release::verify_revocation`,
-  `apply_revocation`) with the same canonical bytes and rules as TypeScript; 22 cross-implementation vectors
+  `apply_revocation`) with the same canonical bytes and rules as TypeScript; 23 cross-implementation vectors
   (`vectors/uvpq-suite-revocation-vectors.json`) must give the same accept or refuse class in both.
 - **ECC exposure table (2026-12-24).** `VERIFICATION_BOUNDARY.md` lists, per suite, what remains if every elliptic
   curve falls. The reported AI-found weakness in elliptic curves is **unconfirmed**; no suite rests on a curve alone.

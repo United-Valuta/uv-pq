@@ -80,6 +80,8 @@ def split2(ops):
         if ch == ',' and depth == 0: return ops[:k].strip(), ops[k + 1:].strip()
     return None
 
+CALLER_SAVED = {'%rax', '%rcx', '%rdx', '%rsi', '%rdi', '%r8', '%r9', '%r10', '%r11'}
+
 def holds_backend(mn, src, comment, callee):
     """Does `mn src` produce the backend's address? lea of the backend symbol, or a load from a GOT slot holding it."""
     m = REF.search(comment or '')
@@ -97,16 +99,29 @@ def calls(body, callee):
         im = INSN.match(l)
         if not im: continue
         mn, ops, comment = im.group(1), im.group(2), im.group(3)
-        if mn.startswith(('call', 'jmp')) and ops.startswith('*'):
+        if mn.startswith('call'):
+            if ops.startswith('*'):
+                op = ops[1:]
+                if op in holders or holds_backend('mov', op, comment, callee): ri += 1
+                else: u += 1
+            holders -= CALLER_SAVED  # R29-1: the callee may clobber every caller-saved register
+            continue
+        if mn.startswith('jmp') and ops.startswith('*'):
             op = ops[1:]
             if op in holders or holds_backend('mov', op, comment, callee): ri += 1
             else: u += 1
-            holders.discard('%rax')  # the call's result clobbers rax
             continue
-        if mn.startswith(('mov', 'lea')) and (p := split2(ops)):
+        p = split2(ops)
+        if mn.startswith(('mov', 'lea')) and p and not mn.startswith(('movs', 'movz', 'movabs')):
             src, dst = p
-            if holds_backend(mn, src, comment, callee) or (mn.startswith('mov') and src in holders): holders.add(dst)
-            else: holders.discard(dst)
+            if holds_backend(mn, src, comment, callee) or (mn.startswith('mov') and src in holders): holders.add(dst); continue
+        # R29-1, fail closed: any other instruction that writes an operand drops it as a holder (AT&T: the last
+        # operand is the destination; pop/xchg/cmov/arith included). xchg writes both operands.
+        if p:
+            holders.discard(p[1].split(',')[-1].strip())
+            if mn.startswith('xchg'): holders.discard(p[0])
+        elif ops and not mn.startswith(('push', 'cmp', 'test', 'nop')):
+            holders.discard(ops.strip())
     return d, ri, u
 
 def ok(d, ri, u):

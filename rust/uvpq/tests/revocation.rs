@@ -20,7 +20,7 @@ fn cross_implementation_vectors_agree_with_typescript() {
     let root_set = h(&v["rootSet"]);
     let table: Vec<Vec<u8>> = v["signatures"].as_array().unwrap().iter().map(h).collect();
     let cases = v["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 22);
+    assert_eq!(cases.len(), 23);
     for k in cases {
         let name = k["name"].as_str().unwrap();
         let sigs: Vec<Vec<u8>> = k["signatures"].as_array().unwrap().iter().map(|i| table[i.as_u64().unwrap() as usize].clone()).collect();

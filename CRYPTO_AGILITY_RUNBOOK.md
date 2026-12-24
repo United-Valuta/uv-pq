@@ -82,7 +82,7 @@ Drill target: within 72 hours of a decision, no UV verifier accepts the drilled 
 5. Afterwards: rotate the root set to restore the suite (or keep it off), and record the measured times here.
 
 Rust port (2026-12-24): `uvpq::release::{parse_revocation, verify_revocation, apply_revocation}`, same canonical
-bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (22 cases, made and self-checked by
+bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (23 cases, made and self-checked by
 `ts/tools/gen-revocation-vectors.ts`) gives the same accept or refuse class in both (`rust/uvpq/tests/revocation.rs`).
 The Dart, Python, Go, Swift and JVM bindings call the Rust core, so the check is available to them through it once
 the FFI exposes it (not done). Not done yet: the FFI entry point, distribution of statements to apps, and the first

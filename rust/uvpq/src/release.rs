@@ -1569,6 +1569,9 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
         return fail(Exit::Chain, "state has an accepted sequence but no statement");
     }
     let previous = state.statement.as_deref().map(parse_revocation).transpose()?;
+    if previous.as_ref().is_some_and(|p| p.sequence != state.sequence) {
+        return fail(Exit::Chain, "state has a statement whose sequence differs from the accepted sequence");
+    }
     if let Some(p) = previous.as_ref() {
         for (kind, old, new) in [("kem", &p.kem, &r.kem), ("sig", &p.sig, &r.sig), ("aead", &p.aead, &r.aead)] {
             if let Some(s) = old.iter().find(|s| !new.contains(s)) {
