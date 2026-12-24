@@ -45,6 +45,7 @@ macro_rules! level {
                 Ok(s.as_slice().to_vec())
             }
 
+            #[inline(never)] // R27-1: a real call target, so the double verify is countable in the binary
             fn verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
                 let Ok(pk) = <[u8; $pk]>::try_from(pk) else { return false };
                 let Ok(sig) = <[u8; $sig]>::try_from(sig) else { return false };

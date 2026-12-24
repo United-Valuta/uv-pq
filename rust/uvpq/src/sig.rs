@@ -32,8 +32,22 @@ pub(crate) fn mldsa_sign<P: Level>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<V
     P::sign(xi.try_into().map_err(|_| Error::Key("ML-DSA seed length"))?, mp, ctx)
 }
 
+/// Every ML-DSA verification in UV-PQ (hybrid suites, pure-PQ suites, composite, verify-after-sign) goes through
+/// here. The check runs TWICE and both runs must say true: a single glitched comparison (fault injection, a bit flip
+/// in a register) then no longer turns a forgery into an accept. The second run gets its inputs through
+/// `black_box`, so the optimiser cannot merge the two calls into one. Same rule as `pqVerifyTwice` in ts/src/sig.ts.
+/// This is a fault-hardening measure, not a claim of fault resistance.
+#[inline(never)] // kept as a symbol so tools/verify_twice_scan.sh can count its calls (R27-1)
 pub(crate) fn mldsa_verify<P: Level>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-    P::verify(pk, mp, ctx, sig)
+    pq_verify_twice(P::verify, pk, mp, ctx, sig)
+}
+
+/// Pure: no global switch, no test hook. Tests pass their own `verify` to show both runs are needed.
+pub(crate) fn pq_verify_twice(verify: fn(&[u8], &[u8], &[u8], &[u8]) -> bool, pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    use core::hint::black_box;
+    let first = verify(pk, mp, ctx, sig);
+    let second = black_box(verify)(black_box(pk), black_box(mp), black_box(ctx), black_box(sig));
+    black_box(first) & black_box(second)
 }
 
 // SLH-DSA secret = SK.seed || SK.prf || PK.seed || PK.root (n bytes each). PK.root is
@@ -73,7 +87,14 @@ fn slh_sign<P: ParameterSet>(sec: &[u8], mp: &[u8], ctx: &[u8]) -> Result<Vec<u8
     Ok(Vec::from(&s))
 }
 
+/// SLH-DSA verification, also run twice (see `mldsa_verify`), as the TypeScript side does for every PQ suite.
+#[inline(never)] // R27-1, as mldsa_verify
 pub(crate) fn slh_verify<P: ParameterSet>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+    pq_verify_twice(slh_verify_once::<P>, pk, mp, ctx, sig)
+}
+
+#[inline(never)]
+fn slh_verify_once<P: ParameterSet>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     match (SlhVk::<P>::try_from(pk), SlhSig::<P>::try_from(sig)) {
         (Ok(vk), Ok(s)) => vk.try_verify_with_context(mp, ctx, &s).is_ok(),
         _ => false,
@@ -168,4 +189,29 @@ pub fn verify(suite: u16, public: &[u8], ctx: &[u8], msg: &[u8], sig: &[u8]) -> 
         Err(_) => false,
     };
     pq_ok & ed_ok
+}
+
+#[cfg(test)]
+mod verify_twice_tests {
+    use super::pq_verify_twice;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Each test has its own counter, so tests running in parallel do not share state.
+    static CALLS_A: AtomicUsize = AtomicUsize::new(0);
+    static CALLS_B: AtomicUsize = AtomicUsize::new(0);
+    static CALLS_C: AtomicUsize = AtomicUsize::new(0);
+
+    fn first_glitched(_: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> bool { CALLS_A.fetch_add(1, Ordering::SeqCst) == 0 }
+    fn second_glitched(_: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> bool { CALLS_B.fetch_add(1, Ordering::SeqCst) == 1 }
+    fn honest_accept(_: &[u8], _: &[u8], _: &[u8], _: &[u8]) -> bool { CALLS_C.fetch_add(1, Ordering::SeqCst); true }
+
+    #[test]
+    fn a_glitch_in_either_run_is_rejected_and_both_runs_happen() {
+        assert!(!pq_verify_twice(first_glitched, b"", b"", b"", b""));
+        assert_eq!(CALLS_A.load(Ordering::SeqCst), 2);
+        assert!(!pq_verify_twice(second_glitched, b"", b"", b"", b""));
+        assert_eq!(CALLS_B.load(Ordering::SeqCst), 2);
+        assert!(pq_verify_twice(honest_accept, b"", b"", b"", b""));
+        assert_eq!(CALLS_C.load(Ordering::SeqCst), 2);
+    }
 }

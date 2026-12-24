@@ -440,7 +440,7 @@ fn leak() {
 
 /// Negative control for kyberslash-scan.sh (T-NODIV, block C): a variable-time hardware divide that the scan's
 /// --control mode must find. Never called on secret data; its name keeps it out of the gating scan.
-#[no_mangle]
+#[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn uvpq_nodiv_control(a: u32, b: u32) -> u32 {
     std::hint::black_box(a) / std::hint::black_box(b).max(1)

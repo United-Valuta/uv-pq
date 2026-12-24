@@ -182,3 +182,57 @@ fn v1_refused_unless_explicitly_allowed() {
     o.allow_v1 = false;
     assert_eq!(open(&v2, &o).unwrap().version, ENVELOPE_V2);
 }
+
+// T-HEDGE-1, Rust counterpart of ts/test/sidechannel.test.ts (2026/1344, 2026/2567, arXiv 2612.08803).
+// Signing must be hedged: repeated signatures of one message under one key differ in the PQ part. Built-in negative
+// control: the Ed25519 half of a hybrid signature IS deterministic (RFC 8032), so the same check must see it repeat.
+#[test]
+fn t_hedge_1_repeated_signatures_differ_in_the_pq_part() {
+    use std::collections::HashSet;
+    for (suite, n) in [(SIG_MLDSA65_ED25519, 16), (SIG_MLDSA87_ED25519, 16), (SIG_MLDSA87, 16), (SIG_SLHDSA128S_ED25519, 3)] {
+        let p = uvpq::suites::sig_params(suite).unwrap();
+        let (sk, _pk) = uvpq::sig::generate(suite).unwrap();
+        let sigs: Vec<Vec<u8>> = (0..n).map(|_| uvpq::sig::sign(suite, &sk, b"thedge", b"m").unwrap()).collect();
+        let pq: HashSet<&[u8]> = sigs.iter().map(|s| &s[..p.pq_signature_bytes]).collect();
+        assert_eq!(pq.len(), n, "suite {suite:#06x}: {} repeated PQ signatures", n - pq.len());
+        if p.ed25519 {
+            let ed: HashSet<&[u8]> = sigs.iter().map(|s| &s[p.pq_signature_bytes..]).collect();
+            assert_eq!(ed.len(), 1, "control: the deterministic Ed25519 half must be seen as repeated");
+        }
+    }
+    // Composite ML-DSA-65 + Ed25519 (draft-ietf-lamps-pq-composite-sigs), same rule.
+    let (csk, _) = uvpq::composite::generate();
+    let cs: HashSet<Vec<u8>> = (0..16).map(|_| uvpq::composite::sign(&csk, b"m", b"thedge").unwrap()[..3309].to_vec()).collect();
+    assert_eq!(cs.len(), 16, "composite: repeated PQ signatures");
+}
+
+// T-VAS-SLH, Rust counterpart (SLasH-DSA, arXiv 2509.13048). verify-after-sign releases no SLH-DSA signature made
+// with a flipped SK.seed, PK.seed or PK.root; a flipped SK.prf only changes the randomiser and stays valid (harmless,
+// FIPS 205 section 9.2), asserted so the behaviour is known. Pure ML-DSA-87 (0x0105) is covered too.
+#[test]
+fn t_vas_slh_verify_after_sign_refuses_faulty_slh_and_pure_mldsa() {
+    for (suite, parts) in [(SIG_SLHDSA128S_ED25519, &["SK.seed", "PK.seed", "PK.root"][..]), (SIG_SLHDSA256S_ED25519, &["SK.seed"][..])] {
+        let p = uvpq::suites::sig_params(suite).unwrap();
+        let n = p.pq_secret_bytes / 4;
+        let at = |part: &str| match part { "SK.seed" => 0, "SK.prf" => n, "PK.seed" => 2 * n, _ => 3 * n };
+        let sk = generate_sig_key(suite).unwrap();
+        for part in parts {
+            let mut k = sk.key.to_vec();
+            k[at(part) + n - 1] ^= 1;
+            let bad = SecretKey { kind: sk.kind, suite, key: zeroize::Zeroizing::new(k), public_key: sk.public_key.clone() };
+            assert_eq!(code(sign(&bad, "tvas", b"m")), "BACKEND", "{suite:#06x} {part}");
+        }
+        if suite == SIG_SLHDSA128S_ED25519 {
+            let mut k = sk.key.to_vec();
+            k[at("SK.prf")] ^= 1;
+            let prf = SecretKey { kind: sk.kind, suite, key: zeroize::Zeroizing::new(k), public_key: sk.public_key.clone() };
+            let s = sign(&prf, "tvas", b"m").expect("SK.prf flip: still a valid signature");
+            assert!(verify(&sk.public_key, "tvas", b"m", &s, &Policy::default()).unwrap());
+        }
+    }
+    let md = generate_sig_key(SIG_MLDSA87).unwrap();
+    let mut k = md.key.to_vec();
+    k[0] ^= 1;
+    let bad = SecretKey { kind: md.kind, suite: SIG_MLDSA87, key: zeroize::Zeroizing::new(k), public_key: md.public_key.clone() };
+    assert_eq!(code(sign(&bad, "tvas", b"m")), "BACKEND");
+}

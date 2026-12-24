@@ -1,0 +1,142 @@
+{
+ "bin/uvpq-acvp-wrapper.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "composite.rs": {
+  "admit": 0,
+  "expect": 1,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 4
+ },
+ "encoding.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 3
+ },
+ "envelope.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 4
+ },
+ "frodo1344_mlkem1024_p384.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "kem.rs": {
+  "admit": 0,
+  "expect": 2,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "kem_suite.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "keys.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 1
+ },
+ "lib.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "mldsa_backend.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "mlkem1024.rs": {
+  "admit": 0,
+  "expect": 1,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "mlkem1024_p384.rs": {
+  "admit": 0,
+  "expect": 1,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "mlkem_backend.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "objects.rs": {
+  "admit": 0,
+  "expect": 5,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 2
+ },
+ "primitives.rs": {
+  "admit": 0,
+  "expect": 3,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "provenance.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 1
+ },
+ "release.rs": {
+  "admit": 0,
+  "expect": 7,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 17
+ },
+ "selftest.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "sig.rs": {
+  "admit": 0,
+  "expect": 1,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ },
+ "suites.rs": {
+  "admit": 0,
+  "expect": 0,
+  "panic": 0,
+  "unsafe": 0,
+  "unwrap": 0
+ }
+}

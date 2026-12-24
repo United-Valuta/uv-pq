@@ -40,12 +40,14 @@ test('quorum: one root, a duplicated root or an outsider root is not enough', ()
 
 test('anti-rollback, equivocation, idempotent replay, no silent un-revoke', () => {
   const r1 = verifyRevocation(set1, rev1, s1, { sequence: 0 });
-  const r2 = verifyRevocation(set1, rev2, s2, { sequence: 1, statement: rev1 }, r1);
+  const r2 = verifyRevocation(set1, rev2, s2, { sequence: 1, statement: rev1 });
   assert.deepEqual(applyRevocation(uv.DEFAULT_POLICY, r2).kem, [uv.KemSuite.MLKEM1024_P384]);
   assert.throws(() => verifyRevocation(set1, rev1, s1, { sequence: 2, statement: rev2 }), /rollback/);
   assert.throws(() => verifyRevocation(set1, rev1, s1, { sequence: 1, statement: rev2 }), /equivocation/);
   assert.equal(verifyRevocation(set1, rev1, s1, { sequence: 1, statement: rev1 }).sequence, 1);
-  assert.throws(() => verifyRevocation(set1, rev2, s2, { sequence: 1, statement: rev1 }, { ...r1, kem: [uv.KemSuite.MLKEM1024_P384] }), /un-revoke of kem suite/);
+  const rev3 = encodeRevocation({ rootSetVersion: 1, sequence: 3, issuedAtMs: t0 + 2, reason: 'drill', kem: [], sig: [uv.SigSuite.MLDSA65_ED25519], aead: [] });
+  assert.throws(() => verifyRevocation(set1, rev3, [], { sequence: 2, statement: rev2 }), /un-revoke of kem suite 1/);
+  assert.throws(() => verifyRevocation(set1, rev2, s2, { sequence: 1 }), /no statement/); // R28-2: cannot skip the check
 });
 
 test('strict statement: canonical bytes, known suites only, pinned root-set version', () => {

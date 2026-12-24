@@ -57,6 +57,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Verification-boundary gate (VERIFICATION_BOUNDARY.md) and its negative controls
+        run: python3 -I tools/test_boundary_gate.py && python3 -I tools/boundary_gate.py
       - name: Tests (IETF X-Wing vector, liboqs cross-check, UV-PQ v1 vectors, fuzz)
         working-directory: rust
         run: cargo test --release --workspace --locked

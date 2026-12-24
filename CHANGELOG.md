@@ -3,6 +3,36 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the one breaking API change marked below.
+- **Lab round 28 (2026-12-24).** The verify-twice scan counts an indirect call only when its target provably holds
+  the backend address, with a second control (one backend call plus an unrelated indirect call must be rejected).
+  `verifyRevocation`/`verify_revocation` take the previous statement from the stored state instead of an optional
+  argument that a caller could forget. More revocation vectors (root-set version, size limits, reason, empty and
+  unassigned ids). `VERIFICATION_BOUNDARY.md`: exactly four qualified labels (formally verified (code) / model
+  verified (design) / tested / assumed), suite revocation is tested, and the ECC section attributes each report to
+  its source.
+- **Suite revocation in Rust (2026-12-24).** Port of the signed suite revocation (`release::verify_revocation`,
+  `apply_revocation`) with the same canonical bytes and rules as TypeScript; 22 cross-implementation vectors
+  (`vectors/uvpq-suite-revocation-vectors.json`) must give the same accept or refuse class in both.
+- **ECC exposure table (2026-12-24).** `VERIFICATION_BOUNDARY.md` lists, per suite, what remains if every elliptic
+  curve falls. The reported AI-found weakness in elliptic curves is **unconfirmed**; no suite rests on a curve alone.
+- **Verification boundary (2026-12-24).** `VERIFICATION_BOUNDARY.md` labels each part of the Rust core as formally
+  verified (code, Kani within bounds), model verified (design, named model; code conformance only tested), tested, or
+  assumed (named third-party source). `tools/boundary_gate.py`
+  fails CI when production code in `rust/uvpq/src` gains an `unsafe`, `unwrap`, `expect`, `panic!`-family macro or
+  `admit`/`assume`; baseline 0 / 32 / 21 / 0 / 0, with negative controls in `tools/test_boundary_gate.py`.
+- **Rust fault tests (2026-12-24).** T-HEDGE-1 (repeated signatures differ in the PQ part, for 0x0101, 0x0102,
+  0x0105, 0x0103 and composite; the deterministic Ed25519 half is the negative control) and T-VAS-SLH (a flipped
+  SK.seed, PK.seed or PK.root is refused, SK.prf stays valid; pure ML-DSA-87 too), as in TypeScript.
+- **Double PQ verify in Rust (2026-12-24).** Every ML-DSA and SLH-DSA verification in the Rust core runs twice
+  (`pq_verify_twice`, the second run through `black_box`) and both must accept, as `pqVerifyTwice` already does in
+  TypeScript. A fault-hardening measure against a single glitched check, not a claim of fault resistance.
+- **Constant-time scan, correction (2026-12-24).** The T-NODIV negative control added on 2026-12-23
+  (`uvpq_nodiv_control` in rust/ct-valgrind) did not compile (edition 2024 needs `#[unsafe(no_mangle)]`), so the
+  KyberSlash-class scan results before this fix had no working control. Fixed; the control now runs first and is
+  found.
+- **Double verify checked in machine code (2026-12-24).** `tools/verify_twice_scan.py` reads the disassembled
+  release build and requires two backend-verify calls in every ML-DSA and SLH-DSA verify wrapper; a one-call control
+  function must be rejected first.
 - **Formal models, correction (2026-12-24).** A syntax error in `formal/uvsm_hs.pvl` meant the six handshake design
   models never ran; their results exist only since run 51462697147. The twelve deniable ratchet design models have no
   result yet (they do not terminate) and run outside the gating job, in `formal-research`. No query was changed.

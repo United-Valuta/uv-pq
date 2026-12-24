@@ -81,7 +81,12 @@ Drill target: within 72 hours of a decision, no UV verifier accepts the drilled 
 4. The drill passes when every lane reports within 72 hours.
 5. Afterwards: rotate the root set to restore the suite (or keep it off), and record the measured times here.
 
-Not done yet: Rust, Dart and JVM ports of the statement check; distribution of statements to apps; and the first drill.
+Rust port (2026-12-24): `uvpq::release::{parse_revocation, verify_revocation, apply_revocation}`, same canonical
+bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (22 cases, made and self-checked by
+`ts/tools/gen-revocation-vectors.ts`) gives the same accept or refuse class in both (`rust/uvpq/tests/revocation.rs`).
+The Dart, Python, Go, Swift and JVM bindings call the Rust core, so the check is available to them through it once
+the FFI exposes it (not done). Not done yet: the FFI entry point, distribution of statements to apps, and the first
+drill.
 
 ## Servers that decapsulate attacker-chosen ciphertexts (2026-12-23)
 

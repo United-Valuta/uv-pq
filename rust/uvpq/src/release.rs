@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use sha3::Sha3_512;
 
-use crate::objects::{decode_public_key, encode_public_key, parse_signature, verify, PublicKey};
+use crate::objects::{decode_public_key, encode_public_key, parse_signature, verify, PublicKey, SecretKey};
 use crate::suites::{Policy, KIND, SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519};
 
 pub const MANIFEST_CONTEXT: &str = "uv-release/manifest";
@@ -1424,5 +1424,170 @@ mod tests {
             assert!(parse_state(bad).is_none(), "{bad}");
         }
         assert_eq!(js_str("a\"b\\c\n\u{1}\u{e9}"), "\"a\\\"b\\\\c\\n\\u0001\u{e9}\"");
+    }
+}
+
+// ---- signed suite revocation (Rust port of ts/tools/suite-revocation.ts, frontrunner U2, 2026-12-24) ----------------
+//
+// Same statement, same rules, same canonical bytes as the TypeScript tool, so one signed statement switches a suite
+// off in every verifier. Cross-implementation vectors: vectors/uvpq-suite-revocation-vectors.json (made by the TS
+// tool, checked by tests/revocation.rs). Rules (fail closed): k distinct roots of the pinned set; sequence monotonic
+// (lower = rollback, same sequence with other bytes = equivocation, same bytes = idempotent replay); cumulative (no
+// silent un-revoke); known suite ids only, strictly ascending; at least one suite; statement <= 16 KiB, <= 64 sigs.
+
+pub const REVOCATION_CONTEXT: &str = "uv-release/suite-revocation";
+pub const REVOCATION_FORMAT: &str = "uv-suite-revocation/1";
+const REVOCATION_REASONS: [&str; 3] = ["break", "weakness", "drill"];
+const MAX_REVOCATION: usize = 16 * 1024;
+const MAX_REVOCATION_SIGS: usize = 64;
+/// Revocable ids: every id the suite registry knows, including reserved ones (revoking is always safe).
+const REVOCABLE_KEM: [u16; 4] = [0x0001, 0x0002, 0x0003, 0x0004];
+const REVOCABLE_SIG: [u16; 5] = [0x0101, 0x0102, 0x0103, 0x0104, 0x0105];
+const REVOCABLE_AEAD: [u16; 2] = [0x0201, 0x0202];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuiteRevocation {
+    pub root_set_version: u64,
+    pub sequence: u64,
+    pub issued_at_ms: u64,
+    pub reason: String,
+    pub kem: Vec<u16>,
+    pub sig: Vec<u16>,
+    pub aead: Vec<u16>,
+}
+
+/// What a verifier stores: the highest accepted sequence (0 = none) and the exact bytes accepted at it.
+#[derive(Clone, Debug, Default)]
+pub struct RevocationState {
+    pub sequence: u64,
+    pub statement: Option<Vec<u8>>,
+}
+
+fn suite_list(v: &[u64], known: &[u16], kind: &str) -> R<Vec<u16>> {
+    let mut out = Vec::with_capacity(v.len());
+    for &x in v {
+        let id = u16::try_from(x).ok().filter(|i| known.contains(i));
+        let Some(id) = id else { return fail(Exit::Chain, format!("unknown {kind} suite {x}")) };
+        if let Some(&last) = out.last() {
+            if id <= last {
+                return fail(Exit::Chain, format!("{kind} suites must be strictly ascending"));
+            }
+        }
+        out.push(id);
+    }
+    Ok(out)
+}
+
+/// Canonical encoding; identical bytes to `encodeRevocation` in TypeScript.
+pub fn encode_revocation(r: &SuiteRevocation) -> R<Vec<u8>> {
+    for (name, v) in [("rootSetVersion", r.root_set_version), ("sequence", r.sequence), ("issuedAtMs", r.issued_at_ms)] {
+        if v < 1 || v > MAX_SAFE {
+            return fail(Exit::Chain, format!("{name} must be a positive integer"));
+        }
+    }
+    if !REVOCATION_REASONS.contains(&r.reason.as_str()) {
+        return fail(Exit::Chain, "reason");
+    }
+    let w = |v: &[u16], known: &[u16], kind: &str| -> R<String> {
+        let l = suite_list(&v.iter().map(|&x| x as u64).collect::<Vec<_>>(), known, kind)?;
+        if l.len() > 64 {
+            return fail(Exit::Chain, format!("{kind} must be an array of at most 64 suite ids"));
+        }
+        Ok(l.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
+    };
+    let (kem, sig, aead) = (w(&r.kem, &REVOCABLE_KEM, "kem")?, w(&r.sig, &REVOCABLE_SIG, "sig")?, w(&r.aead, &REVOCABLE_AEAD, "aead")?);
+    if r.kem.len() + r.sig.len() + r.aead.len() == 0 {
+        return fail(Exit::Chain, "a revocation must list at least one suite");
+    }
+    Ok(format!(
+        "{{\"format\":\"{REVOCATION_FORMAT}\",\"rootSetVersion\":{},\"sequence\":{},\"issuedAtMs\":{},\"reason\":\"{}\",\"kem\":[{kem}],\"sig\":[{sig}],\"aead\":[{aead}]}}",
+        r.root_set_version, r.sequence, r.issued_at_ms, r.reason
+    )
+    .into_bytes())
+}
+
+/// Strict parse: only the canonical bytes of a valid statement are accepted.
+pub fn parse_revocation(bytes: &[u8]) -> R<SuiteRevocation> {
+    if bytes.len() > MAX_REVOCATION {
+        return fail(Exit::Chain, "statement too large");
+    }
+    let mut c = Canon::new(bytes, Exit::Chain, "revocation");
+    c.lit(&format!("{{\"format\":\"{REVOCATION_FORMAT}\",\"rootSetVersion\":"))?;
+    let root_set_version = c.uint()?;
+    c.lit(",\"sequence\":")?;
+    let sequence = c.uint()?;
+    c.lit(",\"issuedAtMs\":")?;
+    let issued_at_ms = c.uint()?;
+    c.lit(",\"reason\":")?;
+    let reason = c.string()?.to_string();
+    c.lit(",\"kem\":")?;
+    let kem = c.list(64, |c| c.uint())?;
+    c.lit(",\"sig\":")?;
+    let sig = c.list(64, |c| c.uint())?;
+    c.lit(",\"aead\":")?;
+    let aead = c.list(64, |c| c.uint())?;
+    c.lit("}")?;
+    c.end()?;
+    let r = SuiteRevocation {
+        root_set_version, sequence, issued_at_ms, reason,
+        kem: suite_list(&kem, &REVOCABLE_KEM, "kem")?,
+        sig: suite_list(&sig, &REVOCABLE_SIG, "sig")?,
+        aead: suite_list(&aead, &REVOCABLE_AEAD, "aead")?,
+    };
+    if encode_revocation(&r)? != bytes {
+        return fail(Exit::Chain, "statement is not canonical");
+    }
+    Ok(r)
+}
+
+/// One root's signature over a statement (offline ceremony; k are needed). For tests and tooling.
+pub fn sign_revocation(root: &SecretKey, statement: &[u8]) -> R<Vec<u8>> {
+    parse_revocation(statement)?;
+    crate::objects::sign(root, REVOCATION_CONTEXT, statement)
+        .map_err(|e| ReleaseError { exit: Exit::Chain, message: format!("sign: {e}") })
+}
+
+/// Verifies a revocation against the pinned root set and the stored state. The caller stores
+/// { sequence, statement } before applying the result. The no-un-revoke check uses `state.statement` (Lab R28-2: no
+/// optional parameter a caller can forget); a state with a sequence but no statement is refused.
+pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8>], state: &RevocationState) -> R<SuiteRevocation> {
+    if signatures.len() > MAX_REVOCATION_SIGS {
+        return fail(Exit::Chain, "too many signatures");
+    }
+    let set = parse_root_set(root_set)?;
+    let r = parse_revocation(statement)?;
+    if r.root_set_version != set.version {
+        return fail(Exit::Chain, format!("statement is for root set {}, pinned is {}", r.root_set_version, set.version));
+    }
+    if r.sequence < state.sequence {
+        return fail(Exit::Rollback, format!("rollback: sequence {} < accepted {}", r.sequence, state.sequence));
+    }
+    if r.sequence == state.sequence && state.statement.as_deref() != Some(statement) {
+        return fail(Exit::Replay, format!("equivocation: a different statement with accepted sequence {}", r.sequence));
+    }
+    if state.sequence > 0 && state.statement.is_none() {
+        return fail(Exit::Chain, "state has an accepted sequence but no statement");
+    }
+    let previous = state.statement.as_deref().map(parse_revocation).transpose()?;
+    if let Some(p) = previous.as_ref() {
+        for (kind, old, new) in [("kem", &p.kem, &r.kem), ("sig", &p.sig, &r.sig), ("aead", &p.aead, &r.aead)] {
+            if let Some(s) = old.iter().find(|s| !new.contains(s)) {
+                return fail(Exit::Chain, format!("un-revoke of {kind} suite {s} needs a root-set rotation"));
+            }
+        }
+    }
+    let got = count_quorum(&set, REVOCATION_CONTEXT, statement, signatures);
+    if (got as u64) < set.k {
+        return fail(Exit::Quorum, format!("quorum: {got} of required {} root signatures", set.k));
+    }
+    Ok(r)
+}
+
+/// Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed).
+pub fn apply_revocation(policy: &Policy, r: &SuiteRevocation) -> Policy {
+    Policy {
+        kem: policy.kem.iter().copied().filter(|s| !r.kem.contains(s)).collect(),
+        sig: policy.sig.iter().copied().filter(|s| !r.sig.contains(s)).collect(),
+        aead: policy.aead.iter().copied().filter(|s| !r.aead.contains(s)).collect(),
     }
 }

@@ -109,8 +109,10 @@ export interface RevocationState {
 /**
  * Verifies a revocation against the pinned root set and the verifier's stored state. Returns the parsed revocation;
  * the caller stores { sequence, statement } before applying it. Same sequence + same bytes = idempotent replay.
+ * The no-un-revoke check uses the statement in `state` (Lab R28-2: no optional parameter that a caller can forget);
+ * a state with a sequence but no statement is refused.
  */
-export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState, previous?: SuiteRevocation): SuiteRevocation {
+export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState): SuiteRevocation {
   if (signatures.length > MAX_SIGS) fail('too many signatures');
   const set = parseRootSet(rootSetBytes);
   const r = parseRevocation(statement);
@@ -119,6 +121,8 @@ export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array
   if (r.sequence === state.sequence && !(state.statement && state.statement.equals(Buffer.from(statement)))) {
     fail(`equivocation: a different statement with accepted sequence ${r.sequence}`);
   }
+  if (state.sequence > 0 && !state.statement) fail('state has an accepted sequence but no statement');
+  const previous = state.statement ? parseRevocation(state.statement) : undefined;
   if (previous) {
     for (const k of ['kem', 'sig', 'aead'] as const) {
       for (const s of previous[k]) if (!r[k].includes(s)) fail(`un-revoke of ${k} suite ${s} needs a root-set rotation`);
