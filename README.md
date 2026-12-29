@@ -75,21 +75,7 @@ opened = uv.open(env, "acme/invoices", [kem.secret], signers=[signer.public], re
 
 Go, Swift, C, Kotlin/Java, Dart and browser: [docs/INTEGRATE.md](docs/INTEGRATE.md) (every snippet there is run in CI).
 
-## Coming next: PQ-NEXT
-
-### Keys that no one holds alone
-
-What if a secret key never existed in one place, not even for a moment, and stayed safe even when some of the people
-guarding it lie, disappear or get hacked? That is the question behind PQ-NEXT, our next research track on top of
-UV-PQ: shared custody of keys that is post-quantum and checks every participant instead of trusting them.
-
-⭐ **Watch or star this repo to follow it.**
-
-### Beyond post-quantum
-
-We are already researching, analysing and modelling what may come after the post-quantum era: new attack classes
-(including AI-driven cryptanalysis), hybrids built on different mathematical foundations, and cryptographic agility,
-so systems can switch quickly when an assumption breaks.
+Further research into next-generation designs is ongoing.
 
 ## Status (honest)
 
