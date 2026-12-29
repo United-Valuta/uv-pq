@@ -93,7 +93,7 @@ fuzz_target!(|data: &[u8]| {
         let km_free: Free = find(km, OSSL_FUNC_KEYMGMT_FREE);
         let km_set: SetParams = find(km, OSSL_FUNC_KEYMGMT_SET_PARAMS);
         let gen_init: GenInit = find(km, OSSL_FUNC_KEYMGMT_GEN_INIT);
-        let gen: Gen = find(km, OSSL_FUNC_KEYMGMT_GEN);
+        let key_gen: Gen = find(km, OSSL_FUNC_KEYMGMT_GEN);
         let gen_cleanup: Free = find(km, OSSL_FUNC_KEYMGMT_GEN_CLEANUP);
         let newctx: New = find(kem, OSSL_FUNC_KEM_NEWCTX);
         let freectx: Free = find(kem, OSSL_FUNC_KEM_FREECTX);
@@ -129,7 +129,7 @@ fuzz_target!(|data: &[u8]| {
 
         // client side: an honest key pair, the server share from the fuzzer
         let g = gen_init(provctx, OSSL_KEYMGMT_SELECT_PRIVATE_KEY | OSSL_KEYMGMT_SELECT_PUBLIC_KEY, ptr::null());
-        let client_key = gen(g, ptr::null(), ptr::null_mut());
+        let client_key = key_gen(g, ptr::null(), ptr::null_mut());
         gen_cleanup(g);
         assert!(!client_key.is_null());
         let ctx = newctx(provctx);
