@@ -3,6 +3,109 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the one breaking API change marked below.
+- **Internal pre-audit fixes (2026-12-29; internal review, no audit).** Three findings from an internal
+  three-reviewer pass, each with a regression test in Rust and TypeScript:
+  - release verifier: the state file now also pins `rootSetSha256`; a different root set under an already-seen
+    version (a fork signed by the same old quorum) is refused with exit 11. Older state files adopt the digest on
+    first use. The state file gains one optional field; `uv-release-state/1` files without it still read.
+  - envelope `rewrap`: a stanza already present under a kid that is being added (for example one spliced in from
+    another envelope) is dropped and the added key is wrapped fresh, so the new recipient can always open.
+  - streaming envelope: the KEM ciphertext bound was 4,096 bytes, which refused suite `0x0004` (23,361 bytes);
+    the bound is now the largest KEM ciphertext. New round-trip test for `0x0004` streaming.
+  - **API (TypeScript):** `MAX_DECAP_ATTEMPTS` (8). `open`/`rewrap` try at most 8 stanzas that match the given keys;
+    beyond that they fail `AUTH` (an injected envelope could otherwise force up to 1,024 decapsulations). Rust:
+    `envelope::MAX_DECAP_ATTEMPTS` (8), same rule; written, its test not yet built or run.
+  - C ABI: on error no output is written; calls with two outputs check both pointers first (B-L4). JNI: no exception
+    is thrown on top of a pending one (B-L3). Written; not yet built or run.
+- **Boundary hardening from the internal assurance pass (2026-12-29; written, Rust build and fuzzing pending).**
+  PKCS #11 token and OpenSSL provider: every exported entry point runs inside a catch_unwind guard (a panic returns
+  the call's failure value instead of aborting the host process). New fuzz targets: `tls_hybrid_shares`, `ffi_entry`,
+  `pkcs11_sequence`, `ossl_provider_kem`. PKCS #11: CKA_PRIVATE is FALSE and TRUE is refused (no login to enforce
+  it); attribute values zeroized; the handle counter skips live handles after a 32-bit wrap; bad C_Sign/C_Verify
+  arguments end the operation. X25519 secret copies wiped in tls_hybrid. C ABI: input lengths bounded by isize::MAX.
+  The negative-control provider build refuses to load without `UVPQ_ALLOW_NEGATIVE_CONTROL=1`. Conformance: the
+  ACVP run on the shipping libcrux ML-DSA path is a CI step.
+  - **API (Rust):** `uvpq_pkcs11::caught_panics()` and `uvpq_ossl_provider::caught_panics()`.
+- **More assurance-pass fixes (2026-12-29).**
+  - TypeScript: the X25519 all-zero check no longer exits early.
+  - Python, PHP and Ruby: the native shared-secret buffers are wiped after use.
+  - ct-valgrind covers P-256 ECDH.
+  - The zeroize gate covers the C ABI, PKCS #11 and provider crates.
+  - The boundary crates (C ABI, PKCS #11, provider) refuse to compile with panic = "abort" outside fuzzing; the C ABI
+    crate also exempts wasm32, where abort is the target default.
+  - A heap zeroization test for the C ABI crate (raw KEM seeds and secret key objects across the ABI, buffers released
+    with `uvpq_buf_free`, positive control). Written; first run pending.
+  - The same heap check for the PKCS #11 module (seeds and ML-KEM shared secret; sign, verify, decapsulate, attribute
+    read-back, destroy, finalize; positive control). Written; first run pending.
+  - The same heap check for the OpenSSL provider (per TLS group: client secret and shared secret; keygen and
+    encapsulation under a quarantine, decapsulation and key free armed; positive controls). Written; first run pending.
+- **CBOM framework mapping and EU profile (2026-12-27).** `ts/tools/cbom.ts` adds per-algorithm properties from four
+  primary documents read that day: NL PQC Migration Handbook (quantum weakness score, Table 4.2 level), EU PQC
+  roadmap milestones, ECCG Agreed Cryptographic Mechanisms v3.0 status, NIST IR 8547 final (wording corrected for
+  112-bit symmetric and SHA-1). New `docs/EU_PROFILE.md` maps every suite and the three ACM v3 TLS hybrid groups;
+  finding: `0x0103` (SLH-DSA-128s) is not agreed under ACM v3 (levels 3 and 5 only). JVM module built with Maven
+  3.9.16 (multi-release jar verified).
+- **API: EU strict policy in the bindings (2026-12-27).** Python `verify_eu_strict` / `open(eu_strict=True)`, .NET
+  `VerifyEuStrict` / `Open(euStrict: true)`, PHP `verifyEuStrict` / `open(euStrict: true)`, Ruby `verify_eu_strict` /
+  `open(eu_strict: true)`, Go `VerifyEuStrict` / `OpenEuStrict`, Swift `verifyEuStrict` / `open(euStrict:)`. Tested
+  locally on Windows: Python 9/9, .NET 9/9, PHP 8/8, Ruby 8/8. Go and Swift not compiled here (no toolchain).
+- **API: EU strict policy in the C ABI (2026-12-27).** `uvpq_verify_eu_strict` and the `uvpq_open` flag
+  `UVPQ_OPEN_EU_STRICT` (8), declared in both `uvpq.h` copies; unknown flag bits stay refused. Test
+  `eu_strict_through_the_abi`. Default verify and open unchanged.
+- **uvpq-scan framework fields (2026-12-27).** `ts/tools/scan.ts` adds `frameworks` (NL handbook score and level,
+  EU roadmap milestone, ECCG ACM v3 status) for the negotiated key exchange, from the same functions as the CBOM;
+  the CBOM's X-Wing / MLKEM1024-P384 `eccgAcm3` text now carries the combiner reading. Offline test, no network.
+- **API: opt-in EU strict policy (2026-12-27).** `Policy::eu_strict()` (Rust) and `EU_STRICT_POLICY` (TypeScript):
+  hybrid suites whose components ECCG ACM v3.0 lists; refuses `0x0103` (SLH-DSA-128s) and the standalone
+  `0x0003`/`0x0105` with `POLICY`. Default policy unchanged. `SUITE_REGISTRY.json` gains the `eu-strict` membership.
+  API snapshot: `api/ts-surface.txt` adds `EU_STRICT_POLICY`; `api/c-abi.txt` now also lists `uvpq_lms_verify_hss`
+  (added 2026-12-27, snapshot had not been refreshed).
+- **KEM combiners against ECCG ACM v3 section 3.9 (2026-12-27).** `docs/EU_PROFILE.md` checks the `0x0001`,
+  `0x0002` and `0x0004` combiners against ACM v3 section 3.9, SP 800-227 sections 4.6.2/4.6.3 and SP 800-56C Rev. 2
+  section 4.1 (primary documents). All three have the one-step shape (SHA3-256 over both secrets and fixed-length
+  context), but none has the SP 800-56C counter prefix, so byte-for-byte conformance is not claimed. No code change.
+- **Composite X.509 (2026-12-27).** `uvpq-pki::x509` also checks certificates signed with id-MLDSA65-Ed25519-SHA512
+  (RFC 10073; both components must verify) through `uvpq::composite`, and adds `verify_self_signed_end_entity` for
+  self-signed certificates that are not a CA. Tested against the RFC 10073 Appendix E example certificate. Other
+  composites (ECDSA, RSA, Ed448) are refused as unsupported.
+- **HSS/LMS verification in C and Java (2026-12-27).** New optional Rust feature `lms` in `uvpq-ffi`:
+  `uvpq_lms_verify_hss` (C ABI, declared in `uvpq.h`) and the JNI entry behind `UvPq.lmsVerifyHss`; the Java
+  provider registers `KeyFactory`/`Signature` `HSS/LMS` (verification only). Same limits as `uvpq-pki`: H5/H10 only.
+  Tested against RFC 8554 Appendix F in Rust (C ABI) and Java, cross-checked with the JDK's own HSS/LMS verifier.
+  The default build (no `lms`) is unchanged.
+- **JCA/JCE provider for Java (2026-12-27, preview).** `com.unitedvaluta.pq.jca.UvPqProvider` ("UVPQ") over the
+  JNI binding: KeyPairGenerator, KeyFactory, `javax.crypto.KEM` (Java 21+, X-Wing and MLKEM1024-P384) and Signature
+  (the three UVPQ-SIG suites, context required). X-Wing keys as X.509/PKCS#8 with id-XWing
+  (draft-connolly-cfrg-xwing-kem-11); other suites keep raw / UV-PQ object encodings and get no invented OID.
+  Multi-release jar configured (KEM in `src/main/java21`), not yet built with Maven. `UvPqProviderTest`: 102 checks
+  green with JDK 21 on Windows.
+- **New crate `uvpq-pki` (2026-12-27, verification only, `publish = false`).** `lms::verify_lms` / `verify_hss`
+  (RFC 8554, for firmware signatures) through the pinned `lms-signature 0.1.0-rc.2`: LM_SHA256_M32_H5 and H10 with
+  every LM-OTS W; H15/H20/H25 and the SP 800-208 sets are refused as unsupported (the crate cannot build them yet).
+  `x509::verify_issued_by` / `verify_self_signed`: ML-DSA-65/87 certificate signatures (RFC 9881, pure ML-DSA,
+  empty context) through the uvpq libcrux backend, with strict DER, matching algorithm fields, issuer name and
+  CA checks. No validity dates, path validation or revocation: left to the caller. Tested against RFC 8554
+  Appendix F and RFC 9881 Appendix C.3. No signing, no XMSS (only pre-release crates exist).
+- **Zeroization audit (2026-12-27).** `encapsulate_derand` in `kem` (X-Wing), `mlkem1024`, `mlkem1024_p384` and
+  `frodo1344_mlkem1024_p384` now return the shared secret as `Zeroizing<[u8; 32]>` instead of copying it out of the
+  wrapper into a bare array (which could leave unwiped copies on the stack). Source-compatible for callers that index
+  or compare by slice. New `tests/secret_types.rs` fails to compile if `SecretKey`, `Keyring`, `Opened` or an ML-KEM
+  `DecapKey` ever gains `Clone` or `Debug` (checked: the same test refuses `PublicKey`, which has both).
+- **Timing and Python binding, local run (2026-12-27).** `examples/ct_check.rs` classes 1-13 on Windows x86_64
+  (n = 3000): all |t| < 10; classes 11-13 ran for the first time. Python binding: 8/8 tests against the freshly built
+  `uvpq_ffi.dll`; also .NET 8 9/9, .NET Framework 4.8 9/9, PHP 8.4 8/8, Ruby 3.4 8 runs / 106 assertions.
+- **Property tests (2026-12-27).** `tests/properties.rs` (Rust API, all KEM and signature suites) and
+  `uvpq-ffi/tests/properties.rs` (C ABI, including NULL pointers and wrong lengths); reproducible generator, no
+  new dependency. Green locally on Windows.
+- **ACVP against the shipping backends (2026-12-27).** `tests/acvp_shipping.rs` runs the NIST ACVP-Server files
+  against libcrux-ml-kem and libcrux-ml-dsa (the code UV-PQ ships), not only the RustCrypto crates of
+  `examples/acvp.rs`. Local run, ACVP-Server @ 3adf0837: 390 cases checked, 0 failed (ML-KEM 140, ML-DSA 250);
+  `examples/acvp.rs` on the same files: 852 passed, 0 failed. Dev-only `acvp` feature of libcrux-ml-dsa.
+- **SecP256r1MLKEM768 (2026-12-27).** Third RFC 10024 group (0x11EB) in `tls_hybrid` and the OpenSSL provider;
+  RustCrypto `p256` =0.14.0. Unit-tested on Windows; libssl interop not yet run.
+- **Lab round 30 LOWs (2026-12-24).** The verify-twice scan treats a write to a subregister (eax, cl, r8d ...) as a
+  write to the full register. The divide exception pins the element type and fails unless the number of exempt
+  divides equals the reviewed count per target (2 on arm opt-level s, else 0).
 - **Divide scan triage (2026-12-24).** On arm at opt-level s the KyberSlash-class scan found two `udiv` in core's
   `Zip::new` over slice `Chunks`/`ChunksMut`, instantiated by RustCrypto ml-kem 0.3.4 (not the shipping libcrux
   backend). The machine code divides the slice length by the chunk size (public lengths, zero-checked). That exact

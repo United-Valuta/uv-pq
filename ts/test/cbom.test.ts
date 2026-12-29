@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateCbom, renderSummary, classifyAlgorithm } from '../tools/cbom.ts';
+import { generateCbom, renderSummary, classifyAlgorithm, handbookWeakness, handbookLevel, eccgAcm3 } from '../tools/cbom.ts';
 
 type Comp = {
   type: string; 'bom-ref': string; name: string;
@@ -251,4 +251,24 @@ test('lockfile entries are presence, not use: capped at HIGH and named as lockfi
 test('RSAEngine inside a signer is not reported as RSA encryption', () => {
   const enc = comps.filter((x) => x.name.includes('(encryption / key transport)') && JSON.stringify(x).includes('passport.dart'));
   assert.equal(enc.length, 0);
+});
+
+test('framework mapping: NL handbook, EU roadmap, ECCG ACM v3 (A7 / A9)', () => {
+  const d = (raw: string, hint?: Parameters<typeof classifyAlgorithm>[1]) => classifyAlgorithm(raw, hint)!;
+  assert.equal(handbookWeakness(d('x25519')), '2');
+  assert.equal(handbookWeakness(d('ML-KEM-768')), '0');
+  assert.equal(handbookWeakness(d('X25519MLKEM768')), '0');
+  assert.match(handbookLevel(d('ML-KEM-1024'))!, /^recommended/);
+  assert.match(handbookLevel(d('ML-DSA-65'))!, /^acceptable/);
+  assert.match(eccgAcm3(d('SecP256r1MLKEM768'))!, /^R: TLS 1.3/);
+  assert.match(eccgAcm3(d('ML-KEM-768'))!, /shall be combined/);
+  assert.match(eccgAcm3(d('SLH-DSA-SHA2-128s'))!, /^not agreed/);
+  assert.match(eccgAcm3(d('SLH-DSA-SHA2-256s'))!, /^R, standalone/);
+  assert.match(eccgAcm3(d('ed25519'))!, /^A \(admissible\)/);
+  assert.equal(eccgAcm3(d('ML-KEM-512')), undefined); // not named by ACM v3: no verdict, not "not agreed"
+  const x = comps.find((c) => c.name.startsWith('X25519') && c.properties?.some((p) => p.name === 'uvpq:cbom:quantumStatus' && p.value === 'quantum-vulnerable'));
+  assert.ok(x, 'fixture has a quantum-vulnerable X25519 component');
+  assert.ok(x!.properties!.some((p) => p.name === 'uvpq:cbom:euRoadmap' && /31-12-2030/.test(p.value)));
+  const refs = (bom.metadata as { properties: { name: string; value: string }[] }).properties.filter((p) => p.name === 'uvpq:cbom:reference').map((p) => p.value).join(' ');
+  for (const s of ['ECCG Agreed Cryptographic Mechanisms v3.0', 'PQC Migration Handbook', 'Coordinated Implementation Roadmap']) assert.ok(refs.includes(s), s);
 });

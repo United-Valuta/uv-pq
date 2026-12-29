@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,7 +70,7 @@ test('round trip 2-of-3: canonical manifest and root set, quorum, signature, has
   assert.equal(uv.parseSignature(r.signature).context, 'uv-release/manifest');
   assert.equal(uv.parseSignature(sigA).context, KEY_CONTEXT);
   const s = JSON.parse(readFileSync(state, 'utf8'));
-  assert.deepEqual(Object.keys(s), ['format', 'certIssuedAtMs', 'rootSetVersion', 'channels']);
+  assert.deepEqual(Object.keys(s), ['format', 'certIssuedAtMs', 'rootSetVersion', 'rootSetSha256', 'channels']);
   assert.equal(s.channels['uv-browser/stable'].sequence, 1);
   assert.equal(s.certIssuedAtMs, String(t0));
   assert.equal(s.rootSetVersion, 1);
@@ -131,6 +132,22 @@ test('root-set change: 1 of the old set refused, 2 of the old set accepted, vers
   const r2 = await release1({ sequence: 2 });
   res = await verifyRelease(args(r2, state));
   assert.equal(res.exit, Exit.KEY_ROLLBACK, res.message);
+  // pre-audit 2026-12-29 (release F1): a different set under the SAME version 2, signed by the same two old
+  // roots (equivocation), is a fork; the state pins the digest of the set it saw
+  const fork2 = encodeRootSet({ version: 2, k: 2, roots: [rootA.publicKey, rootB.publicKey, rootD.publicKey] });
+  const forkUpd = signRootSetUpdate(fork2, [rootA, rootB]);
+  assert.equal((await verifyRelease(args(r2, freshState(), { rootUpdates: [forkUpd] }))).exit, Exit.OK, 'fork alone is well-formed');
+  const seen = JSON.parse(readFileSync(state, 'utf8'));
+  assert.equal(seen.rootSetSha256, createHash('sha256').update(set2).digest('hex'));
+  res = await verifyRelease(args(r2, state, { rootUpdates: [forkUpd] }));
+  assert.equal(res.exit, Exit.KEY_ROLLBACK, res.message);
+  // an older state file without rootSetSha256 adopts the digest on first use, then pins it
+  const legacy = freshState();
+  const { rootSetSha256: _drop, ...old } = seen;
+  writeFileSync(legacy, `${JSON.stringify(old, null, 2)}\n`);
+  res = await verifyRelease(args(r2, legacy, { cert: certBD, rootUpdates: [upd] }));
+  assert.equal(res.exit, Exit.OK, res.message);
+  assert.equal(JSON.parse(readFileSync(legacy, 'utf8')).rootSetSha256, seen.rootSetSha256);
   // version jumps and repeats are malformed chains
   const set3 = encodeRootSet({ version: 3, k: 2, roots: [rootA.publicKey, rootB.publicKey, rootC.publicKey] });
   assert.equal((await verifyRelease(args(r, freshState(), { rootUpdates: [signRootSetUpdate(set3, [rootA, rootB])] }))).exit, Exit.CHAIN);
@@ -310,7 +327,11 @@ test('CLI: keygen, rootset, certify + co-sign + merge (2 of 3), sign, verify exi
   writeFileSync(pass, 'correct horse battery staple\n');
   const run = (...a: string[]) => spawnSync(process.execPath, [TOOL.pathname.replace(/^\/([A-Za-z]:)/, '$1'), ...a], { encoding: 'utf8' });
   const ok = (r: ReturnType<typeof run>) => assert.equal(r.status, 0, r.stderr);
-  assert.throws(() => refuseInsideGitWorkTree(new URL('../package.json', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), /git work tree/);
+  // own fake work tree, so the check does not depend on the suite running from a git checkout (CI from a git archive)
+  const repo = join(work, 'fake-repo');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  assert.throws(() => refuseInsideGitWorkTree(join(repo, 'keys', 'root.uvpqkey')), /git work tree/);
+  assert.doesNotThrow(() => refuseInsideGitWorkTree(join(d, 'root.uvpqkey')), 'outside a work tree is allowed');
   for (const role of ['r1', 'r2', 'r3']) ok(run('keygen', '--role', 'root', '--out', join(d, role), '--passphrase-file', pass));
   ok(run('keygen', '--role', 'release', '--out', join(d, 'release'), '--passphrase-file', pass));
   const blob = readFileSync(join(d, 'release.uvpqkey'));

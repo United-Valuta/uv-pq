@@ -24,6 +24,7 @@ pub mod release;
 pub mod selftest;
 pub mod sig;
 pub mod suites;
+pub mod tls_hybrid;
 
 #[allow(deprecated)]
 pub use envelope::seal_v1;

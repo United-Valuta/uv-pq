@@ -230,3 +230,9 @@ jobs:
           JAVA="$JAVA_HOME_21_X64/bin"
           "$JAVA/javac" -d out src/main/java/com/unitedvaluta/pq/*.java src/test/java/com/unitedvaluta/pq/*.java
           "$JAVA/java" -cp out com.unitedvaluta.pq.UvPqTest "$GITHUB_WORKSPACE/rust/target/release/libuvpq_ffi.so" ../vectors/uvpq-v1-vectors.json
+      - name: JVM JCA/JCE provider (com.unitedvaluta.pq.jca, plain JDK 21, multi-release sources)
+        working-directory: jvm
+        run: |
+          JAVA="$JAVA_HOME_21_X64/bin"
+          "$JAVA/javac" -d out-jca $(find src/main/java src/main/java21 src/test/java -name "*.java")
+          "$JAVA/java" -cp out-jca com.unitedvaluta.pq.jca.UvPqProviderTest "$GITHUB_WORKSPACE/rust/target/release/libuvpq_ffi.so"

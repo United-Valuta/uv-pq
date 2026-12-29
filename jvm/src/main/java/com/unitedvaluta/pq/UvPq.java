@@ -95,9 +95,17 @@ public final class UvPq {
 
   /** allowV1: accept legacy v1 envelopes, which are not key-committing; refused (VERSION) unless true. */
   public static Opened open(byte[] envelope, String context, List<byte[]> keys, List<byte[]> signers, boolean requireSignature, boolean allowV1) {
+    return open(envelope, context, keys, signers, requireSignature, allowV1, false);
+  }
+
+  /**
+   * euStrict: open under the opt-in EU strict policy (UVPQ_OPEN_EU_STRICT); a suite it refuses (0x0103, 0x0003, 0x0105)
+   * throws {@code UvPqException} POLICY. The default policy is unchanged.
+   */
+  public static Opened open(byte[] envelope, String context, List<byte[]> keys, List<byte[]> signers, boolean requireSignature, boolean allowV1, boolean euStrict) {
     byte[] framedKeys = frame(keys);
     try {
-      byte[] r = UvPqNative.open(envelope, context, framedKeys, frame(signers), (requireSignature ? 1 : 0) | (allowV1 ? 4 : 0));
+      byte[] r = UvPqNative.open(envelope, context, framedKeys, frame(signers), (requireSignature ? 1 : 0) | (allowV1 ? 4 : 0) | (euStrict ? 8 : 0));
       byte[] kid = Arrays.copyOfRange(r, 0, 16);
       byte[] pt = Arrays.copyOfRange(r, 16, r.length);
       Arrays.fill(r, (byte) 0);
@@ -125,6 +133,21 @@ public final class UvPq {
   /** true only if BOTH the PQ and the Ed25519 signature verify; malformed input throws. */
   public static boolean verify(byte[] pub, String context, byte[] message, byte[] signature) {
     return UvPqNative.verify(pub, context, message, signature) == 1;
+  }
+
+  /** As {@link #verify}, under the opt-in EU strict policy: a suite it refuses (0x0103, 0x0105) throws POLICY. */
+  public static boolean verifyEuStrict(byte[] pub, String context, byte[] message, byte[] signature) {
+    return UvPqNative.verifyEuStrict(pub, context, message, signature) == 1;
+  }
+
+  /**
+   * HSS/LMS signature verification (RFC 8554), for example firmware signatures. {@code pub} is the HSS public key
+   * (u32 L || LMS public key). Supported: LM_SHA256_M32_H5 and H10 with every LM-OTS W; other types throw
+   * {@code UvPqException} SUITE, malformed input throws DECODE. Needs a native library built with the Rust feature
+   * {@code lms} (otherwise {@code UnsatisfiedLinkError}). Verification only: UV-PQ does not make LMS signatures.
+   */
+  public static boolean lmsVerifyHss(byte[] pub, byte[] message, byte[] signature) {
+    return UvPqNative.lmsVerifyHss(pub, message, signature) == 1;
   }
 
   /**

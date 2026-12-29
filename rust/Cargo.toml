@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["uvpq", "uvpq-ffi"]
+members = ["uvpq", "uvpq-ffi", "uvpq-ossl-provider", "uvpq-pkcs11", "uvpq-pki"]
 exclude = ["difftest-awslc", "ct-valgrind", "difftest-libcrux", "fuzz"]
 
 [profile.release]

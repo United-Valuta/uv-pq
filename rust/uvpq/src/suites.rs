@@ -129,6 +129,18 @@ impl Policy {
     pub fn diverse_pq() -> Self {
         Self { kem: vec![KEM_FRODO1344_MLKEM1024_P384], sig: vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519], aead: vec![AEAD_AES256GCM] }
     }
+    /// EU strict policy (opt-in, docs/EU_PROFILE.md): only suites whose components ECCG ACM v3.0 lists and that
+    /// are hybrid as its Notes 52/62 ask: KEM 0x0001, 0x0002, 0x0004; SIG 0x0101, 0x0102, 0x0104; AES-256-GCM.
+    /// Refuses 0x0103 (SLH-DSA-128s: ACM v3 Note 53 agrees only levels 3 and 5) and the standalone 0x0003/0x0105
+    /// with `Error::Policy`. The default policy is unchanged. Choosing this policy is not a claim that a product
+    /// is certified or that the combiners match ACM v3 section 3.9 byte for byte (see EU_PROFILE.md).
+    pub fn eu_strict() -> Self {
+        Self {
+            kem: vec![KEM_XWING, KEM_MLKEM1024_P384, KEM_FRODO1344_MLKEM1024_P384],
+            sig: vec![SIG_MLDSA65_ED25519, SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519],
+            aead: vec![AEAD_AES256GCM],
+        }
+    }
     /// Every suite this library implements (hybrid and pure). Only for places where the CALLER chooses the
     /// suite (key generation, sealing to a recipient's key); decoding and verifying use the caller's policy.
     pub fn all_suites() -> Self {

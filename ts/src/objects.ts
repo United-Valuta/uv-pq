@@ -138,7 +138,9 @@ export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy
 // Contexts the library itself signs under. Public sign()/verify() refuse them, so an
 // application that signs caller-chosen (context, message) pairs cannot be turned into an
 // oracle for rotation statements or envelope signatures (SPEC §5.2, attack-lab F-08).
-const RESERVED_EXACT = new Set(['uvpq-rotation']);
+// 'uv-wallet/intent' (A-F2): wallet intents are signed by signWalletIntent only, so a public sign() can never
+// produce a signature that verifyWalletIntent would accept for a caller-chosen payload.
+const RESERVED_EXACT = new Set(['uvpq-rotation', 'uv-wallet/intent']);
 const RESERVED_PREFIX = ['uvpq-seal/', 'uvpq-provenance/'];
 const isReserved = (c: string) => RESERVED_EXACT.has(c) || RESERVED_PREFIX.some((p) => c.startsWith(p));
 

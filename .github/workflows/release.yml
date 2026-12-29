@@ -51,6 +51,9 @@ jobs:
           mkdir -p dist
           cp ts/united-valuta-uvpq-*.tgz python/dist/* rust/target/package/*.crate dist/
           cp rust/uvpq/*.cdx.json rust/uvpq-ffi/*.cdx.json dist/ 2>/dev/null || true
+          # CBOM (CycloneDX 1.7) of the shipped sources: which algorithms UV-PQ itself contains (ts/tools/cbom.ts).
+          node ts/tools/cbom.ts rust/uvpq/src --out dist/uvpq-rust.cbom.json
+          node ts/tools/cbom.ts ts/src --out dist/uvpq-ts.cbom.json
           (cd dist && sha256sum * > SHA256SUMS)
       - uses: actions/attest-build-provenance@v2
         with: { subject-path: 'dist/*' }

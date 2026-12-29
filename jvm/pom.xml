@@ -42,11 +42,38 @@
   </issueManagement>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
+    <!-- The tests use javax.crypto.KEM (UvPqProviderTest), which exists from Java 21. -->
+    <maven.compiler.testRelease>21</maven.compiler.testRelease>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.build.outputTimestamp>2026-12-09T00:00:00Z</project.build.outputTimestamp>
   </properties>
   <build>
     <plugins>
+      <!-- Multi-release jar: the JCA provider's KEM (javax.crypto.KEMSpi) lives in src/main/java21 and is compiled
+           for Java 21 into META-INF/versions/21; everything else stays Java 17. Built with Maven 3.9.16 on
+           2026-12-27, see README. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+        <executions>
+          <execution>
+            <id>java21</id>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <release>21</release>
+              <compileSourceRoots><compileSourceRoot>${project.basedir}/src/main/java21</compileSourceRoot></compileSourceRoots>
+              <multiReleaseOutput>true</multiReleaseOutput>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2</version>
+        <configuration><archive><manifestEntries><Multi-Release>true</Multi-Release></manifestEntries></archive></configuration>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-source-plugin</artifactId>

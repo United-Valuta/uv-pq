@@ -86,3 +86,23 @@ fn diverse_envelope_tamper_is_refused() {
         assert!(open(&bad, &o).is_err(), "byte {pos} of {}", env.len());
     }
 }
+
+/// Pre-audit 2026-12-29: the streaming reader used to refuse every 0x0004 stanza (kemCt 23 361 > 4096) with DECODE,
+/// while the in-memory `open` reads it. Now both openers read it, and under the default policy both say POLICY.
+#[test]
+fn diverse_stream_round_trip_and_same_code_as_open() {
+    let r = generate_kem_key_suite(KEM_FRODO1344_MLKEM1024_P384).unwrap();
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let so = SealOptions { context: "uv-diverse/archive", recipients: &[r.public_key.clone()], signer: None };
+    let mut env = Vec::new();
+    seal_stream(&data[..], &mut env, &so).unwrap();
+    let keys = [&r];
+    let uo = |pol: Policy| OpenOptions { allow_v1: false, context: "uv-diverse/archive", keys: &keys, signers: &[], require_signature: false, allow_unsigned: true, policy: pol };
+    let mut out = Vec::new();
+    open_stream(&env[..], &mut out, &uo(Policy::diverse_pq())).unwrap();
+    assert_eq!(out, data);
+    assert_eq!(&open(&env, &uo(Policy::diverse_pq())).unwrap().plaintext[..], &data[..]);
+    let mut sink = Vec::new();
+    assert_eq!(code(open_stream(&env[..], &mut sink, &uo(Policy::default()))), "POLICY");
+    assert_eq!(code(open(&env, &uo(Policy::default()))), "POLICY");
+}

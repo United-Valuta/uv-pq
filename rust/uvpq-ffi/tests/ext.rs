@@ -218,3 +218,42 @@ fn pure_pq_through_the_abi() {
     assert_eq!(take(kp).len(), 8 + 4 + 1568);
     let _ = take(ks);
 }
+
+#[test]
+fn eu_strict_through_the_abi() {
+    // Opt-in EU strict policy: 0x0103 (SLH-DSA-128s) refused by uvpq_verify_eu_strict and by uvpq_open with
+    // UVPQ_OPEN_EU_STRICT; the default verify/open still accept it; 0x0101 is accepted under both.
+    let (ctx, msg) = (b"uv-eu/abi", b"m");
+    let (mut s, mut p) = (empty(), empty());
+    assert_eq!(unsafe { uvpq_sig_generate(0x0103, &mut s, &mut p) }, UVPQ_OK);
+    let (sk, pk) = (take(s), take(p));
+    let mut o = empty();
+    assert_eq!(unsafe { uvpq_sign(sk.as_ptr(), sk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), &mut o) }, UVPQ_OK);
+    let sig = take(o);
+    assert_eq!(unsafe { uvpq_verify(pk.as_ptr(), pk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), sig.as_ptr(), sig.len()) }, 1);
+    let eu = unsafe { uvpq_verify_eu_strict(pk.as_ptr(), pk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), sig.as_ptr(), sig.len()) };
+    assert_eq!(eu, err_code(&uvpq::Error::Policy(0x0103)));
+    let (hsk, hpk) = sig_key();
+    let mut ho = empty();
+    assert_eq!(unsafe { uvpq_sign(hsk.as_ptr(), hsk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), &mut ho) }, UVPQ_OK);
+    let hsig = take(ho);
+    assert_eq!(unsafe { uvpq_verify_eu_strict(hpk.as_ptr(), hpk.len(), ctx.as_ptr(), ctx.len(), msg.as_ptr(), msg.len(), hsig.as_ptr(), hsig.len()) }, 1);
+
+    // Envelope signed with 0x0103.
+    let (mut ks, mut kp) = (empty(), empty());
+    assert_eq!(unsafe { uvpq_kem_generate(&mut ks, &mut kp) }, UVPQ_OK);
+    let (ksec, kpub) = (take(ks), take(kp));
+    let rec = frame(&[&kpub]);
+    let mut eo = empty();
+    assert_eq!(unsafe { uvpq_seal(msg.as_ptr(), msg.len(), ctx.as_ptr(), ctx.len(), rec.as_ptr(), rec.len(), sk.as_ptr(), sk.len(), &mut eo) }, UVPQ_OK);
+    let env = take(eo);
+    let (keys, signers) = (frame(&[&ksec]), frame(&[&pk]));
+    let open = |flags: i32| {
+        let mut out = empty();
+        let rc = unsafe { uvpq_open(env.as_ptr(), env.len(), ctx.as_ptr(), ctx.len(), keys.as_ptr(), keys.len(), signers.as_ptr(), signers.len(), flags, &mut out, ptr::null_mut()) };
+        if rc == UVPQ_OK { (rc, take(out)) } else { (rc, vec![]) }
+    };
+    assert_eq!(open(1), (UVPQ_OK, msg.to_vec()));
+    assert_eq!(open(1 | UVPQ_OPEN_EU_STRICT).0, err_code(&uvpq::Error::Policy(0x0103)));
+    assert!(open(16).0 < 0, "unknown flag bit refused");
+}

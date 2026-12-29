@@ -91,7 +91,11 @@ const realPqVerify: PqVerify = (mp, key, context, sig) => nc.verify(null, mp, { 
  * A pure function of its arguments (round 25, C-c): there is NO global switch that could replace the verifier.
  */
 export function pqVerifyTwice(verify: PqVerify, mp: Buffer, key: nc.KeyObject, context: Buffer, sig: Uint8Array): boolean {
-  return verify(mp, key, context, sig) === true && verify(mp, key, context, sig) === true;
+  // Both runs ALWAYS happen (no `&&` short-circuit), as in Rust `pq_verify_twice`: otherwise a broken PQ half costs
+  // one run and a broken Ed25519 half two, which the J3 timing run (2026-12-24, n = 2,000,000) showed as |t| ~ 20000.
+  const first = verify(mp, key, context, sig) === true;
+  const second = verify(mp, key, context, sig) === true;
+  return first && second;
 }
 
 export function sigVerify(suite: number, publicKey: Uint8Array, context: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {

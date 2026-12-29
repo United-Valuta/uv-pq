@@ -132,6 +132,27 @@ fn quorum_chain_files_and_state() {
     let s2 = sign(&release, MANIFEST_CONTEXT, &m2).unwrap();
     assert_eq!(run(&set1, &[], &cert_ab, &m2, &s2, &st2, "uv-browser", None, now).exit, Exit::KeyRollback, "root-set rollback");
 
+    // pre-audit 2026-12-29 (release F1): a second, different set under the SAME version 2, signed by
+    // the same two old roots (equivocation), is a fork; the state pins the digest of the set it saw.
+    let fork2 = encode_root_set(2, 2, &[a.public_key.clone(), b.public_key.clone(), d.public_key.clone()]).unwrap();
+    let fork_upd = encode_bundle(&Bundle {
+        kind: BUNDLE_ROOT_SET,
+        statement: fork2.clone(),
+        pop: vec![],
+        signatures: vec![sign(&a, ROOTSET_CONTEXT, &fork2).unwrap(), sign(&b, ROOTSET_CONTEXT, &fork2).unwrap()],
+    });
+    assert_eq!(run(&set1, &[&fork_upd[..]], &cert_ab, &m2, &s2, &fresh(), "uv-browser", None, now).exit, Exit::Ok, "fork alone is well-formed");
+    let seen = parse_state(&fs::read_to_string(&st2).unwrap()).unwrap();
+    assert_eq!(seen.root_set_sha256.as_deref(), Some(sha256_hex(&set2).as_str()));
+    let v = run(&set1, &[&fork_upd[..]], &cert_ab, &m2, &s2, &st2, "uv-browser", None, now);
+    assert_eq!(v.exit, Exit::KeyRollback, "root-set fork under the same version: {}", v.message);
+    // an old state file without rootSetSha256 adopts the digest on first use (as before), then pins it
+    let legacy = fresh();
+    fs::write(&legacy, fs::read_to_string(&st2).unwrap().replace(&format!("\n  \"rootSetSha256\": \"{}\",", sha256_hex(&set2)), "")).unwrap();
+    assert!(parse_state(&fs::read_to_string(&legacy).unwrap()).unwrap().root_set_sha256.is_none());
+    assert_eq!(run(&set1, &[&upd12[..]], &cert_bd, &m2, &s2, &legacy, "uv-browser", None, now).exit, Exit::Ok);
+    assert_eq!(parse_state(&fs::read_to_string(&legacy).unwrap()).unwrap().root_set_sha256.as_deref(), Some(sha256_hex(&set2).as_str()));
+
     // manifest, files, product, freshness, sequence rules, corrupt state
     let mut tampered = m1.clone();
     let i = tampered.iter().position(|&x| x == b'1').unwrap();

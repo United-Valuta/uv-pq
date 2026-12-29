@@ -9,6 +9,7 @@ int32_t uvpq_kem_generate_derand(uint16_t suite, const uint8_t *seed, size_t see
 int32_t uvpq_kem_generate_raw(uint16_t suite, uvpq_buf *out_seed, uvpq_buf *out_public);
 int32_t uvpq_kem_generate_suite(uint16_t suite, uvpq_buf *out_secret, uvpq_buf *out_public);
 int32_t uvpq_key_id(const uint8_t *pub, size_t pub_len, uint8_t out16[16]);
+int32_t uvpq_lms_verify_hss(const uint8_t *pub, size_t pub_len, const uint8_t *message, size_t message_len, const uint8_t *signature, size_t signature_len);
 int32_t uvpq_open(const uint8_t *envelope, size_t envelope_len, const uint8_t *context, size_t context_len, const uint8_t *keys, size_t keys_len, const uint8_t *signers, size_t signers_len, int32_t require_signature, uvpq_buf *out, uint8_t *out_signer_kid16);
 int32_t uvpq_protect_hw(const uint8_t *secret, size_t secret_len, const uvpq_hw_callbacks *cb, const uint8_t *label, size_t label_len, uvpq_buf *out);
 int32_t uvpq_protect_kek(const uint8_t *secret, size_t secret_len, const uint8_t kek32[32], const uint8_t *label, size_t label_len, uvpq_buf *out);
@@ -31,5 +32,6 @@ int32_t uvpq_unprotect_passphrase(const uint8_t *blob, size_t blob_len, const ui
 int32_t uvpq_verify(const uint8_t *pub, size_t pub_len, const uint8_t *context, size_t context_len, const uint8_t *message, size_t message_len, const uint8_t *signature, size_t signature_len);
 int32_t uvpq_verify_cat5(const uint8_t *pub, size_t pub_len, const uint8_t *context, size_t context_len, const uint8_t *message, size_t message_len, const uint8_t *signature, size_t signature_len);
 int32_t uvpq_verify_cnsa2(const uint8_t *pub, size_t pub_len, const uint8_t *context, size_t context_len, const uint8_t *message, size_t message_len, const uint8_t *signature, size_t signature_len);
+int32_t uvpq_verify_eu_strict(const uint8_t *pub, size_t pub_len, const uint8_t *context, size_t context_len, const uint8_t *message, size_t message_len, const uint8_t *signature, size_t signature_len);
 int32_t uvpq_verify_many(const uint8_t *context, size_t context_len, const uint8_t *message, size_t message_len, const uint8_t *publics, size_t publics_len, const uint8_t *signatures, size_t signatures_len, uvpq_buf *out);
 void uvpq_buf_free(uvpq_buf *buf);

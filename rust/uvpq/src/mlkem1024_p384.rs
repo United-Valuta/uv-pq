@@ -99,7 +99,7 @@ fn combine(ss_pq: &[u8], ss_t: &[u8], ct_t: &[u8], ek_t: &[u8]) -> Zeroizing<[u8
 }
 
 /// Deterministic encapsulation (draft-irtf-cfrg-hybrid-kems-12 Appendix A); test vectors only.
-pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES]) -> Result<([u8; 32], Vec<u8>), Error> {
+pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     if pk.len() != PUBLIC_KEY_BYTES {
         return Err(Error::Key("MLKEM1024-P384 public key must be 1665 bytes"));
     }
@@ -115,13 +115,13 @@ pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES])
     let ss = combine(&ss_m[..], &ss_t[..], &ct_t, pk_t);
     let mut ct = ct_m;
     ct.extend_from_slice(&ct_t);
-    Ok((*ss, ct))
+    Ok((ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     let r = Zeroizing::new(random::<ENCAPS_RANDOMNESS_BYTES>());
     let (ss, ct) = encapsulate_derand(pk, &r)?;
-    Ok((Zeroizing::new(ss), ct))
+    Ok((ss, ct))
 }
 
 pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {

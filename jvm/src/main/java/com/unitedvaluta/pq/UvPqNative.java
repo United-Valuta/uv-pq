@@ -21,6 +21,9 @@ final class UvPqNative {
   static native byte[] rewrap(byte[] envelope, byte[] keysFramed, byte[] addFramed, byte[] removeKids);
   static native byte[] sign(byte[] secret, String context, byte[] message);
   static native int verify(byte[] pub, String context, byte[] message, byte[] signature);
+  static native int verifyEuStrict(byte[] pub, String context, byte[] message, byte[] signature);
+  /** Only in native builds with the Rust feature "lms"; otherwise UnsatisfiedLinkError. */
+  static native int lmsVerifyHss(byte[] pub, byte[] message, byte[] signature);
   static native byte[] protectKek(byte[] secret, byte[] kek32, String label);
   static native byte[] unprotectKek(byte[] blob, byte[] kek32);
   static native byte[] protectPassphrase(byte[] secret, String passphrase, int memoryKiB, int passes, int parallelism, String label);

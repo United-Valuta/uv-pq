@@ -86,6 +86,16 @@ Readers must pass `CNSA2_POLICY` (Rust `Policy::cnsa2()`, C `uvpq_verify_cnsa2`)
 pure objects with `POLICY`, and `CNSA2_POLICY` refuses hybrid ones. Without the classical component a break of
 ML-KEM/ML-DSA has no fallback. Using these algorithms is not a CNSA 2.0 or FIPS 140-3 compliance claim.
 
+### 2b. EU strict policy (opt-in)
+For deployments that want only suites whose components ECCG ACM v3.0 lists (docs/EU_PROFILE.md):
+```ts
+uv.open(env, { context: 'uv-x/doc', keys: [kem], signers: [sig.publicKey], policy: uv.EU_STRICT_POLICY });
+uv.verify(pub, 'uv-x/doc', msg, sig, uv.EU_STRICT_POLICY);
+```
+Rust: `Policy::eu_strict()`. Refuses SLH-DSA-128s (0x0103) and the pure suites with `POLICY`; generate keys with
+X-Wing or ML-KEM-1024 + P-384 and ML-DSA-65/87 + Ed25519 or SLH-DSA-256s + Ed25519. The default policy is unchanged.
+This is not a certification claim.
+
 ## 3. Rotate keys
 
 ```ts
@@ -280,6 +290,9 @@ Notes:
   change; clients that have seen set N refuse anything verified under an older set.
 - A missing state file is "nothing seen yet". Ship the installed release's sequence as the initial state. State files
   from preview.8 (without `rootSetVersion`) are read as root-set version 0.
+- The state also pins `rootSetSha256`, the SHA-256 of the canonical root set seen at `rootSetVersion`. A different
+  set under the same version (two sets signed by the same old quorum) is refused as a fork (exit 11). State files
+  without the field adopt the digest of the next accepted set.
 - Install exactly the bytes you verified (verify in a private directory, then move), so files cannot change in between.
 - Roots never come online: each custodian keeps one root on offline media. Who holds which root is a maintainer decision.
   CI never holds a signing key; its tests generate throwaway keys.

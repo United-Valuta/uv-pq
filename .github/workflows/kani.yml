@@ -31,3 +31,13 @@ jobs:
         timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
       - run: cargo kani --features acvp-wrapper --harness reader_is_panic_free_and_bounded
         timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
+      # Header/record decoder harnesses (2026-12-24, written, not yet run): real StreamIn::header/record, parse,
+      # first_record on every prefix of a symbolic input of <= 10 bytes.
+      - run: cargo kani --features acvp-wrapper --harness stream_header_short_prefix_rejected
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
+      - run: cargo kani --features acvp-wrapper --harness envelope_header_short_prefix_rejected
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
+      - run: cargo kani --features acvp-wrapper --harness stream_record_lookahead_detects_extension
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job
+      - run: cargo kani --features acvp-wrapper --harness payload_first_record_detects_extension
+        timeout-minutes: 30 # first runs of this harness; a hang must not take the whole job

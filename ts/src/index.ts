@@ -2,7 +2,7 @@
 // Built on NIST FIPS 203/204/205 via OpenSSL >= 3.5 (node:crypto). Not yet externally audited.
 
 export { UvPqError } from './encoding.ts';
-export { AeadSuite, CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, Kind, KemSuite, PROFILE_SUITES, Profile, SigSuite, VERSION, profileSuites } from './suites.ts';
+export { AeadSuite, CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, EU_STRICT_POLICY, Kind, KemSuite, PROFILE_SUITES, Profile, SigSuite, VERSION, profileSuites } from './suites.ts';
 export type { Policy, ProfileId, ProfileSuites } from './suites.ts';
 export { assertBackend, backendInfo } from './primitives.ts';
 export { xwingDecapsulate, xwingEncapsulate, xwingGenerate, xwingKeyPairDerand, XWING } from './kem.ts';
@@ -15,7 +15,7 @@ export {
   generateSigKeyForProfile,
   keyId, parseSignature, sign, verify, verifyMany,
 } from './objects.ts';
-export { EnvelopeVersion, envelopeVersion, open, openStream, recipients, rewrap, seal, sealStream } from './envelope.ts';
+export { EnvelopeVersion, MAX_DECAP_ATTEMPTS, envelopeVersion, open, openStream, recipients, rewrap, seal, sealStream } from './envelope.ts';
 export type { ByteSource, EnvelopeVersionId, OpenOptions, Opened, RewrapOptions, SealOptions, StreamSealOptions } from './envelope.ts';
 export { openFile, sealFile } from './file.ts';
 export {

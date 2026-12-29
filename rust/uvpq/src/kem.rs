@@ -84,7 +84,7 @@ fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> Zeroizing<[u8;
 }
 
 /// Deterministic encapsulation (eseed = m (32) || ek_X (32)); for test vectors only.
-pub fn encapsulate_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<([u8; 32], Vec<u8>), Error> {
+pub fn encapsulate_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     if pk.len() != PUBLIC_KEY_BYTES {
         return Err(Error::Key("X-Wing public key must be 1216 bytes"));
     }
@@ -102,13 +102,13 @@ pub fn encapsulate_derand(pk: &[u8], eseed: &[u8; 64]) -> Result<([u8; 32], Vec<
     ss_x.zeroize();
     let mut ct = ct_m;
     ct.extend_from_slice(&ct_x);
-    Ok((*ss, ct))
+    Ok((ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     let eseed = Zeroizing::new(random::<64>());
     let (ss, ct) = encapsulate_derand(pk, &eseed)?;
-    Ok((Zeroizing::new(ss), ct))
+    Ok((ss, ct))
 }
 
 fn check_ciphertext_len(ct: &[u8]) -> Result<(), Error> {

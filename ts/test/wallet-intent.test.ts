@@ -72,3 +72,15 @@ test('malformed intents cannot be signed: amount, nonce, window, payload hash, e
   assert.throws(() => uv.signWalletIntent(key, intent({ payloadHash: Buffer.alloc(32) })), code('ENCODE'));
   assert.throws(() => uv.signWalletIntent(key, intent({ to: '' })), code('ENCODE'));
 });
+
+test('A-F2: the wallet intent context is reserved for the library', () => {
+  // public sign/verify/verifyMany refuse it, so a caller-chosen (context, message) signer is never an intent oracle
+  assert.throws(() => uv.sign(key, uv.WALLET_INTENT_CONTEXT, Buffer.from('x')), code('CONTEXT'));
+  const any = uv.sign(key, 'app/other', Buffer.from('x'));
+  assert.throws(() => uv.verify(key.publicKey, uv.WALLET_INTENT_CONTEXT, Buffer.from('x'), any), code('CONTEXT'));
+  assert.throws(() => uv.verifyMany(uv.WALLET_INTENT_CONTEXT, Buffer.from('x'), [[key.publicKey, any]]), code('CONTEXT'));
+  // positive control: neighbouring contexts stay usable, and real intents still sign and verify
+  assert.ok(uv.verify(key.publicKey, 'uv-wallet/intent2', Buffer.from('x'), uv.sign(key, 'uv-wallet/intent2', Buffer.from('x'))));
+  const got = uv.verifyWalletIntent(key.publicKey, uv.signWalletIntent(key, intent()), verifier()());
+  assert.equal(got.amount, '1000');
+});

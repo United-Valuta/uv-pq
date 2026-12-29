@@ -117,6 +117,23 @@ class Library(unittest.TestCase):
             uv.generate_kem_key(0x00FF)
         self.assertEqual(c.exception.code, "SUITE")
 
+    def test_eu_strict_policy_refuses_slhdsa128s(self):
+        uv = self.uv
+        s = uv.generate_sig_key(0x0103)
+        sig = uv.sign(s.secret, "uv-py/eu", b"m")
+        self.assertTrue(uv.verify(s.public, "uv-py/eu", b"m", sig))
+        with self.assertRaises(UvPqError) as c:
+            uv.verify_eu_strict(s.public, "uv-py/eu", b"m", sig)
+        self.assertEqual(c.exception.code, "POLICY")
+        h = uv.generate_sig_key(SigSuite.MLDSA65_ED25519)
+        self.assertTrue(uv.verify_eu_strict(h.public, "uv-py/eu", b"m", uv.sign(h.secret, "uv-py/eu", b"m")))
+        k = uv.generate_kem_key()
+        env = uv.seal(b"eu", "uv-py/eu", [k.public], signer=s.secret)
+        self.assertEqual(uv.open(env, "uv-py/eu", [k.secret], [s.public]).plaintext, b"eu")
+        with self.assertRaises(UvPqError) as c:
+            uv.open(env, "uv-py/eu", [k.secret], [s.public], eu_strict=True)
+        self.assertEqual(c.exception.code, "POLICY")
+
     def test_raw_kem_vectors_roundtrip_and_implicit_rejection(self):
         uv = self.uv
         xw = json.loads((ROOT / "vectors" / "xwing-draft11-vector1.json").read_text())

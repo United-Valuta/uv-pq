@@ -14,8 +14,8 @@ SBOM generation and build provenance wired up. Publishing happens only after the
 - `node ts/tools/check-release.ts` (also `ts/test/release.test.ts`): one version everywhere, metadata complete, no
   forbidden claims in descriptions, publish guards in place.
 - `publish/workflows/release.yml` (manual trigger only; default **dry run**): `npm pack`, `cargo package`,
-  `dart pub publish --dry-run`, `mvn package`; CycloneDX SBOMs (npm, Cargo, Maven) next to the existing CBOM
-  (`cbom/`); `SHA256SUMS`; Sigstore build-provenance attestation (`actions/attest-build-provenance`) over all of it.
+  `dart pub publish --dry-run`, `mvn package`; CycloneDX SBOMs (npm, Cargo, Maven) and a
+  CBOM per shipped source tree (`uvpq-rust.cbom.json`, `uvpq-ts.cbom.json`, from `ts/tools/cbom.ts`; added 2026-12-27); `SHA256SUMS`; Sigstore build-provenance attestation (`actions/attest-build-provenance`) over all of it.
 
 ## Release steps (after the maintainers' release approval, in this order)
 1. Version bump in all manifests (the check enforces they match), CHANGELOG entry, tag `uv-pq-v<version>`.

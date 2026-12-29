@@ -87,7 +87,7 @@ cargo build --release --target aarch64-linux-android -p uvpq --example interop -
 - the laptop (TS) opened/verified all 12 objects the phone made;
 - timing check on the phone: t = 0.27 / 1.16 / -3.98 / 0.25, no alarm.
 
-Not yet proven: `libuvpq_ffi.so` loaded through JNI inside a real APK (and through Flutter's FFI
+Not yet tested: `libuvpq_ffi.so` loaded through JNI inside a real APK (and through Flutter's FFI
 inside the UV app). That needs an app build; product repos are out of scope here.
 
 Also built: `armv7-linux-androideabi` (855 kB; interop 12/12 both ways on the same A54) and

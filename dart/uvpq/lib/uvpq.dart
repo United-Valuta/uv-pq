@@ -127,6 +127,7 @@ class UvPq {
         _rewrap = l.lookupFunction<_RewrapN, _RewrapD>('uvpq_rewrap'),
         _sign = l.lookupFunction<_SignN, _SignD>('uvpq_sign'),
         _verify = l.lookupFunction<_VerifyN, _VerifyD>('uvpq_verify'),
+        _verifyEuStrict = l.lookupFunction<_VerifyN, _VerifyD>('uvpq_verify_eu_strict'),
         _verifyMany = l.lookupFunction<_VerifyManyN, _VerifyManyD>('uvpq_verify_many'),
         _protKek = l.lookupFunction<_ProtKekN, _ProtKekD>('uvpq_protect_kek'),
         _protPass = l.lookupFunction<_ProtPassN, _ProtPassD>('uvpq_protect_passphrase'),
@@ -158,6 +159,7 @@ class UvPq {
   final _RewrapD _rewrap;
   final _SignD _sign;
   final _VerifyD _verify;
+  final _VerifyD _verifyEuStrict;
   final _VerifyManyD _verifyMany;
   final _ProtKekD _protKek;
   final _ProtPassD _protPass;
@@ -228,14 +230,15 @@ class UvPq {
       }, secret: true);
 
   Opened open(Uint8List envelope, String context, List<Uint8List> keys,
-      {List<Uint8List> signers = const [], bool? requireSignature, bool allowV1 = false}) {
+      {List<Uint8List> signers = const [], bool? requireSignature, bool allowV1 = false, bool euStrict = false}) {
+    // euStrict: the opt-in EU strict policy (UVPQ_OPEN_EU_STRICT); a suite it refuses throws POLICY. Default unchanged.
     // null = default (giving signers requires a signature), true = always, false = allow unsigned.
     Uint8List? kid;
     final pt = _call((a, out) {
       final ctx = _utf8(context), ks = frame(keys), ss = frame(signers);
       final kidOut = a.arena<Uint8>(16);
       final r = _open(a.p(envelope), envelope.length, a.p(ctx), ctx.length, a.p(ks), ks.length, a.p(ss), ss.length,
-          (requireSignature == true ? 1 : requireSignature == false ? 2 : 0) | (allowV1 ? 4 : 0), out, kidOut);
+          (requireSignature == true ? 1 : requireSignature == false ? 2 : 0) | (allowV1 ? 4 : 0) | (euStrict ? 8 : 0), out, kidOut);
       if (r == 0) {
         final k = Uint8List.fromList(kidOut.asTypedList(16));
         kid = k.every((b) => b == 0) ? null : k;
@@ -261,10 +264,17 @@ class UvPq {
       }, secret: true);
 
   /// True only if BOTH the PQ and the Ed25519 signature verify. Malformed input throws.
-  bool verify(Uint8List public, String context, Uint8List message, Uint8List signature) => using((arena) {
+  bool verify(Uint8List public, String context, Uint8List message, Uint8List signature) =>
+      _verifyWith(_verify, public, context, message, signature);
+
+  /// As [verify], under the opt-in EU strict policy: a suite it refuses (0x0103, 0x0105) throws POLICY.
+  bool verifyEuStrict(Uint8List public, String context, Uint8List message, Uint8List signature) =>
+      _verifyWith(_verifyEuStrict, public, context, message, signature);
+
+  bool _verifyWith(_VerifyD f, Uint8List public, String context, Uint8List message, Uint8List signature) => using((arena) {
         final a = _Arena(arena, false);
         final ctx = _utf8(context);
-        final r = _verify(a.p(public), public.length, a.p(ctx), ctx.length, a.p(message), message.length, a.p(signature), signature.length);
+        final r = f(a.p(public), public.length, a.p(ctx), ctx.length, a.p(message), message.length, a.p(signature), signature.length);
         if (r < 0) throw UvPqException(r);
         return r == 1;
       });

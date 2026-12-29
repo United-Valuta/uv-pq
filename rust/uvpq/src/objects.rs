@@ -153,7 +153,8 @@ pub struct ParsedSignature<'a> {
 
 // Contexts the library signs under itself (SPEC §5.2): public sign/verify refuse them.
 fn is_reserved(ctx: &str) -> bool {
-    ctx == "uvpq-rotation" || ctx.starts_with("uvpq-seal/") || ctx.starts_with("uvpq-provenance/")
+    // "uv-wallet/intent" (A-F2): reserved like in the TS package, where wallet intents are signed internally only.
+    ctx == "uvpq-rotation" || ctx == "uv-wallet/intent" || ctx.starts_with("uvpq-seal/") || ctx.starts_with("uvpq-provenance/")
 }
 
 pub fn sign(signer: &SecretKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {

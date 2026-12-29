@@ -7,6 +7,7 @@
 //   - certificate chain: key types, expiry, ECDSA P-256 *CA* keys (Chrome announced distrust of P-256 CA keys from 2027-03-15)
 // Certificates in the public WebPKI are not post-quantum anywhere yet; this is reported as information, not as a failure.
 import * as tls from 'node:tls';
+import { frameworkProps } from './cbom.ts';
 
 interface ChainEntry { subject: string; issuer: string; key: string; notAfter: string; isCa: boolean }
 interface Probe { ok: boolean; group?: string; protocol?: string; chain?: ChainEntry[]; error?: string }
@@ -44,6 +45,16 @@ function probe(host: string, port: number, group: string): Promise<Probe> {
   });
 }
 
+/**
+ * NL handbook / EU roadmap / ECCG ACM v3 fields (same as the CBOM, docs/EU_PROFILE.md) for the key exchange the
+ * endpoint negotiated: the hybrid group if it was accepted, otherwise the classical fallback group.
+ */
+export function keyExchangeFrameworks(group: string | null | undefined, hybrid: boolean): Record<string, string> {
+  const name = hybrid ? 'X25519MLKEM768' : group === 'X25519' || !group ? 'X25519' : `ECDH ${group}`;
+  const props = frameworkProps({ name, primitive: hybrid ? 'kem' : 'key-agree', q: hybrid ? 'pq-hybrid' : 'quantum-vulnerable', urgency: hybrid ? 'OK' : 'HIGH', why: '', nistQ: hybrid ? 3 : undefined });
+  return Object.fromEntries(props.map((p) => [p.name.replace('uvpq:cbom:', ''), p.value]));
+}
+
 export async function scan(target: string) {
   const [host, p] = target.split(':');
   const port = p ? parseInt(p, 10) : 443;
@@ -63,7 +74,8 @@ export async function scan(target: string) {
     if (!e.isCa && days < 30) findings.push(`WARN  leaf certificate expires in ${days} days`);
   }
   findings.push('INFO  certificate signatures are classical (RSA/ECDSA) — post-quantum WebPKI certificates are not deployable yet');
-  return { target: `${host}:${port}`, pqKeyExchange: pqOk, group: pq.group ?? null, protocol: pq.protocol ?? classic.protocol ?? null, chain, findings, error: pq.ok || classic.ok ? undefined : pq.error };
+  const kexGroup = pqOk ? pq.group : classic.ok ? (classic.group ?? null) : null;
+  return { target: `${host}:${port}`, pqKeyExchange: pqOk, group: pq.group ?? null, frameworks: pq.ok || classic.ok ? keyExchangeFrameworks(kexGroup, pqOk) : {}, protocol: pq.protocol ?? classic.protocol ?? null, chain, findings, error: pq.ok || classic.ok ? undefined : pq.error };
 }
 
 if (import.meta.main) {
@@ -81,5 +93,6 @@ if (import.meta.main) {
     console.log(`\n${r.target}  (${r.protocol ?? 'no TLS'})${r.error ? '  error: ' + r.error : ''}`);
     for (const e of r.chain) console.log(`   ${e.isCa ? 'CA  ' : 'leaf'} ${e.subject.padEnd(28)} ${e.key.padEnd(12)} until ${e.notAfter}`);
     for (const f of r.findings) console.log('   ' + f);
+    for (const [k, v] of Object.entries(r.frameworks)) console.log(`   ${k}: ${v}`);
   }
 }

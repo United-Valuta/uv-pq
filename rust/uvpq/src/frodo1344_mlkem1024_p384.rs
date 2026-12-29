@@ -157,7 +157,7 @@ pub fn generate() -> (Zeroizing<[u8; 32]>, Vec<u8>) {
 }
 
 /// Deterministic encapsulation; test vectors only. randomness = mu || salt || (0x0002 randomness).
-pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES]) -> Result<([u8; 32], Vec<u8>), Error> {
+pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     if pk.len() != PUBLIC_KEY_BYTES {
         return Err(Error::Key("FRODO1344-MLKEM1024-P384 public key must be 23185 bytes"));
     }
@@ -174,17 +174,17 @@ pub fn encapsulate_derand(pk: &[u8], randomness: &[u8; ENCAPS_RANDOMNESS_BYTES])
         ss_t.zeroize();
         return Err(Error::Backend("FrodoKEM-1344 ciphertext length"));
     }
-    let ss = combine(ss_f.as_ref(), &ss_t, ct_f, &ct_t, pk_f, pk_t);
+    let ss = combine(ss_f.as_ref(), &ss_t[..], ct_f, &ct_t, pk_f, pk_t);
     ss_t.zeroize();
     let mut ct = ct_f.to_vec();
     ct.extend_from_slice(&ct_t);
-    Ok((*ss, ct))
+    Ok((ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     let r = Zeroizing::new(random::<ENCAPS_RANDOMNESS_BYTES>());
     let (ss, ct) = encapsulate_derand(pk, &r)?;
-    Ok((Zeroizing::new(ss), ct))
+    Ok((ss, ct))
 }
 
 pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {

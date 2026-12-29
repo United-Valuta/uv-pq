@@ -78,3 +78,24 @@ fn refusals() {
     assert_eq!(unsafe { uvpq_kem_decapsulate(0x0001, seed.as_ptr(), 32, ct.as_ptr(), ct.len(), ss.as_mut_ptr()) }, -14, "ct length");
     assert_eq!(unsafe { uvpq_kem_decapsulate(0x0001, seed.as_ptr(), 32, ct.as_ptr(), ct.len(), std::ptr::null_mut()) }, UVPQ_ERR_NULL);
 }
+
+/// Pre-audit B-L4 (2026-12-29): a call with two outputs where one output pointer is NULL fails without writing the
+/// other, so the caller is never left holding an allocated, filled half.
+#[test]
+fn a_missing_second_output_leaves_the_first_untouched() {
+    let mut p = empty();
+    assert_eq!(unsafe { uvpq_kem_generate(std::ptr::null_mut(), &mut p) }, UVPQ_ERR_NULL);
+    assert!(p.ptr.is_null() && p.len == 0, "kem_generate wrote the public key although the secret output was NULL");
+    assert_eq!(unsafe { uvpq_sig_generate(uvpq::SIG_MLDSA65_ED25519, std::ptr::null_mut(), &mut p) }, UVPQ_ERR_NULL);
+    assert!(p.ptr.is_null() && p.len == 0, "sig_generate wrote the public key although the secret output was NULL");
+    assert_eq!(unsafe { uvpq_kem_generate_raw(uvpq::KEM_XWING, std::ptr::null_mut(), &mut p) }, UVPQ_ERR_NULL);
+    assert!(p.ptr.is_null() && p.len == 0, "kem_generate_raw wrote the public key although the seed output was NULL");
+    let mut s = empty();
+    assert_eq!(unsafe { uvpq_kem_generate_raw(uvpq::KEM_XWING, &mut s, std::ptr::null_mut()) }, UVPQ_ERR_NULL);
+    assert!(s.ptr.is_null() && s.len == 0, "kem_generate_raw wrote the seed although the public output was NULL");
+    // the same buffer for both outputs is refused, and nothing is written
+    let mut b = empty();
+    let both: *mut UvpqBuf = &mut b;
+    assert_eq!(unsafe { uvpq_kem_generate(both, both) }, err_code(&uvpq::Error::Decode("the two output buffers must be different")));
+    assert!(b.ptr.is_null() && b.len == 0, "kem_generate wrote an output although both pointers were the same");
+}

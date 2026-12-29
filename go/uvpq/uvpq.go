@@ -146,6 +146,10 @@ func Seal(plaintext []byte, context string, recipients [][]byte, signer []byte) 
 // without it Open refuses v1 with VERSION.
 const OpenAllowV1 int32 = 4
 
+// OpenEuStrict may be OR-ed into requireSignature to open under the opt-in EU strict policy
+// (docs/EU_PROFILE.md); suites it does not list, such as 0x0103, are refused with POLICY.
+const OpenEuStrict int32 = 8
+
 // RequireSignature: 0 = default (signers given => required), 1 = always, 2 = allow unsigned; | OpenAllowV1.
 func Open(envelope []byte, context string, keys, signers [][]byte, requireSignature int32) (Opened, error) {
 	ctx, ks, ss := []byte(context), Frame(keys), Frame(signers)
@@ -214,6 +218,13 @@ func Verify(public []byte, context string, message, signature []byte) (bool, err
 func VerifyCNSA2(public []byte, context string, message, signature []byte) (bool, error) {
 	return verifyWith(func(p *C.uint8_t, pl C.size_t, c *C.uint8_t, cl C.size_t, m *C.uint8_t, ml C.size_t, s *C.uint8_t, sl C.size_t) C.int32_t {
 		return C.uvpq_verify_cnsa2(p, pl, c, cl, m, ml, s, sl)
+	}, public, context, message, signature)
+}
+
+// VerifyEuStrict: EU strict policy (opt-in, docs/EU_PROFILE.md): only 0x0101, 0x0102, 0x0104; 0x0103 and 0x0105 are refused with POLICY.
+func VerifyEuStrict(public []byte, context string, message, signature []byte) (bool, error) {
+	return verifyWith(func(p *C.uint8_t, pl C.size_t, c *C.uint8_t, cl C.size_t, m *C.uint8_t, ml C.size_t, s *C.uint8_t, sl C.size_t) C.int32_t {
+		return C.uvpq_verify_eu_strict(p, pl, c, cl, m, ml, s, sl)
 	}, public, context, message, signature)
 }
 

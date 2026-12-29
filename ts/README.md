@@ -11,7 +11,7 @@ cd uv-pq/ts && npm ci && npm run build      # Node >= 24.7
 ```
 
 ```js
-import { generateKemKey, generateSigKey, SigSuite, seal, open, sign, verify } from 'uvpq';
+import { generateKemKey, generateSigKey, SigSuite, seal, open, sign, verify } from '@united-valuta/uvpq';
 
 const alice = generateKemKey();                         // X-Wing (ML-KEM-768 + X25519)
 // data at rest / backups: generateKemKeyForProfile(Profile.LONG_LIVED) -> MLKEM1024-P384 (ML-KEM-1024 + P-384)

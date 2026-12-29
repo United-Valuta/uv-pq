@@ -104,7 +104,7 @@ jobs:
           cargo run --release --locked --example wycheproof -- "$RUNNER_TEMP/wycheproof/testvectors_v1" | tee -a "$GITHUB_STEP_SUMMARY"
 
   acvp:
-    name: NIST ACVP ML-KEM / ML-DSA / SLH-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 / slh-dsa 0.2.0 (ML-KEM also on the shipping libcrux path)
+    name: NIST ACVP ML-KEM / ML-DSA / SLH-DSA vectors vs RustCrypto ml-kem 0.3.4 / ml-dsa 0.1.2 / slh-dsa 0.2.0 (ML-KEM and ML-DSA also on the shipping libcrux path)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +128,11 @@ jobs:
         run: |
           echo "NIST ACVP usnistgov/ACVP-Server@$ACVP_COMMIT (internalProjection.json per vector set)" | tee -a "$GITHUB_STEP_SUMMARY"
           "$GITHUB_WORKSPACE/rust/target/release/examples/acvp" "$RUNNER_TEMP/acvp/gen-val/json-files" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: ML-KEM and ML-DSA on the SHIPPING libcrux path (tests/acvp_shipping.rs; fails if the vector dir is absent)
+        working-directory: rust
+        env:
+          UVPQ_ACVP_DIR: ${{ runner.temp }}/acvp/gen-val/json-files
+        run: cargo test --release --locked -p uvpq --test acvp_shipping -- --ignored --nocapture | tee -a "$GITHUB_STEP_SUMMARY"
 
   acvp-ts:
     name: NIST ACVP ML-KEM keyGen/decaps, ML-DSA keyGen/sigVer, SLH-DSA sigVer vs the TypeScript backend (node:crypto, OpenSSL >= 3.5)

@@ -45,5 +45,17 @@ For `wasm32-unknown-unknown` the same file selects getrandom's documented `custo
 Android builds use getrandom's default (the `getrandom` syscall) and NDK 27.0.12077973 clang as linker.
 
 Still open: an `aws-lc-rs` backend (the UV Browser already ships it via rustls 0.23.48).
+
+rustls / rustls-webpki post-quantum defaults, from their official release notes (github.com/rustls/rustls/releases
+and github.com/rustls/webpki/releases, read 2026-12-29; the release pages show day and month only):
+- rustls-webpki 0.103.14: "Support stable ML-DSA" (PR 523) and "Mark ML-DSA algorithms as FIPS submitted" (PR 525).
+  "FIPS submitted" is the project's wording, not a validation; UV-PQ makes no FIPS claim from it.
+- rustls 0.23.44: ML-DSA certificates enabled by default in the aws-lc-rs provider; the notes add that the public web
+  PKI does not support them, private certificate hierarchies can use them. No cargo feature is named for it.
+- rustls 0.23.48: the aws-lc-rs provider prefers X25519MLKEM768 regardless of crate features (`prefer-post-quantum`
+  is kept for compatibility only). Classical preference: P-384 before X25519 and P-256.
+- 0.23.45 to 0.23.47: no change to these defaults in the notes.
+Not stated in the notes, so not claimed here: which ML-DSA parameter sets (44/65/87) are accepted, and whether this
+covers client certificates. To be measured end to end (rustls client against an ML-DSA LAB server) at the next build.
 Rule unchanged: reuse what UV products ship before adding anything; every backend must
 pass the same vectors.

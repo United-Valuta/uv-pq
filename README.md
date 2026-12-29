@@ -1,7 +1,7 @@
 # UV-PQ — hybrid post-quantum encryption and signatures
 
 **Encrypt, sign and store data so that it stays protected against both today's attackers and future quantum computers.**
-UV-PQ combines the NIST post-quantum standards with proven classical algorithms in one API, in TypeScript, Rust, C,
+UV-PQ combines the NIST post-quantum standards with established classical algorithms in one API, in TypeScript, Rust, C,
 Python, Go, Swift, Kotlin/Java, Dart and the browser.
 
 [![CI](https://github.com/United-Valuta/uv-pq/actions/workflows/ci.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/ci.yml) [![License: Apache-2.0 OR MIT](https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue)](#license) [![formal](https://github.com/United-Valuta/uv-pq/actions/workflows/formal.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/formal.yml) [![fuzz](https://github.com/United-Valuta/uv-pq/actions/workflows/fuzz.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/fuzz.yml) [![ct-valgrind](https://github.com/United-Valuta/uv-pq/actions/workflows/ct-valgrind.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/ct-valgrind.yml) [![reproducible](https://github.com/United-Valuta/uv-pq/actions/workflows/reproducible.yml/badge.svg?branch=adoption-20261209)](https://github.com/United-Valuta/uv-pq/actions/workflows/reproducible.yml)
@@ -97,7 +97,7 @@ so systems can switch quickly when an assumption breaks.
 - **Not externally audited and not certified.** Tested internally (vectors, Wycheproof, ACVP demo, fuzzing,
   constant-time checks, formal models) and through a public [challenge](challenge/RULES.md). We do not call it
   "quantum-proof": it is built on the NIST standards, and its security rests on them and on the classical partner.
-- What is proven, tested, designed or planned: [docs/STATUS.md](docs/STATUS.md).
+- What is formally verified, model verified, tested, designed or planned: [docs/STATUS.md](docs/STATUS.md).
 
 More: [unitedvaluta.com/postquantum](https://unitedvaluta.com/postquantum) · Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) ·
 Security reports: [SECURITY.md](SECURITY.md) (security@unitedvaluta.com, not public issues).
@@ -117,7 +117,7 @@ Security reports: [SECURITY.md](SECURITY.md) (security@unitedvaluta.com, not pub
 | [DESIGN_RATIONALE.md](DESIGN_RATIONALE.md) | why it is built this way, alternatives, costs |
 | [API_STABILITY.md](API_STABILITY.md) | what is fixed, what can change, error codes |
 | [assurance-lab/README.md](assurance-lab/README.md) | public per-commit test report (self-tested, not a validation) |
-| [docs/STATUS.md](docs/STATUS.md) | status matrix: what is proven, tested, designed or planned, generated from the evidence register |
+| [docs/STATUS.md](docs/STATUS.md) | status matrix: what is formally verified, model verified, tested, designed or planned, generated from the evidence register |
 | [PROVENANCE.md](PROVENANCE.md) | which upstream libraries, which versions, and their verification/audit status |
 | [SECURITY.md](SECURITY.md) | how to report a vulnerability |
 | [challenge/RULES.md](challenge/RULES.md) | public "Break UV-PQ" challenge (round 1 open) |

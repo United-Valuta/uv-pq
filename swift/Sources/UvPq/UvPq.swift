@@ -108,9 +108,9 @@ public enum UvPq {
     }
 
     /// requireSignature: nil = default (signers given => required), true = always, false = allow unsigned.
-    public static func open(_ envelope: Data, context: String, keys: [Data], signers: [Data] = [], requireSignature: Bool? = nil, allowV1: Bool = false) throws -> Opened {
+    public static func open(_ envelope: Data, context: String, keys: [Data], signers: [Data] = [], requireSignature: Bool? = nil, allowV1: Bool = false, euStrict: Bool = false) throws -> Opened {
         let ctx = Data(context.utf8), ks = frame(keys), ss = frame(signers)
-        let req: Int32 = (requireSignature == nil ? 0 : (requireSignature! ? 1 : 2)) | (allowV1 ? 4 : 0)  // v1 refused unless asked
+        let req: Int32 = (requireSignature == nil ? 0 : (requireSignature! ? 1 : 2)) | (allowV1 ? 4 : 0) | (euStrict ? 8 : 0)  // v1 refused unless asked; 8 = opt-in EU strict policy
         var kid = [UInt8](repeating: 0, count: 16)
         let pt = try with([envelope, ctx, ks, ss]) { p in
             try out { uvpq_open(p[0], envelope.count, p[1], ctx.count, p[2], ks.count, p[3], ss.count, req, $0, &kid) }
@@ -148,6 +148,11 @@ public enum UvPq {
     /// CNSA 2.0 policy: only the pure ML-DSA-87 suite (0x0105).
     public static func verifyCnsa2(_ pub: Data, context: String, message: Data, signature: Data) throws -> Bool {
         try verifyWith({ uvpq_verify_cnsa2($0, $1, $2, $3, $4, $5, $6, $7) }, pub, context, message, signature)
+    }
+
+    /// EU strict policy (opt-in, docs/EU_PROFILE.md): only 0x0101, 0x0102, 0x0104; 0x0103 and 0x0105 are refused with POLICY.
+    public static func verifyEuStrict(_ pub: Data, context: String, message: Data, signature: Data) throws -> Bool {
+        try verifyWith({ uvpq_verify_eu_strict($0, $1, $2, $3, $4, $5, $6, $7) }, pub, context, message, signature)
     }
 
     public static func verifyMany(context: String, message: Data, publics: [Data], signatures: [Data]) throws -> [Bool] {

@@ -21,9 +21,14 @@ objdump -d --no-show-raw-insn --demangle "$bin" | awk '
     if (fn ~ /ml_kem|mlkem|ml_dsa|mldsa|frodo/) {
       # Reviewed exception (2026-12-24, public run of 727da02, arm opt-level s): core'"'"'s Zip::new over slice
       # Chunks/ChunksMut divides the slice length by the chunk size (Chunks fields +8 / +16, zero-checked first) to
-      # get the iterator length. Both are public lengths fixed by the parameter set, not coefficients. Listed, not
-      # gated. Only this exact constructor shape is exempt; any other divide still fails.
-      if (fn ~ /^[0-9a-f]+ <<core::iter::adapters::zip::Zip<core::slice::iter::Chunks(Mut)?<[^ ]*, core::slice::iter::Chunks(Mut)?<u8>> as core::iter::adapters::zip::ZipImpl<.*>>::new>:$/) {
+      # get the iterator length. Both are public lengths fixed by the parameter set, not coefficients. The code is
+      # RustCrypto ml-kem 0.3.4 (reference / differential tests), NOT the shipping libcrux backend. Listed; the
+      # element type is pinned and the number of exempt divides must equal KS_EXPECT_EXEMPT (Lab R30-2).
+      # 2026-12-24 (private run of 7981ac82, arm opt-level s): the same two Zip::new bodies appeared under the
+      # ml_dsa BaseField name instead (identical generic code is folded into one symbol, whose name comes from either
+      # crate). Same instructions (Chunks +8 / +16, cbz zero check, udiv), so the pin allows ml_kem or ml_dsa
+      # BaseField; the count stays pinned at KS_EXPECT_EXEMPT, so a third instance still fails.
+      if (fn ~ /^[0-9a-f]+ <<core::iter::adapters::zip::Zip<core::slice::iter::Chunks(Mut)?<module_lattice::algebra::Elem<ml_(kem|dsa)::algebra::BaseField>>, core::slice::iter::Chunks(Mut)?<u8>> as core::iter::adapters::zip::ZipImpl<.*>>::new>:$/) {
         print "    [exempt: core Zip::new over slice Chunks, public lengths] " fn; next
       }
       print fn; print "    " $0
@@ -38,7 +43,11 @@ objdump -d --no-show-raw-insn --demangle "$bin" | awk '
     print "--- context: " fn; k = (n > 16) ? n - 16 : 0; for (i = k; i < n; i++) print "    " buf[i % 16]
   }' > divides-context.txt || true
 [ -s divides-context.txt ] && cat divides-context.txt
-echo "exempt divides (reviewed, public lengths): $(grep -c 'exempt:' divides.txt || true)"
+ex=$(grep -c 'exempt:' divides.txt || true)
+echo "exempt divides (reviewed, public lengths): $ex (expected ${KS_EXPECT_EXEMPT:-0})"
+if [ "$ex" != "${KS_EXPECT_EXEMPT:-0}" ]; then
+  echo "FINDING: exempt divide count $ex differs from the reviewed count ${KS_EXPECT_EXEMPT:-0}: review the new instance"; exit 1
+fi
 echo "hardware divides in lattice functions: $(grep -c '^    [^[]' divides.txt || true)"
 cat divides.txt
 if grep -v 'exempt:' divides.txt | grep -A1 -E 'ml_kem|mlkem' | grep -q '^    '; then

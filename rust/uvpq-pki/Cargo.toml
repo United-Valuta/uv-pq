@@ -1,0 +1,18 @@
+[package]
+name = "uvpq-pki"
+version = "0.1.0-preview.10"
+edition = "2024"
+rust-version = "1.87"
+license = "Apache-2.0 OR MIT"
+description = "UV-PQ PKI helpers: LMS/HSS signature verification (RFC 8554, firmware) and X.509 certificates signed with ML-DSA (verification only). No own primitives."
+publish = false
+
+[dependencies]
+lms-signature = "=0.1.0-rc.2"
+signature = "=3.0.0"
+uvpq = { path = "../uvpq" }
+x509-cert = "=0.3.2"
+
+[dev-dependencies]
+hex = "0.4"
+serde_json = "1"

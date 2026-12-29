@@ -9,6 +9,7 @@ CompositeAlgorithm: type
 CompositeKeyPair: type
 DEFAULT_ARGON2: object
 DEFAULT_POLICY: object
+EU_STRICT_POLICY: object
 EnvelopeVersion: object
 EnvelopeVersionId: type
 GENESIS: object
@@ -20,6 +21,7 @@ Keyring: class
 Kind: object
 KmsWrap: type
 LogCheckpoint: type
+MAX_DECAP_ATTEMPTS: number
 MEDIA_CONTEXT: string
 MLDSA65_ED25519_SHA512: object
 MLDSA_COSE: object

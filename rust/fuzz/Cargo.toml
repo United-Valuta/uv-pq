@@ -16,6 +16,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 uvpq = { path = "../uvpq" }
+# boundary targets (assurance FZ-1, 2026-12-29): the C ABI, the PKCS #11 token and the OpenSSL provider as rlibs
+uvpq-ffi = { path = "../uvpq-ffi" }
+uvpq-pkcs11 = { path = "../uvpq-pkcs11" }
+uvpq-ossl-provider = { path = "../uvpq-ossl-provider" }
 serde_json = "1"
 hex = "0.4"
 ml-kem = "=0.3.4"
@@ -106,6 +110,34 @@ bench = false
 [[bin]]
 name = "verify_rotation"
 path = "fuzz_targets/verify_rotation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tls_hybrid_shares"
+path = "fuzz_targets/tls_hybrid_shares.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ffi_entry"
+path = "fuzz_targets/ffi_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pkcs11_sequence"
+path = "fuzz_targets/pkcs11_sequence.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ossl_provider_kem"
+path = "fuzz_targets/ossl_provider_kem.rs"
 test = false
 doc = false
 bench = false

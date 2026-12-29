@@ -54,7 +54,11 @@ function guard(extra: SecureContextOptions): void {
 
 export interface PqTlsInfo {
   protocol: string | null;
-  /** Negotiated key-exchange group as reported by OpenSSL; null when Node does not report it (server side). */
+  /**
+   * Negotiated key-exchange group as reported by OpenSSL; null when Node does not report it (server side, and on the
+   * client side of older Node 24 builds: measured 2026-12-29, Node 24.12.0 reports no hybrid group, 24.22.1 does).
+   * null is never read as hybrid, so assertPqTls then fails closed.
+   */
   group: string | null;
   hybrid: boolean;
   /** Negotiated TLS 1.3 cipher suite (IANA name). */

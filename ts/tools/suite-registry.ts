@@ -4,13 +4,13 @@
 // Usage: node tools/suite-registry.ts [--check]   (writes ../SUITE_REGISTRY.json, or fails if it is stale)
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { AEAD_NAMES, ALL_SUITES, CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, KEM_NAMES, KemSuite, SIG_PARAMS, VERSION, type Policy } from '../src/suites.ts';
+import { AEAD_NAMES, ALL_SUITES, CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, EU_STRICT_POLICY, KEM_NAMES, KemSuite, SIG_PARAMS, VERSION, type Policy } from '../src/suites.ts';
 
 /** Suites defined in SPEC.md §3 that this TypeScript library refuses (Rust crate only). */
 const RUST_ONLY: ReadonlyMap<number, string> = new Map([[KemSuite.FRODO1344_MLKEM1024_P384, 'UVPQ-KEM-FRODO1344-MLKEM1024-P384']]);
 
 const hex = (n: number) => '0x' + n.toString(16).padStart(4, '0');
-const policies: [string, Policy][] = [['default', DEFAULT_POLICY], ['cat5', CAT5_POLICY], ['cnsa2', CNSA2_POLICY], ['all', ALL_SUITES]];
+const policies: [string, Policy][] = [['default', DEFAULT_POLICY], ['cat5', CAT5_POLICY], ['cnsa2', CNSA2_POLICY], ['eu-strict', EU_STRICT_POLICY], ['all', ALL_SUITES]];
 const inPolicies = (role: 'kem' | 'sig' | 'aead', id: number) =>
   policies.filter(([, p]) => (role === 'kem' ? p.kem : role === 'sig' ? p.sig : p.aead).includes(id)).map(([n]) => n);
 

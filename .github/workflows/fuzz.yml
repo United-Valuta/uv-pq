@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [open_envelope, verify_signature, decode_keys, unprotect_key, kem_raw, diff_mlkem, diff_mldsa, release_parse, provenance_verify, open_stream, kem_frodo, verify_rotation]
+        target: [open_envelope, verify_signature, decode_keys, unprotect_key, kem_raw, diff_mlkem, diff_mldsa, release_parse, provenance_verify, open_stream, kem_frodo, verify_rotation, tls_hybrid_shares, ffi_entry, pkcs11_sequence, ossl_provider_kem]
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

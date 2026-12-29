@@ -839,6 +839,7 @@ function buildComponents(col: Collector): { components: Component[]; refs: Map<s
       const name = h.ctx === 'hybrid' ? `${h.def.name} (hybrid component)` : h.ctx === 'fallback' ? `${h.def.name} (classical fallback)` : h.ctx === 'lockfile' ? `${h.def.name} (lockfile dependency)` : h.def.name;
       c = algorithmComponent(refs.get(a.key)!, h.def, name);
       props.splice(1, 0, P('quantumStatus', h.ctx === 'hybrid' ? 'classical-half-of-hybrid' : h.def.q));
+      props.push(...frameworkProps(h.def));
     } else if (h.kind === 'lib') {
       c = { type: 'library', 'bom-ref': refOf(`lib/${h.eco}/${slug(h.name)}`), name: h.name, purl: h.eco === 'npm' || h.eco === 'cargo' || h.eco === 'pypi' || h.eco === 'pub' ? `pkg:${h.eco}/${h.name.replace('@', '%40')}` : undefined };
       props.splice(0, 1, P('role', 'cryptographic library (version not resolved)'));
@@ -934,7 +935,10 @@ export async function generateCbom(dir: string | null, opts: CbomOptions = {}): 
       component: { type: 'application', 'bom-ref': 'scan-root', name: root ? basename(root) : 'tls-endpoints' },
       properties: [
         P('urgencyPolicy', 'CRITICAL = quantum-vulnerable key establishment / encryption (harvest-now-decrypt-later); HIGH = quantum-vulnerable signatures or public keys of undetermined use, and classically broken primitives (MD5, SHA-1, DES, 3DES, RC4, ECB); MEDIUM = AES-128 or unknown AES size for long-term data, 112-bit strength, HMAC-SHA-1, 64-bit block ciphers, classical TLS fallback groups; LOW = SHA-256-class hashes/MACs, PBKDF2/bcrypt, classical half of a detected hybrid; OK = AES-256, ChaCha20-Poly1305, SHA-384+, memory-hard KDFs, ML-KEM / ML-DSA / SLH-DSA and hybrids; UNKNOWN = not determinable statically.'),
-        P('reference', 'NIST IR 8547 (final), Transition to Post-Quantum Cryptography Standards, Oct 2026: quantum-vulnerable public-key algorithms (RSA, ECDSA, EdDSA, DH, ECDH) deprecated after 2030 and disallowed after 2035; 112-bit symmetric security and SHA-1 disallowed after 2030. https://csrc.nist.gov/pubs/ir/8547/final'),
+        P('reference', 'NIST IR 8547 (final), Transition to Post-Quantum Cryptography Standards, Oct 2026: quantum-vulnerable public-key algorithms (RSA, ECDSA, EdDSA, DH, ECDH) deprecated after 2030 and disallowed after 2035; 112-bit symmetric security disallowed in 2030 and SHA-1 disallowed in FIPS-validated modules after 2030 (section 4.1.3). https://csrc.nist.gov/pubs/ir/8547/final'),
+        P('reference', 'EU Coordinated Implementation Roadmap for the transition to PQC, NIS Cooperation Group, 23 Jun 2025 (property euRoadmap). https://digital-strategy.ec.europa.eu/en/library/coordinated-implementation-roadmap-transition-post-quantum-cryptography'),
+        P('reference', 'The PQC Migration Handbook, AIVD / CWI / TNO, revised and extended 2nd edition, Dec 2024: quantum weakness score 0/1/2 (section 2.2) and Table 4.2 (properties nlHandbookQuantumWeakness, nlHandbookLevel). For an application, the score is the highest of its algorithms, except for a hybrid-AND construction, where it is the lowest. https://www.aivd.nl/documenten/publicaties/2024/12/3/het-pqc-migratie-handboek'),
+        P('reference', 'ECCG Agreed Cryptographic Mechanisms v3.0, Dec 2026, EUCC (property eccgAcm3). https://certification.enisa.europa.eu/publications/eucc-guidelines-cryptography_en'),
         P('reference', 'NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), Aug 2024. https://csrc.nist.gov/projects/post-quantum-cryptography'),
         P('disclaimer', 'Static, heuristic inventory: it can miss uses (dynamic algorithm names, binaries, transitive code) and report false positives (comments, dead code, tests). Urgency is a triage aid, not a compliance verdict or certification. No algorithm or system is described as quantum-proof.'),
         P('safety', 'Read-only. PEM blocks: header type only, bodies never read into the output. Never opened: .env*, key.properties, keystores (listed by name only), anything under UnitedValuta-Keys. Skipped: node_modules, target, build, dist, .git, .dart_tool, .gradle, __pycache__, files > 2 MB.'),
@@ -945,6 +949,55 @@ export async function generateCbom(dir: string | null, opts: CbomOptions = {}): 
     },
     components,
   };
+}
+
+// ---------------------------------------------------------------- framework mapping (A7 / A9)
+// Each entry was read from the primary document on 2026-12-27; the source and section are in the text itself.
+// Only mechanisms these documents name are mapped; anything else gets no property (not "not agreed").
+const EU_ROADMAP = 'EU Coordinated Implementation Roadmap for the transition to PQC (NIS Cooperation Group, 23 Jun 2025, section 4): transition high-risk use cases by 31-12-2030, medium-risk by 31-12-2035, low-risk as far as feasible by 31-12-2035; use standardised and tested hybrid solutions whenever feasible and suitable';
+
+/** NL PQC Migration Handbook (AIVD/CWI/TNO, 2nd ed. Dec 2024, section 2.2): quantum weakness score 0 / 1 / 2. */
+export function handbookWeakness(d: AlgDef): '0' | '1' | '2' | undefined {
+  if (d.q === 'quantum-vulnerable') return '2';
+  if (d.q === 'post-quantum' || d.q === 'pq-hybrid') return '0';
+  if (d.q === 'symmetric') return '1';
+  return undefined;
+}
+
+/** NL PQC Migration Handbook Table 4.2 (recommended / acceptable parameter sets). */
+export function handbookLevel(d: AlgDef): string | undefined {
+  const n = d.name;
+  if (/^ML-KEM-1024$|^ML-DSA-87$/.test(n)) return 'recommended (Table 4.2), in hybrid combination';
+  if (/^ML-KEM-768$|^ML-DSA-65$/.test(n)) return 'acceptable (Table 4.2), in hybrid combination';
+  if (/^SLH-DSA/.test(n) && d.nistQ === 5) return 'recommended (Table 4.2)';
+  if (/^SLH-DSA/.test(n) && (d.nistQ === 3 || d.nistQ === 1)) return 'acceptable (Table 4.2)';
+  return undefined;
+}
+
+/** ECCG Agreed Cryptographic Mechanisms v3.0 (Dec 2026): R = recommended, A = admissible (both "agreed"). */
+export function eccgAcm3(d: AlgDef): string | undefined {
+  const n = d.name;
+  if (/^(X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024)$/.test(n)) return 'R: TLS 1.3 supported group (section 7, TLS v1.3 Supported Groups)';
+  if (/^ML-KEM-(768|1024)$/.test(n)) return 'R, but shall be combined with a classical mechanism (Notes 62, 63)';
+  if (/^ML-DSA-(65|87)$/.test(n)) return 'R, but should not be used standalone: combine with a classical signature (Notes 52, 57)';
+  if (/^SLH-DSA/.test(n) && (d.nistQ === 3 || d.nistQ === 5)) return 'R, standalone allowed (Notes 53, 54)';
+  if (/^SLH-DSA/.test(n) && d.nistQ === 1) return 'not agreed: only SLH-DSA security levels 3 and 5 are agreed (Note 53)';
+  if (/^(LMS|HSS|XMSS)/.test(n)) return 'R, standalone allowed; state management required (Notes 54, 55)';
+  if (/^(X-Wing|MLKEM1024-P384)$/.test(n)) return 'components agreed (ML-KEM R; X25519 / P-384 A); combiner has the one-step shape of section 3.9 / SP 800-227 4.6.2 but no SP 800-56C counter prefix (docs/EU_PROFILE.md)';
+  if (/^(X25519|X448|ECDH|EdDSA|Ed25519|Ed448|ECDSA)\b/.test(n)) return 'A (admissible); quantum-vulnerable: where quantum resistance is required, combine with a quantum-resistant mechanism (Notes 51, 61)';
+  return undefined;
+}
+
+export function frameworkProps(d: AlgDef) {
+  const out = [];
+  const hw = handbookWeakness(d);
+  if (hw) out.push(P('nlHandbookQuantumWeakness', hw));
+  const hl = handbookLevel(d);
+  if (hl) out.push(P('nlHandbookLevel', hl));
+  if (d.q === 'quantum-vulnerable') out.push(P('euRoadmap', EU_ROADMAP));
+  const e = eccgAcm3(d);
+  if (e) out.push(P('eccgAcm3', e));
+  return out;
 }
 
 // ---------------------------------------------------------------- summary

@@ -346,12 +346,18 @@ function parse(env: Uint8Array, policy: Policy): Parsed {
 // matches one of our keys, skip any that fails to decapsulate/unwrap, and accept only a
 // data key that (v2) reproduces the key commitment and authenticates the first payload
 // record (attack-lab F-01, F-02). The commitment is checked before any payload byte is used.
+// Pre-audit 2026-12-29 (C-F4): an injected envelope may carry up to MAX_RECIPIENTS stanzas under our kid,
+// each costing a decapsulation. At most MAX_DECAP_ATTEMPTS are tried per call; beyond that the open fails AUTH.
+export const MAX_DECAP_ATTEMPTS = 8;
+
 function recoverDek(core: Core, stanzas: Stanza[], keys: SecretKey[], first: FirstRecord | null): Buffer {
   let matched = false;
+  let attempts = 0;
   for (const k of keys) {
     if (k.kind !== Kind.KemSecretKey) continue;
     for (const s of stanzas) {
       if (s.kemSuite !== k.suite || !s.kid.equals(k.publicKey.kid)) continue;
+      if (++attempts > MAX_DECAP_ATTEMPTS) throw new UvPqError('AUTH', 'too many stanzas for the given keys');
       let dek: Buffer | null = null;
       try {
         dek = unwrapWith(core, s, k);
@@ -489,7 +495,9 @@ export function open(env: Uint8Array, opts: OpenOptions): Opened {
 }
 
 /** Upper bound for one stanza's kemCt when reading a header from a stream (parse() then checks the exact size). */
-const STREAM_KEM_CT_MAX = 4096;
+// Pre-audit 2026-12-29: was 4096; now the largest ciphertext of any suite (0x0004: 23 361 bytes) so the stream reader and
+// the in-memory parser refuse the same inputs with the same code (the exact size and the suite are checked in parse).
+const STREAM_KEM_CT_MAX = 23_361;
 
 /**
  * Pull-based reader over a ByteSource with one-record lookahead (needed to know which record is last).
@@ -687,8 +695,11 @@ export function rewrap(env: Uint8Array, opts: RewrapOptions): Buffer {
   const p = parse(env, policy);
   const dek = recoverDek(p.core, p.stanzas, opts.using, firstRecordOf(p));
   const removed = (opts.remove ?? []).map((k) => Buffer.from(k));
-  const kept = p.stanzas.filter((s) => !removed.some((k) => k.equals(s.kid)));
-  const added = (opts.add ?? []).filter((a) => !kept.some((s) => s.kid.equals(a.kid))).map((a) => wrapFor(p.core, a, dek, policy));
+  // Pre-audit 2026-12-29: stanzas are unauthenticated (SPEC §6); an existing stanza under an added kid may be injected.
+  // Drop it and wrap fresh, once per added kid.
+  const add = (opts.add ?? []).filter((a, i, all) => all.findIndex((b) => Buffer.from(b.kid).equals(Buffer.from(a.kid))) === i);
+  const kept = p.stanzas.filter((s) => !removed.some((k) => k.equals(s.kid)) && !add.some((a) => s.kid.equals(a.kid)));
+  const added = add.map((a) => wrapFor(p.core, a, dek, policy));
   wipe(dek);
   const stanzas = [...kept, ...added];
   if (stanzas.length < 1 || stanzas.length > MAX_RECIPIENTS) throw new UvPqError('ENCODE', 'recipient count after rewrap');

@@ -97,6 +97,7 @@ _SIGNATURES = {
     "uvpq_sign": ([_P, _N, _P, _N, _P, _N, _B], _I),
     "uvpq_verify": ([_P, _N, _P, _N, _P, _N, _P, _N], _I),
     "uvpq_verify_cnsa2": ([_P, _N, _P, _N, _P, _N, _P, _N], _I),
+    "uvpq_verify_eu_strict": ([_P, _N, _P, _N, _P, _N, _P, _N], _I),
     "uvpq_verify_many": ([_P, _N, _P, _N, _P, _N, _P, _N, _B], _I),
     "uvpq_protect_kek": ([_P, _N, _P, _P, _N, _B], _I),
     "uvpq_unprotect_kek": ([_P, _N, _P, _B], _I),
@@ -167,11 +168,13 @@ class UvPq:
         return self._out(self._l.uvpq_seal, plaintext, len(plaintext), ctx, len(ctx), rec, len(rec), s, len(s))
 
     def open(self, envelope: bytes, context: str, keys: Sequence[bytes], signers: Sequence[bytes] = (),
-             require_signature: Optional[bool] = None, allow_v1: bool = False) -> Opened:
+             require_signature: Optional[bool] = None, allow_v1: bool = False, eu_strict: bool = False) -> Opened:
         ctx, ks, ss = context.encode(), frame(keys), frame(signers)
         req = 0 if require_signature is None else (1 if require_signature else 2)
         if allow_v1:  # legacy v1 is not key-committing; refused unless asked (red team U1b)
             req |= 4
+        if eu_strict:  # opt-in EU strict policy (UVPQ_OPEN_EU_STRICT)
+            req |= 8
         kid = (C.c_uint8 * 16)()
         b = _Buf()
         r = self._l.uvpq_open(envelope, len(envelope), ctx, len(ctx), ks, len(ks), ss, len(ss), req, C.byref(b), kid)
@@ -196,6 +199,10 @@ class UvPq:
         """CNSA 2.0 policy: accepts only the pure ML-DSA-87 suite (0x0105)."""
         return self._verify(self._l.uvpq_verify_cnsa2, public, context, message, signature)
 
+    def verify_eu_strict(self, public: bytes, context: str, message: bytes, signature: bytes) -> bool:
+        """EU strict policy (opt-in, docs/EU_PROFILE.md): only 0x0101, 0x0102, 0x0104; 0x0103 and 0x0105 are refused with POLICY."""
+        return self._verify(self._l.uvpq_verify_eu_strict, public, context, message, signature)
+
     def _verify(self, fn, public, context, message, signature) -> bool:
         ctx = context.encode()
         r = fn(public, len(public), ctx, len(ctx), message, len(message), signature, len(signature))
@@ -217,13 +224,19 @@ class UvPq:
     def kem_encapsulate(self, suite: int, public: bytes) -> tuple[bytes, bytes]:
         ss = (C.c_uint8 * 32)()
         b = _Buf()
-        self._ok(self._l.uvpq_kem_encapsulate(suite, public, len(public), C.byref(b), ss))
-        return self._take(b), bytes(ss)
+        try:
+            self._ok(self._l.uvpq_kem_encapsulate(suite, public, len(public), C.byref(b), ss))
+            return self._take(b), bytes(ss)
+        finally:
+            C.memset(ss, 0, 32)  # assurance B-1: wipe the native copy of the shared secret
 
     def kem_decapsulate(self, suite: int, seed: bytes, ciphertext: bytes) -> bytes:
         ss = (C.c_uint8 * 32)()
-        self._ok(self._l.uvpq_kem_decapsulate(suite, seed, len(seed), ciphertext, len(ciphertext), ss))
-        return bytes(ss)
+        try:
+            self._ok(self._l.uvpq_kem_decapsulate(suite, seed, len(seed), ciphertext, len(ciphertext), ss))
+            return bytes(ss)
+        finally:
+            C.memset(ss, 0, 32)  # assurance B-1
 
     def protect_with_kek(self, secret: bytes, kek: bytes, label: str = "") -> bytes:
         if len(kek) != 32:

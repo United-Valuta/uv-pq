@@ -92,6 +92,25 @@ def rotation_seeds(v, counts):
             put("verify_rotation", params + det(f"rotation {reason} {sel}", 3), counts)
 
 
+def u16le(b: bytes) -> bytes:
+    return len(b).to_bytes(2, "little") + b
+
+
+def boundary_seeds(v, counts):
+    """Seeds for the boundary targets of the 2026-12-29 assurance pass (FZ-1): TLS key shares, C ABI, PKCS #11, provider."""
+    for g in range(3):
+        put("tls_hybrid_shares", bytes([4 | g]) + det(f"tls share {g}", 64), counts)
+        put("tls_hybrid_shares", bytes([g]) + det(f"tls short {g}", 31), counts)
+        put("ossl_provider_kem", bytes([g]) + det(f"ossl share {g}", 97), counts)
+    env = bytes.fromhex(v["envelopes"][0]["object"])
+    for sel in range(12):
+        body = env if sel in (4, 5) else det(f"ffi {sel}", 48)
+        put("ffi_entry", bytes([sel]) + u16le(body) + u16le(b"uv-test/fuzz") + u16le(det(f"ffi c {sel}", 16)) + u16le(b""), counts)
+    # PKCS #11 programs: open a session, generate an ML-KEM / ML-DSA key pair, use it, read attributes
+    put("pkcs11_sequence", bytes([0, 0, 6, 2, 2, 0, 1, 0x00, 0, 0, 11, 2, 1, 3, 0, 2, 5, 2, 3, 1, 0x16, 32]), counts)
+    put("pkcs11_sequence", bytes([0, 0, 6, 2, 2, 2, 1, 0x00, 2, 0, 7, 2, 0, 0, 0, 3, 3, 9, 2, 3, 1, 2]), counts)
+
+
 def main():
     counts = {}
     v = load("uvpq-v1-vectors.json")
@@ -129,6 +148,7 @@ def main():
         put("open_stream", bytes.fromhex(e["object"]), counts)
     frodo_seeds(counts)
     rotation_seeds(v, counts)
+    boundary_seeds(v, counts)
     for t, n in sorted(counts.items()):
         print(f"{t}: {n} seed(s)")
 

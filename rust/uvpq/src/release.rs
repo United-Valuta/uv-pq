@@ -889,12 +889,16 @@ pub struct ChannelState {
 pub struct ReleaseState {
     pub cert_issued_at_ms: String,
     pub root_set_version: u64,
+    /// SHA-256 (lowercase hex) of the canonical encoding of the root set seen at `root_set_version`.
+    /// Absent in older state files; once present, a different set under the same version is a fork
+    /// and is refused (pre-audit 2026-12-29, release F1).
+    pub root_set_sha256: Option<String>,
     pub channels: Vec<(String, ChannelState)>,
 }
 
 impl Default for ReleaseState {
     fn default() -> Self {
-        Self { cert_issued_at_ms: "0".into(), root_set_version: 0, channels: Vec::new() }
+        Self { cert_issued_at_ms: "0".into(), root_set_version: 0, root_set_sha256: None, channels: Vec::new() }
     }
 }
 
@@ -918,6 +922,11 @@ pub fn parse_state(text: &str) -> Option<ReleaseState> {
             f as u64
         }
     };
+    let root_set_sha256 = match s.get("rootSetSha256") {
+        None => None,
+        Some(J::Str(h)) if is_hex_lower(h, 64) => Some(h.clone()),
+        Some(_) => return None,
+    };
     let J::Obj(entries) = s.get("channels")? else { return None };
     let mut channels = Vec::with_capacity(entries.len());
     for (k, e) in entries {
@@ -934,7 +943,7 @@ pub fn parse_state(text: &str) -> Option<ReleaseState> {
         }
         channels.push((k.clone(), ChannelState { sequence: seq as u64, manifest_sha256: h.clone() }));
     }
-    Some(ReleaseState { cert_issued_at_ms: cert, root_set_version, channels })
+    Some(ReleaseState { cert_issued_at_ms: cert, root_set_version, root_set_sha256, channels })
 }
 
 /// A string as `JSON.stringify` writes it.
@@ -971,9 +980,10 @@ pub fn encode_state(s: &ReleaseState) -> String {
         format!("{{\n{}\n  }}", e.join(",\n"))
     };
     format!(
-        "{{\n  \"format\": \"{STATE_FORMAT}\",\n  \"certIssuedAtMs\": {},\n  \"rootSetVersion\": {},\n  \"channels\": {}\n}}\n",
+        "{{\n  \"format\": \"{STATE_FORMAT}\",\n  \"certIssuedAtMs\": {},\n  \"rootSetVersion\": {},{}\n  \"channels\": {}\n}}\n",
         js_str(&s.cert_issued_at_ms),
         s.root_set_version,
+        s.root_set_sha256.as_ref().map(|h| format!("\n  \"rootSetSha256\": {},", js_str(h))).unwrap_or_default(),
         channels
     )
 }
@@ -1124,6 +1134,14 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if set.version < state.root_set_version {
         return fail(Exit::KeyRollback, format!("root set {} older than set {} already seen", set.version, state.root_set_version));
     }
+    let set_digest = sha256_hex(&encode_root_set(set.version, set.k, &set.roots)?);
+    if set.version == state.root_set_version {
+        if let Some(seen) = &state.root_set_sha256 {
+            if *seen != set_digest {
+                return fail(Exit::KeyRollback, format!("root set {} differs from the set {} already seen (fork)", set.version, set.version));
+            }
+        }
+    }
     let seen_cert: u128 = state.cert_issued_at_ms.parse().expect("1..20 digits");
     if (issued_at_ms as u128) < seen_cert {
         return fail(Exit::KeyRollback, "release-key statement older than one already seen");
@@ -1170,8 +1188,9 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if (issued_at_ms as u128) > seen_cert {
         state.cert_issued_at_ms = issued_at_ms.to_string();
     }
-    if set.version > state.root_set_version {
+    if set.version > state.root_set_version || state.root_set_sha256.is_none() {
         state.root_set_version = set.version;
+        state.root_set_sha256 = Some(set_digest);
     }
     write_state(a.state_path, &state)?;
     Ok(m)
@@ -1395,6 +1414,7 @@ mod tests {
         let s = ReleaseState {
             cert_issued_at_ms: "1800000000000".into(),
             root_set_version: 2,
+            root_set_sha256: Some(H64.into()),
             channels: vec![
                 ("uv-browser/stable".into(), ChannelState { sequence: 5, manifest_sha256: H64.into() }),
                 ("uv-cli/beta".into(), ChannelState { sequence: 1, manifest_sha256: H64.into() }),
@@ -1403,6 +1423,8 @@ mod tests {
         let text = encode_state(&s);
         assert!(text.contains("\n  \"channels\": {\n    \"uv-browser/stable\": {\n      \"sequence\": 5,\n      \"manifestSha256\": \""));
         assert_eq!(parse_state(&text).unwrap(), s);
+        assert!(text.contains("\n  \"rootSetVersion\": 2,\n  \"rootSetSha256\": \""));
+        assert!(parse_state(&text.replace(H64, "zz")).is_none());
         // preview.8 files have no rootSetVersion; JSON.parse semantics for repeated keys (first position, last value)
         let old = format!("{{\"format\":\"uv-release-state/1\",\"certIssuedAtMs\":\"0\",\"channels\":{{\"a/b\":{{\"sequence\":1,\"manifestSha256\":\"{H64}\"}},\"c/d\":{{\"sequence\":2,\"manifestSha256\":\"{H64}\"}},\"a/b\":{{\"sequence\":3,\"manifestSha256\":\"{H64}\"}}}}}}");
         let p = parse_state(&old).unwrap();

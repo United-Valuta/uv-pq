@@ -1,6 +1,6 @@
 # Moving your company to post-quantum cryptography with UV-PQ
 
-Status 2026-12-09. UV-PQ is free (Apache-2.0), built on NIST FIPS 203/204/205, hybrid by default and not yet
+Status 2026-12-09. UV-PQ is free (Apache-2.0 OR MIT), built on NIST FIPS 203/204/205, hybrid by default and not yet
 externally audited. This guide is the order of work we recommend, with the tool or document for each step. It is
 the same order United Valuta follows for its own products.
 

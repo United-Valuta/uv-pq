@@ -1,5 +1,5 @@
 /*
- * United Valuta PQ (UV-PQ v1) — C ABI.  Licence: Apache-2.0.
+ * United Valuta PQ (UV-PQ v1) — C ABI.  Licence: Apache-2.0 OR MIT.
  * Built on NIST FIPS 203/204/205 (hybrid with X25519/Ed25519). Not yet externally audited.
  *
  * Conventions
@@ -83,11 +83,12 @@ int32_t uvpq_seal(const uint8_t *plaintext, size_t plaintext_len,
                   uvpq_buf *out);
 
 #define UVPQ_OPEN_ALLOW_V1 4  /* uvpq_open: accept legacy v1 envelopes, which are not key-committing */
+#define UVPQ_OPEN_EU_STRICT 8 /* uvpq_open: use the opt-in EU strict policy (refuses 0x0103 etc. with UVPQ_ERR_POLICY) */
 int32_t uvpq_open(const uint8_t *envelope, size_t envelope_len,
                   const uint8_t *context, size_t context_len,
                   const uint8_t *keys, size_t keys_len,              /* framed KEM secret keys */
                   const uint8_t *signers, size_t signers_len,        /* framed signature public keys */
-                  int32_t require_signature,                         /* low bits: 0 = default: signers given => signature required; 1 = always; 2 = allow unsigned; | UVPQ_OPEN_ALLOW_V1 to accept legacy v1 (refused otherwise) */
+                  int32_t require_signature,                         /* low bits: 0 = default: signers given => signature required; 1 = always; 2 = allow unsigned; | UVPQ_OPEN_ALLOW_V1 to accept legacy v1 (refused otherwise); | UVPQ_OPEN_EU_STRICT for the EU strict policy */
                   uvpq_buf *out,
                   uint8_t *out_signer_kid16);                        /* optional; zeros if unsigned */
 
@@ -106,6 +107,13 @@ int32_t uvpq_verify(const uint8_t *pub, size_t pub_len,
                     const uint8_t *context, size_t context_len,
                     const uint8_t *message, size_t message_len,
                     const uint8_t *signature, size_t signature_len);
+
+/* HSS/LMS signature verification (RFC 8554), only in builds with the Rust feature `lms`. public = HSS public key
+ * (u32 L || LMS public key). Supported: LM_SHA256_M32_H5 and H10 with every LM-OTS W. Returns 1 valid, 0 not valid,
+ * -2 (DECODE) malformed, -4 (SUITE) unsupported LMS/LM-OTS type. Verification only. */
+int32_t uvpq_lms_verify_hss(const uint8_t *pub, size_t pub_len,
+                            const uint8_t *message, size_t message_len,
+                            const uint8_t *signature, size_t signature_len);
 
 int32_t uvpq_protect_kek(const uint8_t *secret, size_t secret_len, const uint8_t kek32[32],
                          const uint8_t *label, size_t label_len, uvpq_buf *out);
@@ -169,6 +177,14 @@ int32_t uvpq_verify_cat5(const uint8_t *pub, size_t pub_len,
                          const uint8_t *context, size_t context_len,
                          const uint8_t *message, size_t message_len,
                          const uint8_t *signature, size_t signature_len);
+
+/* As uvpq_verify, under the opt-in EU strict policy (docs/EU_PROFILE.md): suites 0x0101, 0x0102, 0x0104
+ * only; 0x0103 (SLH-DSA-128s) and 0x0105 return UVPQ_ERR_POLICY. For envelopes pass UVPQ_OPEN_EU_STRICT
+ * to uvpq_open. The default policy is unchanged. */
+int32_t uvpq_verify_eu_strict(const uint8_t *pub, size_t pub_len,
+                              const uint8_t *context, size_t context_len,
+                              const uint8_t *message, size_t message_len,
+                              const uint8_t *signature, size_t signature_len);
 
 /* As uvpq_verify, under the CNSA 2.0 pure-PQ policy (SPEC.md §3.2): only suite 0x0105 (pure ML-DSA-87);
  * hybrid signatures return UVPQ_ERR_POLICY. Pure keys (KEM 0x0003, SIG 0x0105) are generated with

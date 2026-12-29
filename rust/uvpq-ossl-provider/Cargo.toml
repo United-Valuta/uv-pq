@@ -1,0 +1,26 @@
+[package]
+name = "uvpq-ossl-provider"
+version = "0.1.0-preview.10"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "OpenSSL 3 provider for the RFC 10024 hybrid TLS groups, backed by the UV-PQ v1 Rust core. Preview, not yet externally audited."
+repository = "https://github.com/United-Valuta/uv-pq"
+publish = false
+rust-version = "1.85"
+
+[lib]
+# Loaded by OpenSSL as a module (copied to <modules dir>/uvpq.so); exports OSSL_provider_init.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# CI negative control only (openssl-provider/DESIGN.md test 4): swaps the two halves of the shared secret, which must
+# make interoperability with OpenSSL 3.5's own implementation FAIL. Never enable in a real build.
+negative-control-swap-secret = []
+
+[dependencies]
+uvpq = { path = "../uvpq", version = "=0.1.0-preview.10" }
+zeroize = "1.9.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] } # set by cargo-fuzz

@@ -151,6 +151,18 @@ public final class UvPqTest {
     byte[] again = UvPq.protectWithHardware(hk[0], UvPq.HW_SOFTWARE_TEST, "a", hw, "");
     check(Arrays.equals(UvPq.unprotectWithHardware(again, UvPq.HW_SOFTWARE_TEST, "a", hw), hk[0]), "JNI usable after a thrown callback");
 
+    // EU strict policy (opt-in): SLH-DSA-128s (0x0103) verifies under the default policy, is refused under EU strict
+    byte[][] slh = UvPq.generateSigKey(UvPq.SIG_SLHDSA128S_ED25519);
+    byte[] slhSig = UvPq.sign(slh[0], "uv-jvm/eu", msg);
+    check(UvPq.verify(slh[1], "uv-jvm/eu", msg, slhSig), "0x0103 verifies under the default policy");
+    throwsCode(() -> UvPq.verifyEuStrict(slh[1], "uv-jvm/eu", msg, slhSig), "POLICY", "EU strict refuses 0x0103 verify");
+    byte[][] h = UvPq.generateSigKey(UvPq.SIG_MLDSA65_ED25519);
+    check(UvPq.verifyEuStrict(h[1], "uv-jvm/eu", msg, UvPq.sign(h[0], "uv-jvm/eu", msg)), "EU strict accepts 0x0101");
+    byte[][] ek = UvPq.generateKemKey(UvPq.KEM_XWING);
+    byte[] eenv = UvPq.seal(msg, "uv-jvm/eu", List.of(ek[1]), slh[0]);
+    check(Arrays.equals(UvPq.open(eenv, "uv-jvm/eu", List.of(ek[0]), List.of(slh[1]), true).plaintext, msg), "0x0103-signed envelope opens by default");
+    throwsCode(() -> UvPq.open(eenv, "uv-jvm/eu", List.of(ek[0]), List.of(slh[1]), true, false, true), "POLICY", "EU strict refuses 0x0103-signed envelope");
+
     System.out.println("UvPqTest: " + checks + " checks passed");
   }
 

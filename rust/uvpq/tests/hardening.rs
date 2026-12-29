@@ -236,3 +236,69 @@ fn t_vas_slh_verify_after_sign_refuses_faulty_slh_and_pure_mldsa() {
     let bad = SecretKey { kind: md.kind, suite: SIG_MLDSA87, key: zeroize::Zeroizing::new(k), public_key: md.public_key.clone() };
     assert_eq!(code(sign(&bad, "tvas", b"m")), "BACKEND");
 }
+
+// ---- pre-audit 2026-12-29: a stanza injected under the NEW kid must not make rewrap skip the new recipient ----
+
+fn find(h: &[u8], n: &[u8]) -> usize {
+    h.windows(n.len()).position(|w| w == n).expect("kid present")
+}
+
+#[test]
+fn preaudit_rewrap_injected_stanza_under_new_kid() {
+    let p = Policy::default();
+    let (old, new) = (generate_kem_key(), generate_kem_key());
+    let env = seal(b"precious backup", &SealOptions { context: "uv-backup/archive", recipients: &[old.public_key.clone()], signer: None }).unwrap();
+    // A well-formed stanza for the NEW kid that wraps an unrelated DEK: cut it out of another envelope.
+    let other = seal(b"junk", &SealOptions { context: "uv-backup/archive", recipients: &[new.public_key.clone()], signer: None }).unwrap();
+    let s0 = find(&other, &new.public_key.kid) - 2;
+    let ct_len = u32::from_be_bytes(other[s0 + 18..s0 + 22].try_into().unwrap()) as usize;
+    let w0 = s0 + 22 + ct_len;
+    let w_len = u32::from_be_bytes(other[w0..w0 + 4].try_into().unwrap()) as usize;
+    let junk = &other[s0..w0 + 4 + w_len];
+    // Insert it before the genuine stanza and bump the recipient count.
+    let k0 = find(&env, &old.public_key.kid) - 2;
+    let mut t = env[..k0].to_vec();
+    t.extend_from_slice(junk);
+    t.extend_from_slice(&env[k0..]);
+    let c = u16::from_be_bytes(t[k0 - 2..k0].try_into().unwrap()) + 1;
+    t[k0 - 2..k0].copy_from_slice(&c.to_be_bytes());
+    let ks = [&old];
+    let opened = open(&t, &OpenOptions { allow_v1: false, context: "uv-backup/archive", keys: &ks, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() }).unwrap();
+    assert_eq!(&opened.plaintext[..], b"precious backup", "the injected stanza does not block opening");
+    let moved = rewrap(&t, &[&old], &[new.public_key.clone(), new.public_key.clone()], &[old.public_key.kid], &p).unwrap();
+    let kn = [&new];
+    let got = open(&moved, &OpenOptions { allow_v1: false, context: "uv-backup/archive", keys: &kn, signers: &[], require_signature: false, allow_unsigned: true, policy: p }).unwrap();
+    assert_eq!(&got.plaintext[..], b"precious backup", "rewrap wrapped the real DEK for the new key");
+}
+
+/// Pre-audit 2026-12-29 (C-F4), Rust side: decapsulations per open are capped at MAX_DECAP_ATTEMPTS. Stanzas cut from
+/// another envelope sealed to the same key (same suite and kid, unrelated DEK) are inserted before the genuine one.
+#[test]
+fn preaudit_decapsulations_per_open_are_capped() {
+    let p = Policy::default();
+    let k = generate_kem_key();
+    let env = seal(b"x", &SealOptions { context: "uv-backup/archive", recipients: &[k.public_key.clone()], signer: None }).unwrap();
+    let other = seal(b"junk", &SealOptions { context: "uv-backup/archive", recipients: &[k.public_key.clone()], signer: None }).unwrap();
+    let s0 = find(&other, &k.public_key.kid) - 2;
+    let ct_len = u32::from_be_bytes(other[s0 + 18..s0 + 22].try_into().unwrap()) as usize;
+    let w0 = s0 + 22 + ct_len;
+    let w_len = u32::from_be_bytes(other[w0..w0 + 4].try_into().unwrap()) as usize;
+    let junk = other[s0..w0 + 4 + w_len].to_vec();
+    let pad = |n: usize| -> Vec<u8> {
+        let k0 = find(&env, &k.public_key.kid) - 2;
+        let mut t = env[..k0].to_vec();
+        for _ in 0..n {
+            t.extend_from_slice(&junk);
+        }
+        t.extend_from_slice(&env[k0..]);
+        let c = u16::from_be_bytes(t[k0 - 2..k0].try_into().unwrap()) + n as u16;
+        t[k0 - 2..k0].copy_from_slice(&c.to_be_bytes());
+        t
+    };
+    let ks = [&k];
+    let o = |t: &[u8]| open(t, &OpenOptions { allow_v1: false, context: "uv-backup/archive", keys: &ks, signers: &[], require_signature: false, allow_unsigned: true, policy: p.clone() });
+    // 7 injected + the genuine stanza = 8 attempts: still opens
+    assert_eq!(&o(&pad(uvpq::envelope::MAX_DECAP_ATTEMPTS - 1)).unwrap().plaintext[..], b"x");
+    // one more and the genuine stanza is never reached
+    assert!(matches!(o(&pad(uvpq::envelope::MAX_DECAP_ATTEMPTS)), Err(uvpq::Error::Auth)));
+}

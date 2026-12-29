@@ -506,11 +506,16 @@ export interface ReleaseState {
   certIssuedAtMs: string;
   /** Newest root-set version seen; older sets are refused. Absent in preview.8 state files (= 0). */
   rootSetVersion: number;
+  /**
+   * SHA-256 (hex) of the canonical root set seen at rootSetVersion. Absent in older state files; once present,
+   * a different set under the same version is a fork and is refused (pre-audit 2026-12-29, release F1).
+   */
+  rootSetSha256?: string;
   channels: Record<string, { sequence: number; manifestSha256: string }>;
 }
 
 function readState(path: string): ReleaseState {
-  if (!existsSync(path)) return { format: 'uv-release-state/1', certIssuedAtMs: '0', rootSetVersion: 0, channels: {} };
+  if (!existsSync(path)) return { format: 'uv-release-state/1', certIssuedAtMs: '0', rootSetVersion: 0, rootSetSha256: undefined, channels: {} };
   const corrupt = () => fail(Exit.USAGE, 'state file is corrupt (refusing to treat it as empty)');
   let s: ReleaseState;
   try {
@@ -524,11 +529,12 @@ function readState(path: string): ReleaseState {
   if (typeof s !== 'object' || s === null || Array.isArray(s) || s.format !== 'uv-release-state/1' ||
     typeof s.certIssuedAtMs !== 'string' || !/^\d{1,20}$/.test(s.certIssuedAtMs) ||
     (s.rootSetVersion !== undefined && (!Number.isSafeInteger(s.rootSetVersion) || s.rootSetVersion < 0)) ||
+    (s.rootSetSha256 !== undefined && (typeof s.rootSetSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(s.rootSetSha256))) ||
     typeof s.channels !== 'object' || s.channels === null || Array.isArray(s.channels) || !Object.values(s.channels).every(okEntry)) {
     corrupt();
   }
   return {
-    format: s.format, certIssuedAtMs: s.certIssuedAtMs, rootSetVersion: s.rootSetVersion ?? 0,
+    format: s.format, certIssuedAtMs: s.certIssuedAtMs, rootSetVersion: s.rootSetVersion ?? 0, rootSetSha256: s.rootSetSha256,
     channels: Object.fromEntries(Object.entries(s.channels).map(([k, e]) => [k, { sequence: e.sequence, manifestSha256: e.manifestSha256 }])),
   };
 }
@@ -598,6 +604,10 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
 
     const state = readState(a.statePath);
     if (set.version < state.rootSetVersion) fail(Exit.KEY_ROLLBACK, `root set ${set.version} older than set ${state.rootSetVersion} already seen`);
+    const setDigest = createHash('sha256').update(encodeRootSet(set)).digest('hex');
+    if (set.version === state.rootSetVersion && state.rootSetSha256 !== undefined && state.rootSetSha256 !== setDigest) {
+      fail(Exit.KEY_ROLLBACK, `root set ${set.version} differs from the set ${set.version} already seen (fork)`);
+    }
     if (issuedAtMs < BigInt(state.certIssuedAtMs)) fail(Exit.KEY_ROLLBACK, 'release-key statement older than one already seen');
     const key = `${m.product}/${m.channel}`;
     const digest = createHash('sha256').update(a.manifest).digest('hex');
@@ -626,7 +636,10 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
 
     state.channels[key] = { sequence: m.sequence, manifestSha256: digest };
     if (issuedAtMs > BigInt(state.certIssuedAtMs)) state.certIssuedAtMs = issuedAtMs.toString();
-    if (set.version > state.rootSetVersion) state.rootSetVersion = set.version;
+    if (set.version > state.rootSetVersion || state.rootSetSha256 === undefined) {
+      state.rootSetVersion = set.version;
+      state.rootSetSha256 = setDigest;
+    }
     writeState(a.statePath, state);
     return { exit: Exit.OK, message: `OK ${m.product}/${m.channel} ${m.version} sequence ${m.sequence}, ${m.files.length} file(s)`, manifest: m };
   } catch (e) {

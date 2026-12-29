@@ -13,6 +13,7 @@
       ],
       "policies": [
         "default",
+        "eu-strict",
         "all"
       ]
     },
@@ -27,6 +28,7 @@
       "policies": [
         "default",
         "cat5",
+        "eu-strict",
         "all"
       ]
     },
@@ -62,6 +64,7 @@
       ],
       "policies": [
         "default",
+        "eu-strict",
         "all"
       ]
     },
@@ -76,6 +79,7 @@
       "policies": [
         "default",
         "cat5",
+        "eu-strict",
         "all"
       ]
     },
@@ -103,6 +107,7 @@
       "policies": [
         "default",
         "cat5",
+        "eu-strict",
         "all"
       ]
     },
@@ -131,6 +136,7 @@
         "default",
         "cat5",
         "cnsa2",
+        "eu-strict",
         "all"
       ]
     }

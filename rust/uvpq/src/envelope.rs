@@ -22,8 +22,10 @@ use crate::{kem_suite, Error};
 pub const CHUNK_LOG2: u8 = 16;
 const CHUNK: usize = 1 << CHUNK_LOG2;
 const RECORD_MAX: usize = CHUNK + 16;
-/// Upper bound for one stanza's kemCt while reading a header from a stream (`parse` checks the exact size).
-const STREAM_KEM_CT_MAX: usize = 4096;
+/// Upper bound for one stanza's kemCt while reading a header from a stream (`parse` checks the exact size and the
+/// policy). Pre-audit 2026-12-29: was 4096, which refused every suite 0x0004 stanza (23 361 bytes) with DECODE in
+/// `open_stream` while `open` reads it; now the largest ciphertext of any implemented suite, so both openers agree.
+const STREAM_KEM_CT_MAX: usize = crate::frodo1344_mlkem1024_p384::CIPHERTEXT_BYTES;
 const MAX_RECIPIENTS: usize = 1024;
 const FLAG_SIGNED: u8 = 0x01;
 /// Legacy envelope format: not key-committing (SPEC §6). Readable; writing it is deprecated.
@@ -292,8 +294,11 @@ struct Parsed<'a> {
     payload: &'a [u8],
 }
 
-fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
-    let mut r = Reader::new(env);
+/// The fixed header fields and the context, up to the context-length check: everything `parse` reads before it
+/// validates UTF-8 or hashes anything. Split out so the Kani short-prefix harness reasons about exactly this code
+/// (the whole of `parse`, with SHA3 and UTF-8 validation, ran out of memory at 64 GB). Returns (version, flags,
+/// context).
+fn parse_head<'a>(r: &mut Reader<'a>, policy: &Policy) -> Result<(u8, u8, &'a [u8]), Error> {
     if r.raw(4)? != MAGIC {
         return Err(Error::Decode("not a UV-PQ object"));
     }
@@ -313,10 +318,17 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
     if r.u8()? != CHUNK_LOG2 {
         return Err(Error::Decode("unsupported chunk size"));
     }
-    let context = r.short()?.to_vec();
+    let context = r.short()?;
     if context.len() > MAX_CONTEXT_BYTES {
         return Err(Error::Decode("context too long"));
     }
+    Ok((version, flags, context))
+}
+
+fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
+    let mut r = Reader::new(env);
+    let (version, flags, context) = parse_head(&mut r, policy)?;
+    let context = context.to_vec();
     std::str::from_utf8(&context).map_err(|_| Error::Decode("invalid UTF-8"))?;
     r.raw(32)?;
     let pre_hash = sha3_256(&[&env[..r.offset()]]);
@@ -349,10 +361,24 @@ fn parse<'a>(env: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
 // skip any that fails to decapsulate or unwrap, and accept only a DEK that (v2) reproduces
 // the key commitment and authenticates the first payload record. The commitment is checked
 // before any payload byte is used. Used by open, open_stream and rewrap.
+/// Stanzas are not authenticated (SPEC §6): an injected envelope may carry up to the recipient limit of stanzas under
+/// our kid, each costing a decapsulation. At most this many decapsulations are tried per open; beyond that the open
+/// fails AUTH (pre-audit 2026-12-29, C-F4; same limit as `MAX_DECAP_ATTEMPTS` in ts/src/envelope.ts).
+pub const MAX_DECAP_ATTEMPTS: usize = 8;
+
 fn recover_dek(core: &Core, stanzas: &[Stanza], keys: &[&SecretKey], first: Option<(&[u8], bool)>) -> Result<Zeroizing<[u8; 32]>, Error> {
     let mut unwrapped_any = false;
+    let mut attempts = 0usize;
     for k in keys.iter().filter(|k| k.kind == KIND::KEM_SECRET_KEY) {
         for s in stanzas {
+            // Only a stanza for this key's suite and kid costs a decapsulation (`unwrap_with` skips the rest).
+            if s.kem_suite != k.suite || s.kid != k.public_key.kid {
+                continue;
+            }
+            attempts += 1;
+            if attempts > MAX_DECAP_ATTEMPTS {
+                return Err(Error::Auth);
+            }
             if let Ok(Some(d)) = unwrap_with(core, s, k) {
                 unwrapped_any = true;
                 if dek_matches_commitment(core, &d) && dek_opens_first_record(core, &d, first) {
@@ -599,10 +625,15 @@ pub fn envelope_version(env: &[u8], policy: &Policy) -> Result<u8, Error> {
 pub fn rewrap(env: &[u8], using: &[&SecretKey], add: &[PublicKey], remove: &[[u8; 16]], policy: &Policy) -> Result<Vec<u8>, Error> {
     let p = parse(env, policy)?;
     let dek = recover_dek(&p.core, &p.stanzas, using, first_record(&p))?;
-    let mut st: Vec<Stanza> = p.stanzas.iter().filter(|s| !remove.contains(&s.kid)).cloned().collect();
+    // Pre-audit 2026-12-29: stanzas are not authenticated (SPEC §6), so an existing stanza under an added key's kid may
+    // be an injected one. Drop every stanza whose kid is removed OR added, then wrap fresh for each added key, so a
+    // migration always wraps the real DEK for the new key (one stanza per added kid).
+    let mut st: Vec<Stanza> = p.stanzas.iter().filter(|s| !remove.contains(&s.kid) && !add.iter().any(|a| a.kid == s.kid)).cloned().collect();
+    let mut added: Vec<[u8; 16]> = Vec::new();
     for a in add {
-        if !st.iter().any(|s| s.kid == a.kid) {
+        if !added.contains(&a.kid) {
             st.push(wrap_for(&p.core, a, &dek, policy)?);
+            added.push(a.kid);
         }
     }
     if st.is_empty() || st.len() > MAX_RECIPIENTS {
@@ -839,5 +870,178 @@ mod proofs {
         let i1 = [wrap_info(v), &a1[32..]].concat();
         let i2 = [wrap_info(v), &a2[32..]].concat();
         assert_eq!(i1 == i2, s1 == s2 && k1 == k2);
+    }
+
+    // Header and record decoders, real code (J2 prep, 2026-12-24, written, not yet run). Replaces the deleted
+    // `stream_extension_detected` route for the DECODER side: the harnesses below call the real `StreamIn::header`,
+    // `StreamIn::record`, `parse` and `first_record` on every prefix of one symbolic input. Each prefix length is
+    // CONCRETE (a loop over 0..=bound), so every read size the decoder computes from the length is concrete and
+    // CBMC prunes the unreachable tails (the stanza loop, SHA3 in `parse`, symbolic-count `Vec::resize`); only the
+    // byte contents are symbolic. No KEM, AEAD or hash is reached. Bounds are small on purpose (CI memory history
+    // above). The BufReader capacity (16) differs from `open_stream`'s (RECORD_MAX + 4); `fill_buf` is empty iff
+    // the input is exhausted for any capacity, so the decision `last` does not depend on it.
+
+    /// Input bound for the header harnesses: one byte short of the context-length byte, the last header field whose
+    /// offset does not depend on input content.
+    const HB: usize = 10;
+    /// Input bound for the record harnesses: a 4-byte length prefix plus up to 6 ciphertext bytes.
+    const RB: usize = 10;
+
+    /// `open_stream`'s header reader rejects every input of up to 10 bytes (every truncation of a header before
+    /// its context-length byte), never panics, and reports a short input as DECODE "truncated".
+    #[kani::proof]
+    #[kani::unwind(13)]
+    #[kani::solver(cadical)]
+    fn stream_header_short_prefix_rejected() {
+        let buf: [u8; HB] = kani::any();
+        for l in 0..=HB {
+            let mut s = StreamIn { r: BufReader::with_capacity(16, &buf[..l]) };
+            let r = s.header();
+            assert!(matches!(r, Err(Error::Decode(_)) | Err(Error::Version)));
+            if l < 10 {
+                assert!(matches!(r, Err(Error::Decode("truncated"))));
+            }
+        }
+    }
+
+    /// `parse_head`, the first step of `parse` (used by `open`, `rewrap` and, after `StreamIn::header`,
+    /// `open_stream`), rejects every input of up
+    /// to 10 bytes and never panics; a short input is DECODE "truncated" unless an earlier field is already wrong.
+    #[kani::proof]
+    #[kani::unwind(13)]
+    #[kani::solver(cadical)]
+    fn envelope_header_short_prefix_rejected() {
+        // One symbolic prefix length instead of a loop over all 11: same coverage (every l in 0..=HB). The loop
+        // form ran out of memory at 32 GB (J2, 2026-12-24) and again at 64 GB (P1, 2026-12-27). The harness now
+        // also targets `parse_head` instead of all of `parse`, so no SHA3 or UTF-8 code is in the CBMC problem.
+        let buf: [u8; HB] = kani::any();
+        let l: usize = kani::any();
+        kani::assume(l <= HB);
+        let policy = Policy::default();
+        // `parse` starts with `parse_head(..)?` and does nothing else before it returns, so an error here is
+        // `parse`'s result on the same input (structural step, by reading the code; not checked by Kani).
+        let mut rd = Reader::new(&buf[..l]);
+        let r = parse_head(&mut rd, &policy);
+        assert!(matches!(r, Err(Error::Decode(_)) | Err(Error::Version) | Err(Error::Suite(_))));
+        if l < 4 {
+            assert!(matches!(r, Err(Error::Decode("truncated"))));
+        }
+        kani::cover!(l == HB);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum RecOut {
+        /// No byte at all (end of stream before a record).
+        Eof,
+        /// Rejected (truncated or oversized record).
+        Bad,
+        /// A record of this many ciphertext bytes; `true` = final (no byte follows it).
+        Rec(usize, bool),
+    }
+
+    /// The record decoder's outcome on every prefix of `buf`:
+    ///   - a record is accepted exactly when its declared length fits in the prefix, with that length;
+    ///   - it is final exactly when no byte follows it;
+    ///   - extension: if a prefix ends in a final record, every longer prefix (the same stream with bytes
+    ///     appended) yields the same record as NON-final. The reader then opens it under chunk_nonce(i, false) !=
+    ///     chunk_nonce(i, true) (`chunk_nonce_injective`), so with an authenticating AEAD the appended stream is
+    ///     rejected (`final_nonce_not_last_rejected` for the record-sequence level).
+    fn check_prefix_outcomes(buf: &[u8; RB], out: &[RecOut; RB + 1]) {
+        let declared = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+        for l in 1..=RB {
+            let complete = l >= 4 && declared <= l - 4;
+            match out[l] {
+                RecOut::Rec(c, last) => assert!(complete && c == declared && last == (l == 4 + c)),
+                RecOut::Bad => assert!(!complete),
+                RecOut::Eof => assert!(false),
+            }
+        }
+        for k in 0..=RB {
+            if let RecOut::Rec(c, true) = out[k] {
+                for l in k + 1..=RB {
+                    assert!(out[l] == RecOut::Rec(c, false));
+                }
+            }
+        }
+    }
+
+    /// `open_stream`'s record reader (`StreamIn::record`, one-record lookahead): truncation is a DECODE error,
+    /// the final flag is "no byte follows", and appending bytes turns a final record non-final. Inputs <= 10 bytes.
+    #[kani::proof]
+    #[kani::unwind(13)]
+    #[kani::solver(cadical)]
+    fn stream_record_lookahead_detects_extension() {
+        // Two symbolic prefix lengths k <= l instead of decoding all 11 prefixes: every (k, l) pair is still
+        // covered, with two `record` instances for CBMC. The all-prefix form (as in
+        // `payload_first_record_detects_extension`) ran out of memory at 32 GB (J2 run, 2026-12-24).
+        let buf: [u8; RB] = kani::any();
+        let l: usize = kani::any();
+        let k: usize = kani::any();
+        kani::assume(l <= RB && k <= l);
+        let decode = |n: usize| -> RecOut {
+            let mut s = StreamIn { r: BufReader::with_capacity(16, &buf[..n]) };
+            match s.record() {
+                Ok(None) => RecOut::Eof,
+                Ok(Some((ct, last))) => {
+                    assert!(4 + ct.len() <= n);
+                    assert!(ct[..] == buf[4..4 + ct.len()]);
+                    RecOut::Rec(ct.len(), last)
+                }
+                Err(e) => {
+                    assert!(matches!(e, Error::Decode(_)));
+                    RecOut::Bad
+                }
+            }
+        };
+        let (ol, ok) = (decode(l), decode(k));
+        // Per-prefix outcome (the first loop of `check_prefix_outcomes`, for prefix l).
+        let declared = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+        if l == 0 {
+            assert!(ol == RecOut::Eof);
+        } else {
+            let complete = l >= 4 && declared <= l - 4;
+            match ol {
+                RecOut::Rec(c, last) => assert!(complete && c == declared && last == (l == 4 + c)),
+                RecOut::Bad => assert!(!complete),
+                RecOut::Eof => assert!(false),
+            }
+        }
+        // Extension (the second loop, for the pair k < l).
+        if k < l {
+            if let RecOut::Rec(c, true) = ok {
+                assert!(ol == RecOut::Rec(c, false));
+            }
+        }
+        // Non-vacuity: the extension branch is reachable.
+        kani::cover!(k < l && matches!(ok, RecOut::Rec(_, true)));
+    }
+
+    /// The in-memory reader's first record (`first_record`, used by `open` and `rewrap` to pick the DEK): same
+    /// framing and extension property as the streaming reader. Inputs <= 10 bytes. `first_record` returns `None`
+    /// both for an empty and for a malformed payload; the empty case is mapped to `Eof` by prefix length.
+    #[kani::proof]
+    #[kani::unwind(13)]
+    #[kani::solver(cadical)]
+    fn payload_first_record_detects_extension() {
+        let buf: [u8; RB] = kani::any();
+        let mut out = [RecOut::Bad; RB + 1];
+        for l in 0..=RB {
+            let p = Parsed {
+                core: Core { version: ENVELOPE_V2, flags: 0, context: Vec::new(), pre_hash: [0; 32], commitment: None, bytes: Vec::new(), hash: [0; 32] },
+                stanzas: Vec::new(),
+                payload: &buf[..l],
+            };
+            out[l] = match first_record(&p) {
+                None if l == 0 => RecOut::Eof,
+                None => RecOut::Bad,
+                Some((ct, last)) => {
+                    assert!(4 + ct.len() <= l);
+                    assert!(ct[..] == buf[4..4 + ct.len()]);
+                    RecOut::Rec(ct.len(), last)
+                }
+            };
+        }
+        assert!(out[0] == RecOut::Eof);
+        check_prefix_outcomes(&buf, &out);
     }
 }

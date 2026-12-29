@@ -76,7 +76,8 @@ function x25519(privateKey: nc.KeyObject, peer: Uint8Array): Buffer {
   } catch {
     throw new UvPqError('KEM', 'X25519 derivation failed (low-order or invalid point)');
   }
-  if (ss.every((b) => b === 0)) throw new UvPqError('KEM', 'X25519 low-order point');
+  // OR over every byte, no early exit (assurance TS-1, 2026-12-29); OpenSSL already refuses low-order points above.
+  if (ss.reduce((acc, b) => acc | b, 0) === 0) throw new UvPqError('KEM', 'X25519 low-order point');
   return ss;
 }
 

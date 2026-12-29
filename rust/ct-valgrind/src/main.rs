@@ -167,6 +167,18 @@ fn run_all() {
     public(&got[..]);
     check("P-384 ECDH", got == expect);
 
+    // P-256 ECDH (the classical half of SecP256r1MLKEM768, rust/uvpq/src/tls_hybrid.rs and the OpenSSL provider;
+    // assurance CT-1, 2026-12-29)
+    let ka = p256::SecretKey::from_slice(&det_bytes::<32>(40)).expect("scalar in range");
+    let kb = p256::SecretKey::from_slice(&det_bytes::<32>(41)).expect("scalar in range");
+    let pb = kb.public_key();
+    let expect = kb.diffie_hellman(&ka.public_key()).raw_secret_bytes().to_vec();
+    secret(&ka);
+    let ss = ka.diffie_hellman(&pb);
+    let got = ss.raw_secret_bytes().to_vec();
+    public(&got[..]);
+    check("P-256 ECDH", got == expect);
+
     // Ed25519 signing (the classical half of every UV-PQ signature suite)
     let sk = SigningKey::from_bytes(&det_bytes::<32>(9));
     let vk_bytes = sk.verifying_key().to_bytes();

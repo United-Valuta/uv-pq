@@ -116,6 +116,19 @@ void main() {
     expect(() => uv.verify(s.public, 'uv-dart/sig', b('message'), Uint8List(10)), throwsA(isA<UvPqException>()));
   });
 
+  test('EU strict policy (opt-in): 0x0103 refused, 0x0101 accepted, default unchanged', () {
+    final s = uv.generateSigKey(SigSuite.slhDsa128sEd25519);
+    final sig = uv.sign(s.secret, 'uv-dart/eu', b('m'));
+    expect(uv.verify(s.public, 'uv-dart/eu', b('m'), sig), isTrue);
+    expect(() => uv.verifyEuStrict(s.public, 'uv-dart/eu', b('m'), sig), throwsA(isA<UvPqException>().having((x) => x.code, 'code', 'POLICY')));
+    final h = uv.generateSigKey(SigSuite.mlDsa65Ed25519);
+    expect(uv.verifyEuStrict(h.public, 'uv-dart/eu', b('m'), uv.sign(h.secret, 'uv-dart/eu', b('m'))), isTrue);
+    final k = uv.generateKemKey();
+    final env = uv.seal(b('eu'), 'uv-dart/eu', [k.public], signer: s.secret);
+    expect(uv.open(env, 'uv-dart/eu', [k.secret], signers: [s.public]).plaintext, b('eu'));
+    expect(() => uv.open(env, 'uv-dart/eu', [k.secret], signers: [s.public], euStrict: true), throwsA(isA<UvPqException>().having((x) => x.code, 'code', 'POLICY')));
+  });
+
   test('verifyMany: one bool per signer, malformed is false', () {
     final ks = [for (var i = 0; i < 3; i++) uv.generateSigKey(SigSuite.mlDsa87Ed25519)];
     final vote = b('vote');

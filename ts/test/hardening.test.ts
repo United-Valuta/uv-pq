@@ -57,6 +57,32 @@ test('F-02: an injected stanza for our kid is skipped; open and rewrap use the D
   }
 });
 
+test('pre-audit 2026-12-29: a stanza injected under the NEW kid cannot make rewrap skip the new recipient (v1 and v2)', () => {
+  const ctx = 'uv-backup/archive';
+  for (const version of [1, 2] as const) {
+    const oldKey = uv.generateKemKey(), newKey = uv.generateKemKey();
+    const env = uv.seal(Buffer.from('precious backup'), { context: ctx, recipients: [oldKey.publicKey], version });
+    const t = prependStanza(env, injectedStanza(env, newKey.publicKey, nc.randomBytes(32)));
+    const moved = uv.rewrap(t, { using: [oldKey], add: [newKey.publicKey, newKey.publicKey], remove: [oldKey.publicKey.kid] });
+    assert.equal(uv.open(moved, { context: ctx, keys: [newKey], allowV1: true }).plaintext.toString(), 'precious backup');
+  }
+});
+
+test('pre-audit 2026-12-29 (C-F4): decapsulations per open are capped at MAX_DECAP_ATTEMPTS', () => {
+  const ctx = 'uv-backup/archive';
+  const k = uv.generateKemKey();
+  const env = uv.seal(Buffer.from('x'), { context: ctx, recipients: [k.publicKey] });
+  const pad = (n: number) => {
+    let t = env;
+    for (let i = 0; i < n; i++) t = prependStanza(t, injectedStanza(env, k.publicKey, nc.randomBytes(32)));
+    return t;
+  };
+  // 7 injected + the genuine stanza = 8 attempts: still opens
+  assert.equal(uv.open(pad(uv.MAX_DECAP_ATTEMPTS - 1), { context: ctx, keys: [k] }).plaintext.toString(), 'x');
+  // one more and the genuine stanza is never reached
+  assert.equal(code(() => uv.open(pad(uv.MAX_DECAP_ATTEMPTS), { context: ctx, keys: [k] })), 'AUTH');
+});
+
 test('F-04a: naming signers makes a signature required (opt out with requireSignature: false)', () => {
   const alice = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
   const bob = uv.generateKemKey();

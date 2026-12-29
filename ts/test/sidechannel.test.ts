@@ -127,6 +127,9 @@ test('T-VERIFY-2 one faulty PQ verification does not let a forged signature pass
   calls = 0;
   assert.equal(pqVerifyTwice(() => { calls++; return true; }, Buffer.alloc(0), {} as nc.KeyObject, Buffer.alloc(0), new Uint8Array()), true);
   assert.equal(calls, 2, 'both runs happen for a valid signature');
+  calls = 0;
+  assert.equal(pqVerifyTwice(() => { calls++; return false; }, Buffer.alloc(0), {} as nc.KeyObject, Buffer.alloc(0), new Uint8Array()), false);
+  assert.equal(calls, 2, 'both runs happen for an invalid signature too (no short-circuit: same cost whichever half is broken)');
   assert.equal(pqVerifyTwice(() => 1 as unknown as boolean, Buffer.alloc(0), {} as nc.KeyObject, Buffer.alloc(0), new Uint8Array()), false, 'only exactly true accepts');
 });
 

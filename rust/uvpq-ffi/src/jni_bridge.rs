@@ -40,6 +40,17 @@ fn out_call(f: impl FnOnce(*mut UvpqBuf) -> i32) -> Result<Vec<u8>, i32> {
     if r != UVPQ_OK { Err(r) } else { Ok(v) }
 }
 
+/// Throw the UV-PQ exception unless one is already pending (pre-audit B-L3, 2026-12-29). A failed array or string
+/// conversion can leave a Java exception (e.g. NullPointerException, OutOfMemoryError) pending; calling ThrowNew on
+/// top of it is not allowed by the JNI spec. The pending exception then reaches the caller instead, which still fails
+/// the call. If the check itself fails, nothing more is thrown.
+fn throw(env: &mut JNIEnv<'_>, code: i32) {
+    if env.exception_check().unwrap_or(true) {
+        return;
+    }
+    let _ = env.throw_new(EXC, code.to_string());
+}
+
 fn finish(env: &mut JNIEnv<'_>, r: Result<Vec<u8>, i32>) -> jbyteArray {
     match r {
         Ok(mut v) => {
@@ -48,7 +59,7 @@ fn finish(env: &mut JNIEnv<'_>, r: Result<Vec<u8>, i32>) -> jbyteArray {
             out
         }
         Err(code) => {
-            let _ = env.throw_new(EXC, code.to_string());
+            throw(env, code);
             std::ptr::null_mut()
         }
     }
@@ -196,7 +207,52 @@ pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_verify<'l>(
     match r {
         Ok(v) => v,
         Err(code) => {
-            let _ = env.throw_new(EXC, code.to_string());
+            throw(&mut env, code);
+            0
+        }
+    }
+}
+
+/// Verify under the opt-in EU strict policy (uvpq_verify_eu_strict): 1 valid, 0 invalid; a suite the policy refuses
+/// (0x0103, 0x0105) or malformed input throws.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_verifyEuStrict<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, public: JByteArray<'l>, ctx: JString<'l>, msg: JByteArray<'l>, sig: JByteArray<'l>,
+) -> jint {
+    let r = (|| {
+        let k = bytes(&mut env, &public)?;
+        let c = string(&mut env, &ctx)?;
+        let m = bytes(&mut env, &msg)?;
+        let s = bytes(&mut env, &sig)?;
+        let r = unsafe { uvpq_verify_eu_strict(p(&k), k.len(), p(&c), c.len(), p(&m), m.len(), p(&s), s.len()) };
+        if r < 0 { Err(r) } else { Ok(r) }
+    })();
+    match r {
+        Ok(v) => v,
+        Err(code) => {
+            throw(&mut env, code);
+            0
+        }
+    }
+}
+
+/// HSS verify (feature `lms`): 1 valid, 0 invalid; malformed or unsupported input throws.
+#[cfg(feature = "lms")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_unitedvaluta_pq_UvPqNative_lmsVerifyHss<'l>(
+    mut env: JNIEnv<'l>, _c: JClass<'l>, public: JByteArray<'l>, msg: JByteArray<'l>, sig: JByteArray<'l>,
+) -> jint {
+    let r = (|| {
+        let k = bytes(&mut env, &public)?;
+        let m = bytes(&mut env, &msg)?;
+        let s = bytes(&mut env, &sig)?;
+        let r = unsafe { uvpq_lms_verify_hss(p(&k), k.len(), p(&m), m.len(), p(&s), s.len()) };
+        if r < 0 { Err(r) } else { Ok(r) }
+    })();
+    match r {
+        Ok(v) => v,
+        Err(code) => {
+            throw(&mut env, code);
             0
         }
     }

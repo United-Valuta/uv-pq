@@ -11,6 +11,7 @@ attacks on the device are out of scope (THREAT_MODEL.md) and no check here addre
 | ML-KEM-768 / 1024 decapsulation, incl. implicit rejection | X-Wing, ML-KEM-1024+P-384, pure ML-KEM-1024 | taint on expanded key (rho declassified) | yes |
 | X25519 | X-Wing classical half | taint on scalar | yes |
 | P-384 ECDH | ML-KEM-1024+P-384 classical half | taint on scalar | yes |
+| P-256 ECDH | SecP256r1MLKEM768 classical half (TLS hybrid, OpenSSL provider) | taint on scalar | yes, added 2026-12-29 (assurance CT-1); first CI run pending |
 | Ed25519 signing | every hybrid signature suite | taint on signing key | yes |
 | AES-256-GCM encryption | payload, stanza wrap, KEK protection | taint on key and plaintext | yes |
 | AES-256-GCM decryption, valid and forged tag | open, stanza unwrap, KEK unprotect | taint on key (added 2026-12-09), mode `aesgcm-open` | informational: the library branches on the tag-check result, which this method reports although success/failure is public (first CI run 2026-12-09) |
@@ -57,6 +58,30 @@ caught, which proves the inspector works.
 Since 2026-12-11 the check is structural: `every_suite_leaves_no_secret_on_the_heap` repeats it for every
 implemented KEM and signature suite (decode, use, drop), and `tools/zeroize-gate.py` (CI `zeroize-gate`) fails if a
 primitive crate loses its `zeroize` feature or a libcrux key type is used outside the wrappers that wipe it.
+
+Since 2026-12-29 the same check also runs at the C ABI boundary (`rust/uvpq-ffi/tests/zeroize_heap.rs`, in `ci` via
+`cargo test --workspace`): raw KEM seeds (generate_raw, derand, encapsulate, decapsulate) and secret key objects
+(public_key, seal with a signer, open, sign, protect_kek) cross the ABI, and the library's secret `UvpqBuf`s are
+released with `uvpq_buf_free` inside the armed window; one secret-returning call (unprotect_kek) runs inside it too.
+Needles: the serialized seeds, the raw KEM seed, the KEM shared secret and a random KEK; expanded keys and content
+keys are not needles (out of scope, as in the `uvpq` test). Its positive control drops a secret buffer without
+`uvpq_buf_free` and must be caught. `give` now hands out an exact-size copy and wipes the source Vec (a realloc in
+`into_boxed_slice` could have freed an unwiped copy; assurance R6-2). Status: written, the first run is pending.
+
+The PKCS #11 module has the same check (`mod heap` in `rust/uvpq-pkcs11/src/tests.rs`): private-key seeds and the
+ML-KEM shared secret are needles; inside the window the token signs, verifies, decapsulates, returns the seed and the
+secret through C_GetAttributeValue, destroys objects and is finalized. Positive control: the seed read back into a
+plain Vec and dropped must be caught. Status: written, the first run is pending.
+
+The OpenSSL provider has the same check (`mod heap` in the tests of `rust/uvpq-ossl-provider/src/lib.rs`): per TLS group
+the client key's secret and the shared secret are needles; key generation and the server's encapsulation run under
+the quarantine, then, armed, the client decapsulates and both keys are freed through the dispatch functions. Positive
+controls for both paths. Status: written, the first run is pending.
+
+In the boundary tests, key generation and encapsulation (where the seeds and shared secrets come into being) run under
+a quarantine: the allocator parks every block freed there in a fixed array instead of freeing it, scans the parked
+blocks once the needles are known, then frees them. An overflow of the array fails the test (assurance R7-1). Its own
+positive control frees an unwiped secret under quarantine and requires the scan to find it (R8-1).
 
 Not covered: stack copies and registers, memory paged to disk, core dumps, other processes. Secret key
 objects are `Zeroizing`; that removes heap copies on drop, nothing more.

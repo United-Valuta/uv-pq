@@ -7,6 +7,7 @@
 //! - Return value: 0 = ok (for `uvpq_verify`: 1 = valid, 0 = invalid), negative = error code.
 //! - Lists (recipients, keys, signers) are framed: repeated `u32 big-endian length || object`.
 //! - Panics never cross the boundary (caught, returned as UVPQ_ERR_PANIC).
+//! - On error no output is written: functions with several outputs check every output pointer first.
 //! - Keys cross the boundary only as UV-PQ objects (SPEC §4); secret objects should be stored
 //!   protected (`uvpq_protect_*`), never raw.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -26,6 +27,13 @@ pub mod jni_bridge;
 
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
+
+// `guard` needs unwinding: a downstream `panic = "abort"` profile would silently turn every caught panic back into a
+// process abort in the host (assurance R5-1, 2026-12-29; same gate as uvpq-pkcs11/uvpq-ossl-provider). Exceptions:
+// cargo-fuzz (panic=abort on purpose) and wasm32, where panic=abort is the target default and a panic traps the module
+// instead of unwinding into a C host.
+#[cfg(all(panic = "abort", not(fuzzing), not(target_arch = "wasm32")))]
+compile_error!("uvpq-ffi requires panic = \"unwind\" (its C ABI guard relies on catch_unwind)");
 
 pub const UVPQ_OK: i32 = 0;
 pub const UVPQ_ERR_NULL: i32 = -20;
@@ -63,12 +71,35 @@ fn give(out: *mut UvpqBuf, mut v: Vec<u8>) -> Result<(), i32> {
         v.zeroize();
         return Err(UVPQ_ERR_NULL);
     }
-    let b = v.into_boxed_slice();
+    // Exact-size copy, then wipe the source: `into_boxed_slice` would realloc when capacity > len and free the old
+    // block unwiped, leaving a copy of a secret output on the heap (assurance R6-2, 2026-12-29). `Vec::zeroize`
+    // clears the full capacity.
+    let b: Box<[u8]> = Box::from(&v[..]);
+    v.zeroize();
+    drop(v);
     let len = b.len();
     let p = Box::into_raw(b) as *mut u8;
     // SAFETY: caller passed a valid, writable UvpqBuf pointer (checked non-null above).
     unsafe { out.write(UvpqBuf { ptr: p, len }) };
     Ok(())
+}
+
+/// Two outputs, all or nothing (pre-audit B-L4, 2026-12-29): both pointers are checked before either is written, so an
+/// error never leaves the first output allocated and filled while the second is missing.
+fn give_pair(out_a: *mut UvpqBuf, mut a: Vec<u8>, out_b: *mut UvpqBuf, mut b: Vec<u8>) -> Result<(), i32> {
+    if out_a.is_null() || out_b.is_null() {
+        a.zeroize();
+        b.zeroize();
+        return Err(UVPQ_ERR_NULL);
+    }
+    if out_a == out_b {
+        // the second write would overwrite the first and leak its buffer unwiped (assurance nit, 2026-12-29)
+        a.zeroize();
+        b.zeroize();
+        return Err(err_code(&Error::Decode("the two output buffers must be different")));
+    }
+    give(out_a, a)?;
+    give(out_b, b)
 }
 
 /// Free (and zeroize) a buffer returned by this library. Safe on {NULL, 0}.
@@ -99,6 +130,10 @@ unsafe fn input<'a>(p: *const u8, n: usize) -> Result<&'a [u8], i32> {
     }
     if p.is_null() {
         return Err(UVPQ_ERR_NULL);
+    }
+    // slice::from_raw_parts requires n <= isize::MAX; no real buffer is larger (assurance note, 2026-12-29)
+    if n > isize::MAX as usize {
+        return Err(err_code(&Error::Decode("input length exceeds isize::MAX")));
     }
     // SAFETY: caller guarantees p..p+n is readable for the duration of the call.
     Ok(unsafe { std::slice::from_raw_parts(p, n) })
@@ -187,8 +222,7 @@ pub extern "C" fn uvpq_version() -> *const std::ffi::c_char {
 pub unsafe extern "C" fn uvpq_kem_generate(out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
     guard(|| {
         let sk = objects::generate_kem_key();
-        give(out_public, objects::encode_public_key(&sk.public_key))?;
-        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        give_pair(out_public, objects::encode_public_key(&sk.public_key), out_secret, objects::encode_secret_key(&sk).to_vec())?;
         Ok(UVPQ_OK)
     })
 }
@@ -201,8 +235,7 @@ pub unsafe extern "C" fn uvpq_kem_generate(out_secret: *mut UvpqBuf, out_public:
 pub unsafe extern "C" fn uvpq_kem_generate_suite(suite: u16, out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
     guard(|| {
         let sk = objects::generate_kem_key_suite(suite).c()?;
-        give(out_public, objects::encode_public_key(&sk.public_key))?;
-        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        give_pair(out_public, objects::encode_public_key(&sk.public_key), out_secret, objects::encode_secret_key(&sk).to_vec())?;
         Ok(UVPQ_OK)
     })
 }
@@ -245,8 +278,7 @@ pub unsafe extern "C" fn uvpq_kem_generate_raw(suite: u16, out_seed: *mut UvpqBu
     guard(|| {
         kem_policy(suite)?;
         let (seed, pk) = uvpq::kem_suite::generate(suite).c()?;
-        give(out_public, pk)?;
-        give(out_seed, seed.to_vec())?;
+        give_pair(out_public, pk, out_seed, seed.to_vec())?;
         Ok(UVPQ_OK)
     })
 }
@@ -320,8 +352,7 @@ pub unsafe extern "C" fn uvpq_kem_decapsulate(suite: u16, seed: *const u8, seed_
 pub unsafe extern "C" fn uvpq_sig_generate(suite: u16, out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
     guard(|| {
         let sk = objects::generate_sig_key(suite).c()?;
-        give(out_public, objects::encode_public_key(&sk.public_key))?;
-        give(out_secret, objects::encode_secret_key(&sk).to_vec())?;
+        give_pair(out_public, objects::encode_public_key(&sk.public_key), out_secret, objects::encode_secret_key(&sk).to_vec())?;
         Ok(UVPQ_OK)
     })
 }
@@ -389,6 +420,10 @@ pub unsafe extern "C" fn uvpq_seal(
 /// `out_signer_kid16` is NULL or 16 writable bytes.
 /// Flag for `uvpq_open`'s `require_signature` argument: accept legacy v1 envelopes (not key-committing).
 pub const UVPQ_OPEN_ALLOW_V1: i32 = 4;
+/// Flag for `uvpq_open`'s `require_signature` argument: open under the opt-in EU strict policy
+/// (`Policy::eu_strict()`, docs/EU_PROFILE.md) instead of the default policy; suites it does not list,
+/// such as 0x0103, are refused with UVPQ_ERR_POLICY.
+pub const UVPQ_OPEN_EU_STRICT: i32 = 8;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uvpq_open(
@@ -411,11 +446,16 @@ pub unsafe extern "C" fn uvpq_open(
         // key-committing; without it v1 is refused with UVPQ_ERR_VERSION (red team U1b, 2026-12-16).
         let mode = require_signature & 3;
         let allow_v1 = require_signature & UVPQ_OPEN_ALLOW_V1 != 0;
-        if require_signature & !(3 | UVPQ_OPEN_ALLOW_V1) != 0 || mode == 3 {
+        let policy = if require_signature & UVPQ_OPEN_EU_STRICT != 0 { Policy::eu_strict() } else { Policy::default() };
+        if require_signature & !(3 | UVPQ_OPEN_ALLOW_V1 | UVPQ_OPEN_EU_STRICT) != 0 || mode == 3 {
             Err::<(), _>(uvpq::Error::Decode("unknown open flags")).c()?;
         }
-        let o = OpenOptions { allow_v1, context: ctx, keys: &kr, signers: &ss, require_signature: mode == 1, allow_unsigned: mode == 2, policy: Policy::default() };
+        let o = OpenOptions { allow_v1, context: ctx, keys: &kr, signers: &ss, require_signature: mode == 1, allow_unsigned: mode == 2, policy };
         let r = uvpq::open(env, &o).c()?;
+        if out.is_null() {
+            // B-L4: refuse before writing the optional signer kid, so an error leaves no partial output
+            return Err(UVPQ_ERR_NULL);
+        }
         if !out_signer_kid16.is_null() {
             let kid = r.signer.as_ref().map(|s| s.kid).unwrap_or([0u8; 16]);
             // SAFETY: caller guarantees 16 writable bytes when non-null.
@@ -489,6 +529,31 @@ pub unsafe extern "C" fn uvpq_verify(
         let ctx = utf8(unsafe { input(context, context_len) }?)?;
         let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::default()).c()?;
         Ok(ok as i32)
+    })
+}
+
+/// Verify an HSS signature (RFC 8554; LM_SHA256_M32_H5/H10, any LM-OTS W) with an HSS public key (u32 L || LMS key).
+/// Returns 1 valid, 0 not valid, `-2` (DECODE) for a malformed key or signature, `-4` (SUITE) for an LMS/LM-OTS type
+/// that is not supported (H15/H20/H25, SP 800-208 sets). Feature `lms`. Verification only: no LMS signing here.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[cfg(feature = "lms")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_lms_verify_hss(
+    public: *const u8, public_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    use uvpq_pki::lms::{verify_hss, LmsError};
+    guard(|| {
+        let r = verify_hss(unsafe { input(public, public_len) }?, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?);
+        match r {
+            Ok(()) => Ok(1),
+            Err(LmsError::Invalid) => Ok(0),
+            Err(LmsError::UnsupportedType) => Err(-4),
+            Err(LmsError::Malformed) | Err(LmsError::BadLevels) => Err(-2),
+        }
     })
 }
 
@@ -638,8 +703,7 @@ pub unsafe extern "C" fn uvpq_release_verify(
 pub unsafe extern "C" fn uvpq_composite_generate(out_secret: *mut UvpqBuf, out_public: *mut UvpqBuf) -> i32 {
     guard(|| {
         let (sk, pk) = uvpq::composite::generate();
-        give(out_public, pk)?;
-        give(out_secret, sk.to_vec())?;
+        give_pair(out_public, pk, out_secret, sk.to_vec())?;
         Ok(UVPQ_OK)
     })
 }
@@ -701,6 +765,26 @@ pub unsafe extern "C" fn uvpq_verify_cat5(
         let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
         let ctx = utf8(unsafe { input(context, context_len) }?)?;
         let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::cat5()).c()?;
+        Ok(ok as i32)
+    })
+}
+
+/// As `uvpq_verify`, under the opt-in EU strict policy (`Policy::eu_strict()`, docs/EU_PROFILE.md): only
+/// 0x0101, 0x0102 and 0x0104 are accepted; 0x0103 (SLH-DSA-128s) and 0x0105 are refused with UVPQ_ERR_POLICY.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_verify_eu_strict(
+    public: *const u8, public_len: usize,
+    context: *const u8, context_len: usize,
+    message: *const u8, message_len: usize,
+    signature: *const u8, signature_len: usize,
+) -> i32 {
+    guard(|| {
+        let pk = public_obj(unsafe { input(public, public_len) }?).c()?;
+        let ctx = utf8(unsafe { input(context, context_len) }?)?;
+        let ok = objects::verify(&pk, ctx, unsafe { input(message, message_len) }?, unsafe { input(signature, signature_len) }?, &Policy::eu_strict()).c()?;
         Ok(ok as i32)
     })
 }

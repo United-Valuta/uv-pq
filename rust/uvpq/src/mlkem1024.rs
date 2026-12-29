@@ -34,19 +34,19 @@ pub fn generate() -> (Zeroizing<[u8; 32]>, Vec<u8>) {
 }
 
 /// Deterministic encapsulation with message m; test vectors only.
-pub fn encapsulate_derand(pk: &[u8], m: &[u8; 32]) -> Result<([u8; 32], Vec<u8>), Error> {
+pub fn encapsulate_derand(pk: &[u8], m: &[u8; 32]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     if pk.len() != PUBLIC_KEY_BYTES {
         return Err(Error::Key("ML-KEM-1024 public key must be 1568 bytes"));
     }
     // FIPS 203 encapsulation-key check (modulus check) inside `mlkem::encapsulate`.
     let (ct, ss) = mlkem::encapsulate(pk, m)?;
-    Ok((*ss, ct))
+    Ok((ss, ct))
 }
 
 pub fn encapsulate(pk: &[u8]) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), Error> {
     let m = Zeroizing::new(random::<32>());
     let (ss, ct) = encapsulate_derand(pk, &m)?;
-    Ok((Zeroizing::new(ss), ct))
+    Ok((ss, ct))
 }
 
 pub fn decapsulate(ct: &[u8], sk: &[u8]) -> Result<Zeroizing<[u8; 32]>, Error> {

@@ -3,7 +3,8 @@
 // It flags gross leaks in UV-PQ's own glue code. |t| > 10 => investigate.
 //   1. X-Wing decapsulation: valid ciphertext vs. invalid (implicit rejection path).
 //   2. Envelope stanza unwrap: tag wrong in first vs. last byte.
-//   3. Hybrid verify: PQ part broken vs. Ed25519 part broken (both must cost the same: no short-circuit).
+//   3. Hybrid verify: PQ part broken vs. Ed25519 part broken (both must cost the same: no short-circuit),
+//      plus a swapped-order line and an A/A control for it.
 import { performance } from 'node:perf_hooks';
 import * as nc from 'node:crypto';
 import * as uv from '../src/index.ts';
@@ -45,8 +46,12 @@ const ct = nc.createCipheriv('aes-256-gcm', key, nonce).setAAD(aad);
 const sealed = Buffer.concat([ct.update(nc.randomBytes(32)), ct.final(), ct.getAuthTag()]);
 const tagFirst = Buffer.from(sealed); tagFirst[32] ^= 1;
 const tagLast = Buffer.from(sealed); tagLast[47] ^= 1;
-const tryOpen = (c: Buffer) => () => { try { aesGcmOpen(key, nonce, aad, c); } catch { /* expected */ } };
+// A fresh copy per call (inside the timed region, same cost for both classes): with one fixed Buffer per class the
+// two classes sit at fixed, different addresses, and that alone gave |t| up to 160 with random sign per process
+// (A/A control with identical contents showed the same spread; 2026-12-25, I_sidechannel.md).
+const tryOpen = (c: Buffer) => () => { const b = Buffer.from(c); try { aesGcmOpen(key, nonce, aad, b); } catch { /* expected */ } };
 measure('AES-GCM unwrap: tag error first byte vs last byte', n * 4, tryOpen(tagFirst), tryOpen(tagLast));
+measure('AES-GCM unwrap (control A/A): same tag error twice', n * 4, tryOpen(tagFirst), tryOpen(Buffer.from(tagFirst)));
 
 const sk = uv.generateSigKey(uv.SigSuite.MLDSA65_ED25519);
 const msg = Buffer.from('m');
@@ -56,3 +61,8 @@ const off = sig.length - p.signature.length;
 const pqBroken = Buffer.from(sig); pqBroken[off + 10] ^= 1;
 const edBroken = Buffer.from(sig); edBroken[sig.length - 10] ^= 1;
 measure('hybrid verify: PQ part broken vs Ed25519 part broken', Math.floor(n / 3), () => uv.verify(sk.publicKey, 'ct', msg, pqBroken), () => uv.verify(sk.publicKey, 'ct', msg, edBroken));
+// Controls for class 4 (J3 rerun 2026-12-29: one sign on two CPU families, but no control line yet). A data effect
+// flips sign when the classes swap; a measurement-slot effect does not. The A/A line uses one signature twice.
+measure('hybrid verify (swapped): Ed25519 part broken vs PQ part broken', Math.floor(n / 3), () => uv.verify(sk.publicKey, 'ct', msg, edBroken), () => uv.verify(sk.publicKey, 'ct', msg, pqBroken));
+const pqBroken2 = Buffer.from(pqBroken); // a second fixed Buffer, same contents: same conditions as the A/B pair
+measure('hybrid verify (control A/A): PQ part broken twice', Math.floor(n / 3), () => uv.verify(sk.publicKey, 'ct', msg, pqBroken), () => uv.verify(sk.publicKey, 'ct', msg, pqBroken2));

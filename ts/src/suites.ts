@@ -161,6 +161,20 @@ export const CNSA2_POLICY: Policy = Object.freeze({
 });
 
 /**
+ * EU strict policy (opt-in, docs/EU_PROFILE.md): only hybrid suites whose components ECCG ACM v3.0 lists:
+ * KEM X-Wing (0x0001) and ML-KEM-1024 + P-384 (0x0002); SIG ML-DSA-65/87 + Ed25519 (0x0101, 0x0102) and
+ * SLH-DSA-SHA2-256s + Ed25519 (0x0104); AES-256-GCM. SLH-DSA-128s (0x0103, ACM v3 Note 53: levels 3 and 5 only)
+ * and the standalone 0x0003/0x0105 are refused with POLICY. DEFAULT_POLICY is unchanged. The Rust policy also
+ * accepts 0x0004, which this reference does not implement. Not a claim of certification or of byte-for-byte
+ * conformance of the combiners with ACM v3 section 3.9.
+ */
+export const EU_STRICT_POLICY: Policy = Object.freeze({
+  kem: Object.freeze([KemSuite.XWING, KemSuite.MLKEM1024_P384]),
+  sig: Object.freeze([SigSuite.MLDSA65_ED25519, SigSuite.MLDSA87_ED25519, SigSuite.SLHDSA256S_ED25519]),
+  aead: Object.freeze([AeadSuite.AES256GCM]),
+});
+
+/**
  * @internal Every suite this library implements (hybrid and pure). Used only where the CALLER chooses the suite
  * (key generation, sealing to a recipient's key); decoding and verifying always use the caller's Policy.
  */
