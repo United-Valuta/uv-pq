@@ -52,10 +52,38 @@ const { plaintext } = uv.open(env, { context: 'uv-cloud/object', keys: [bob] });
 - Sender authenticity: add `signer: aliceSigKey` to `seal`, and on `open` pass
   `signers: [alicePub], requireSignature: true`.
 - Envelopes are written in format **v2** (key-committing, SPEC §6.1): every recipient of one envelope
-  reads the same plaintext or gets an error. v1 envelopes still open (`opened.version` tells you which).
+  reads the same plaintext or gets an error. v1 envelopes are **refused** unless you opt in (section 1a);
+  `opened.version` tells you which version you opened.
   Writing v1 (`seal(..., { version: 1 })`, Rust `seal_v1`) is **deprecated** and only for peers that
   cannot read v2 yet; `rewrap` keeps an envelope's version, so moving stored v1 data to v2 is open + seal.
   C ABI, WASM, Dart and JVM always write v2.
+
+### 1a. Legacy v1 and unsigned envelopes: the two options that weaken `open`
+
+Both are off by default, and both exist only for migration or for data that was never signed. Turning either on
+for all calls silently removes a protection: v1 is not key-committing (recipients of one envelope can read different
+plaintexts), and accepting unsigned envelopes lets an attacker strip the signature from a signed one.
+
+- Use them in **one named legacy path** (e.g. `readArchivedV1(...)`), never in a shared options object.
+- In an authenticated path, check the result as well: `opened.version === 2` and a signer is present.
+- Re-seal what you read with v1 as v2 (open + seal); v1 support will be removed in a later major version.
+
+The same choice has a different shape per binding. This table is the reference:
+
+| Binding | Default (safe) | Accept unsigned although `signers` is given | Accept legacy v1 |
+|---|---|---|---|
+| TypeScript | `requireSignature` not set | `requireSignature: false` | `allowV1: true` |
+| Rust | `require_signature: false, allow_unsigned: false` | `allow_unsigned: true` | `allow_v1: true` |
+| C ABI | `require_signature` low bits `0` | low bits `2` | `\| UVPQ_OPEN_ALLOW_V1` |
+| Go | `0` | `2` | `\| OpenAllowV1` |
+| Python | `require_signature=None` | `require_signature=False` | `allow_v1=True` |
+| Dart | `requireSignature` not set | `requireSignature: false` | `allowV1: true` |
+| .NET | `requireSignature: null` | `requireSignature: false` | `allowV1: true` |
+| JVM | `requireSignature` `false` (= default) | not offered | `allowV1` `true` |
+
+Note the trap: in Rust `require_signature: false` is the safe default, while in TypeScript, Python, Dart and .NET
+`requireSignature: false` **accepts unsigned envelopes**. In those bindings leave the option unset unless you mean
+it. Aligning the names across bindings is planned; until then this table is authoritative.
 
 ## 2. Sign and verify
 

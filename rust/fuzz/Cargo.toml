@@ -17,7 +17,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 uvpq = { path = "../uvpq" }
 # boundary targets (assurance FZ-1, 2026-12-29): the C ABI, the PKCS #11 token and the OpenSSL provider as rlibs
-uvpq-ffi = { path = "../uvpq-ffi" }
+uvpq-ffi = { path = "../uvpq-ffi", features = ["lms"] }  # ffi_entry fuzzes uvpq_lms_verify_hss too
 uvpq-pkcs11 = { path = "../uvpq-pkcs11" }
 uvpq-ossl-provider = { path = "../uvpq-ossl-provider" }
 serde_json = "1"

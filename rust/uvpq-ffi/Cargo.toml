@@ -23,7 +23,7 @@ lms = ["dep:uvpq-pki"]
 [dependencies]
 uvpq = { path = "../uvpq", version = "=0.1.0-preview.10" }
 zeroize = "1.9.2"
-uvpq-pki = { path = "../uvpq-pki", optional = true }
+uvpq-pki = { path = "../uvpq-pki", version = "=0.1.0-preview.10", optional = true }
 jni = { version = "=0.21.1", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
