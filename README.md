@@ -110,6 +110,7 @@ Security reports: [SECURITY.md](SECURITY.md) (security@unitedvaluta.com, not pub
 | [THREAT_MODEL.md](THREAT_MODEL.md) | adversaries, mitigations, residual risk |
 | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) | how to use it (encrypt, sign, rotate, store keys) |
 | [ADOPTION_GUIDE.md](ADOPTION_GUIDE.md) | moving a company to post-quantum, step by step |
+| [docs/FOR_BANKS_AND_GOVERNMENT.md](docs/FOR_BANKS_AND_GOVERNMENT.md) | for banks and public-sector teams: Java JCA, .NET, KMS/HSM/PKCS #11, FIPS status, migration steps |
 | [docs/INTEGRATE.md](docs/INTEGRATE.md) | the same four tasks in Node, Rust, C, Python, Go, Swift, Kotlin/Java, Dart, browser |
 | [TLS_INTEGRATION.md](TLS_INTEGRATION.md) | hybrid TLS profile, server configs, endpoint check, PQ channel binding |
 | [KMS_INTEGRATION.md](KMS_INTEGRATION.md) | UV-PQ keys under AWS KMS, Google Cloud KMS, Vault, Azure Key Vault |

@@ -95,4 +95,34 @@
       </plugin>
     </plugins>
   </build>
+  <!-- Maven Central (prepared 2026-12-29, not run yet): `mvn -B -P central deploy` signs every artefact with the
+       release OpenPGP key and uploads a bundle to the Central Portal, where it waits for a manual "Publish"
+       (autoPublish false). Needs the Central Portal account and the verified namespace com.unitedvaluta, a user token
+       in ~/.m2/settings.xml (server id "central") and the signing key in gpg; none of these is in this repository.
+       Plugin versions are checked at the first run. Not active by default: `mvn -B package` is unchanged. -->
+  <profiles>
+    <profile>
+      <id>central</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.7</version>
+            <executions><execution><id>sign</id><phase>verify</phase><goals><goal>sign</goal></goals></execution></executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.7.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>false</autoPublish>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

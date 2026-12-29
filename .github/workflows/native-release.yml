@@ -1,0 +1,113 @@
+# Native libraries + Java jar as GitHub release assets (2026-12-29). Copied to .github/workflows/ by make-public.py.
+# Default is a DRY RUN: builds libuvpq_ffi (with JNI) for Linux x86_64 / aarch64, Windows x86_64 and macOS arm64,
+# the multi-release jar with the JCA/JCE provider, runs the Java tests against the Linux library, writes SHA256SUMS
+# and a Sigstore build-provenance attestation (GitHub OIDC, no stored keys), and uploads everything as a workflow
+# artefact. A GitHub release is created only with `create_release: true` AND approval of the protected `release`
+# environment, and always as a DRAFT: a maintainer reviews it and presses Publish. Nothing runs on push.
+# Not yet: a signature by the UV-PQ release roots over SHA256SUMS (waits for the root ceremony, RELEASE.md).
+name: native-release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.1.0-preview.10
+        required: true
+        type: string
+      create_release:
+        description: Create a DRAFT GitHub release with the assets (maintainer approval via the release environment)
+        type: boolean
+        default: false
+permissions: { contents: read }
+jobs:
+  native:
+    name: libuvpq_ffi ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, lib: libuvpq_ffi.so }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, lib: libuvpq_ffi.so }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, lib: uvpq_ffi.dll }
+          - { os: macos-latest, target: aarch64-apple-darwin, lib: libuvpq_ffi.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash, working-directory: rust } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc -vV
+      - name: Build (release, locked, JNI on)
+        run: cargo build --release --locked -p uvpq-ffi --features jni --target ${{ matrix.target }}
+      - name: C ABI tests on this platform
+        run: cargo test --release --locked -p uvpq-ffi --target ${{ matrix.target }}
+      - name: Stage asset
+        run: |
+          mkdir -p ../out
+          cp target/${{ matrix.target }}/release/${{ matrix.lib }} "../out/${{ matrix.target }}-${{ matrix.lib }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: out/
+  jar:
+    name: Java jar (JCA/JCE provider) + tests on Linux
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/download-artifact@v4
+        with: { name: native-x86_64-unknown-linux-gnu, path: native }
+      - name: Plain API and JCA provider tests against the release library
+        working-directory: jvm
+        run: |
+          LIB="$GITHUB_WORKSPACE/native/x86_64-unknown-linux-gnu-libuvpq_ffi.so"
+          javac -d out $(find src/main/java src/main/java21 src/test/java -name "*.java")
+          java -cp out com.unitedvaluta.pq.UvPqTest "$LIB" ../vectors/uvpq-v1-vectors.json
+          java -cp out com.unitedvaluta.pq.jca.UvPqProviderTest "$LIB"
+      - name: Build jar, sources, javadoc, SBOM
+        working-directory: jvm
+        run: mvn -B -ntp package -DskipTests
+      - run: mkdir -p out && cp jvm/target/uvpq-*.jar jvm/target/bom.json out/ 2>/dev/null || cp jvm/target/uvpq-*.jar out/
+      - uses: actions/upload-artifact@v4
+        with: { name: jar, path: out/ }
+  bundle:
+    name: SHA256SUMS + provenance (dry run ends here)
+    needs: [native, jar]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: rust/uvpq-ffi/include }
+      - uses: actions/download-artifact@v4
+        with: { path: dl }
+      - name: Assets, C header, SHA256SUMS
+        run: |
+          mkdir -p dist && find dl -type f -exec cp {} dist/ \;
+          cp rust/uvpq-ffi/include/uvpq.h dist/
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: 'dist/*' }
+      - uses: actions/upload-artifact@v4
+        with: { name: uvpq-native-release, path: dist/ }
+  draft-release:
+    name: Draft GitHub release (maintainer-approved only)
+    if: ${{ inputs.create_release }}
+    needs: bundle
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: uvpq-native-release, path: dist }
+      - name: Create draft release with the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "tag must start with v<digit>"; exit 1;; esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "UV-PQ $TAG (preview)" \
+            --notes "Preview, not externally audited, not a FIPS 140-3 validated module. Native libraries built by this workflow (see the provenance attestation); verify with SHA256SUMS and gh attestation verify."
