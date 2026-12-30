@@ -66,7 +66,23 @@ Mechanism: `ts/tools/suite-revocation.ts` (2026-12-15, tests `ts/test/suite-revo
 - It is refused on: rollback (lower sequence), equivocation (other bytes at the same sequence), a silent un-revoke
   (each statement must keep every earlier revoked suite), an unknown suite, non-canonical bytes, too few roots, or
   another root-set version.
-- Restoring a suite needs a root-set rotation, which is a root ceremony.
+- Restore rule (Lab R8-9, 2026-12-30). A suite comes back only through a statement with reason `restore`:
+  - signed by k roots of a NEWER root set than the one the accepted statement was made under (a root ceremony);
+  - it lists the suites that stay revoked, and may list none;
+  - `restore` under the same root set is refused, and so is a statement for an older root set than the accepted one
+    (rollback);
+  - a root-set rotation by itself restores nothing. Keep the revocation state across the rotation; it keeps applying
+    until a newer statement is accepted (R8-3).
+- Release suite revoked (`0x0102`): every verifier ships a pre-installed reserve release suite, `0x0104`
+  (SLH-DSA-256s + Ed25519, hash-based). The roots, which are not revoked, certify a fresh release key in the reserve
+  suite; the installed verifier accepts the recovery update signed with it. No software update and no exception are
+  needed. A `0x0102` release key is refused as soon as `0x0102` is revoked. A root key can never be the release key.
+- Root suite revoked (`0x0104`): this also removes the reserve. An installed verifier then refuses every release, and
+  recovery is an installation outside the updater (re-install or re-pin with a new root set, keep the revocation
+  state, then accept a `restore` statement or keep the suite off). There is no reserve root suite today; adding one is
+  a maintainers' decision.
+- **Never drill `0x0104` on installed products** (their updates stop). Drill `0x0102` there only with the reserve
+  release key ready. Rehearse both in a throwaway LAB first (`ts/tools/suite-drill.ts`).
 - Revoking every suite of one kind refuses everything of that kind. That is the intended fail-closed result.
 
 Drill target: within 72 hours of a decision, no UV verifier accepts the drilled suite.
@@ -79,14 +95,23 @@ Drill target: within 72 hours of a decision, no UV verifier accepts the drilled 
    - shows that the fallback suite still works;
    - reports the time it took.
 4. The drill passes when every lane reports within 72 hours.
-5. Afterwards: rotate the root set to restore the suite (or keep it off), and record the measured times here.
+5. Afterwards: keep the suite off, or restore it under the rule above (root ceremony for a newer root set, then a
+   `restore` statement signed by its quorum). Record the measured times here.
+
+LAB rehearsal of the whole path: `node ts/tools/suite-drill.ts [--rust <release_verify binary>]`. Six timed steps:
+2-of-3 root set and release accepted; drill revocation of `0x0101`; a second statement revoking `0x0102` refuses a
+`0x0102` release (exit 3 in TypeScript and the native CLI) and the recovery update under the reserve suite is
+accepted; replay refused; rotation with the state kept still refuses `0x0102`; restore under the newer set accepted
+and the `0x0102` release verifies again. It shows the mechanism only; distribution of
+statements to the products is not built.
 
 Rust port (2026-12-24): `uvpq::release::{parse_revocation, verify_revocation, apply_revocation}`, same canonical
-bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (23 cases, made and self-checked by
+bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (33 cases incl. 9 for the restore rule, made and self-checked by
 `ts/tools/gen-revocation-vectors.ts`) gives the same accept or refuse class in both (`rust/uvpq/tests/revocation.rs`).
-The Dart, Python, Go, Swift and JVM bindings call the Rust core, so the check is available to them through it once
-the FFI exposes it (not done). Not done yet: the FFI entry point, distribution of statements to apps, and the first
-drill.
+C ABI: `uvpq_revocation_verify` (Lab R8-8) verifies a statement against the pinned root set and the accepted one;
+`uvpq_release_verify` takes the accepted statement (NULL/0 = none; a non-NULL pointer with length 0 is refused, R8-10).
+The Dart, Python, Go, Swift and JVM bindings do not wrap either function yet. Not done yet: those wrappers,
+distribution of statements to apps, and a drill with the product lanes.
 
 ## Servers that decapsulate attacker-chosen ciphertexts (2026-12-23)
 

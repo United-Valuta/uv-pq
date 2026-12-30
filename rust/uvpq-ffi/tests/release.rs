@@ -81,7 +81,7 @@ fn release_verify_through_the_abi() {
     };
     let mut m = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
     assert_eq!(call_rev(&rev(vec![SIG_MLDSA87_ED25519]), &mut m as *mut UvpqBuf), 3, "release suite revoked");
-    assert!(String::from_utf8(take(m)).unwrap().contains("release suite 0x0102 is revoked"));
+    assert!(String::from_utf8(take(m)).unwrap().contains("release key suite 0x0102 is revoked"));
     assert_eq!(call_rev(&rev(vec![SIG_SLHDSA256S_ED25519]), std::ptr::null_mut()), 3, "root suite revoked");
     let mut m = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
     assert_eq!(call_rev(b"{}", &mut m as *mut UvpqBuf), 1, "not a canonical statement");

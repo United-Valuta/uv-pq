@@ -17,10 +17,10 @@ fn h(v: &Value) -> Vec<u8> {
 #[test]
 fn cross_implementation_vectors_agree_with_typescript() {
     let v = load();
-    let root_set = h(&v["rootSet"]);
+    let (root_set, root_set2) = (h(&v["rootSet"]), h(&v["rootSet2"]));
     let table: Vec<Vec<u8>> = v["signatures"].as_array().unwrap().iter().map(h).collect();
     let cases = v["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 24);
+    assert_eq!(cases.len(), 33);
     for k in cases {
         let name = k["name"].as_str().unwrap();
         let sigs: Vec<Vec<u8>> = k["signatures"].as_array().unwrap().iter().map(|i| table[i.as_u64().unwrap() as usize].clone()).collect();
@@ -28,12 +28,14 @@ fn cross_implementation_vectors_agree_with_typescript() {
             sequence: k["state"]["sequence"].as_u64().unwrap(),
             statement: k["state"].get("statement").map(h),
         };
-        let got = match verify_revocation(&root_set, &h(&k["statement"]), &sigs, &state) {
+        let pinned = if k.get("pinned").and_then(Value::as_u64) == Some(2) { &root_set2 } else { &root_set };
+        let got = match verify_revocation(pinned, &h(&k["statement"]), &sigs, &state) {
             Ok(_) => "accept".to_string(),
             Err(e) => {
                 let m = e.message.as_str();
                 let by_msg = if m.starts_with("quorum") { "quorum" } else if m.starts_with("rollback") { "rollback" }
                     else if m.starts_with("equivocation") { "equivocation" } else if m.starts_with("un-revoke") { "un-revoke" }
+                    else if m.starts_with("restore") { "restore" }
                     else if m.starts_with("state has") { "state" } else if m.starts_with("statement is for root set") { "version" }
                     else if m.starts_with("too many signatures") || m.starts_with("statement too large") { "size" } else { "parse" };
                 // Exit classes must agree with the message class (TS uses the same exits).
@@ -70,6 +72,7 @@ fn canonical_bytes_match_typescript_and_revoked_suite_is_refused() {
 fn encoder_refuses_empty_unknown_and_unordered() {
     let base = SuiteRevocation { root_set_version: 1, sequence: 1, issued_at_ms: 1, reason: "drill".into(), kem: vec![], sig: vec![], aead: vec![] };
     assert!(encode_revocation(&base).is_err(), "at least one suite");
+    assert!(encode_revocation(&SuiteRevocation { reason: "restore".into(), ..base.clone() }).is_ok(), "restore may list none (R8-9)");
     assert!(encode_revocation(&SuiteRevocation { kem: vec![0x7777], ..base.clone() }).is_err(), "unknown id");
     assert!(encode_revocation(&SuiteRevocation { kem: vec![4, 1], ..base.clone() }).is_err(), "ascending");
     assert!(encode_revocation(&SuiteRevocation { reason: "other".into(), sig: vec![0x0101], ..base.clone() }).is_err(), "reason");

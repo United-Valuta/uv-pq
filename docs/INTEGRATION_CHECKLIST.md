@@ -17,13 +17,20 @@ Rules for all four:
 - Persist the returned state after every accepted statement, atomically, before you act on it.
 - On any error keep the state you had. The library never changes the state you pass in.
 - One state per line, session or root set. Never share one state across lines.
-- After a root-set rotation, KEEP the revocation state and keep applying it. The next statement, signed under the
-  new set, must still list every suite already revoked (revocations are cumulative); restarting the state would let a
-  broken suite back in until that statement arrives.
+- After a root-set rotation, KEEP the revocation state and keep applying it. Restarting the state would let a broken
+  suite back in. A suite comes back only through a `restore` statement signed by the quorum of the newer root set
+  (Lab R8-9); any other statement under the new set must still list every suite already revoked.
+- Check a statement before you store it: `verifyRevocation` / `verify_revocation` / C ABI `uvpq_revocation_verify`.
+  Never store bytes you did not verify: whoever supplies them could stop all updates.
+- The release state file does not record that a revocation was accepted (Lab R8-12). Keep the revocation state in
+  durable storage next to it, and never pass `none` once a statement was accepted.
 - Pass the accepted revocation to the release verifier: `verifyRelease({ revocation })`, Rust
   `VerifyArgs { revocation }`, the CLIs' `--revocation <statement>|none` and the C ABI `uvpq_release_verify(...,
-  revocation, revocation_len, ...)` (NULL/0 = none accepted). All four require it. Revoking the root suite (0x0104)
-  or the release suite (0x0102) refuses every release until a software update adds another suite.
+  revocation, revocation_len, ...)` (NULL/0 = none accepted; non-NULL with length 0 is refused). All four require it.
+  Revoking the release suite (0x0102) leaves the pre-installed reserve release suite (0x0104): the recovery update,
+  signed by a reserve release key that the roots certify, is accepted. Revoking the root suite (0x0104) refuses every
+  release, including the update that would fix it: recovery is a re-install or re-pin outside the updater (runbook
+  section F). Never drill 0x0104 on installed products.
 
 ## 2. Errors that are evidence
 

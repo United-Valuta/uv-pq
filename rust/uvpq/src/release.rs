@@ -96,8 +96,14 @@ fn root_policy() -> Policy {
     Policy { kem: vec![], sig: vec![SIG_SLHDSA256S_ED25519], aead: vec![] }
 }
 
+/// Reserve release suite (Lab R8 retest, 2026-12-30), same as TS `RESERVE_RELEASE_SUITE`: pre-installed so that after
+/// a revocation of the release suite 0x0102 an installed verifier still accepts the recovery update, signed by a release
+/// key in this hash-based suite that the (unrevoked) roots certify. Revoking 0x0104 also removes the root suite: no
+/// in-band recovery then (runbook section F).
+pub const RESERVE_RELEASE_SUITE: u16 = SIG_SLHDSA256S_ED25519;
+
 fn release_policy() -> Policy {
-    Policy { kem: vec![], sig: vec![SIG_MLDSA87_ED25519], aead: vec![] }
+    Policy { kem: vec![], sig: vec![SIG_MLDSA87_ED25519, RESERVE_RELEASE_SUITE], aead: vec![] }
 }
 
 // ---- hex -------------------------------------------------------------------------------------
@@ -522,7 +528,7 @@ pub fn parse_key_statement(bytes: &[u8]) -> R<KeyStatement> {
     let key = |h: &str, what: &str| -> R<PublicKey> {
         let raw = from_hex_lower(h).ok_or_else(|| ReleaseError { exit: Exit::Chain, message: format!("{what} is not lowercase hex") })?;
         decode_public_key(&raw, KIND::SIG_PUBLIC_KEY, &policy)
-            .map_err(|e| ReleaseError { exit: Exit::Chain, message: format!("{what} is not a 0x0102 key: {e}") })
+            .map_err(|e| ReleaseError { exit: Exit::Chain, message: format!("{what} is not a 0x0102 or reserve 0x0104 key: {e}") })
     };
     let release_key = key(rk, "releaseKey")?;
     let previous = if prev.is_empty() { None } else { Some(key(prev, "previous")?) };
@@ -657,9 +663,21 @@ pub fn apply_root_updates(pinned: RootSet, updates: &[&[u8]]) -> R<RootSet> {
 
 /// Verifies a release-key statement against the effective root set; returns the certified key and issuedAtMs.
 pub fn verify_chain(set: &RootSet, cert: &[u8]) -> R<(PublicKey, u64)> {
+    verify_chain_with(set, cert, &release_policy())
+}
+
+/// As `verify_chain`, with the release policy left after an accepted revocation (Lab R8: the reserve suite).
+pub fn verify_chain_with(set: &RootSet, cert: &[u8], release: &Policy) -> R<(PublicKey, u64)> {
     let b = parse_bundle(cert, BUNDLE_RELEASE_KEY)?;
     let st = parse_key_statement(&b.statement)?;
-    if !matches!(verify(&st.release_key, POP_CONTEXT, &b.statement, &b.pop, &release_policy()), Ok(true)) {
+    if !release.sig.contains(&st.release_key.suite) {
+        return fail(Exit::Chain, format!(
+            "release key suite 0x{:04x} is revoked; certify a release key in a suite that is not revoked (reserve 0x0104)", st.release_key.suite));
+    }
+    if set.roots.iter().any(|r| r.kid == st.release_key.kid) {
+        return fail(Exit::Chain, "a root key cannot be the release key");
+    }
+    if !matches!(verify(&st.release_key, POP_CONTEXT, &b.statement, &b.pop, release), Ok(true)) {
         return fail(Exit::Chain, "release key has no valid proof of possession");
     }
     let n = count_quorum(set, KEY_CONTEXT, &b.statement, &b.signatures);
@@ -1112,7 +1130,7 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if min_quorum < 1 {
         return fail(Exit::Usage, "min-quorum must be an integer >= 1");
     }
-    check_not_revoked(a.revocation)?;
+    let release = check_not_revoked(a.revocation)?;
     let set = apply_root_updates(parse_root_set(a.root_set)?, a.root_updates)?;
     if set.k < min_quorum {
         return fail(
@@ -1120,8 +1138,8 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
             format!("root set {} needs only {} of {} roots; this verifier requires at least {min_quorum}", set.version, set.k, set.roots.len()),
         );
     }
-    let (release_key, issued_at_ms) = verify_chain(&set, a.cert)?;
-    if !matches!(verify(&release_key, MANIFEST_CONTEXT, a.manifest, a.signature, &release_policy()), Ok(true)) {
+    let (release_key, issued_at_ms) = verify_chain_with(&set, a.cert, &release)?;
+    if !matches!(verify(&release_key, MANIFEST_CONTEXT, a.manifest, a.signature, &release), Ok(true)) {
         return fail(Exit::Signature, "manifest signature invalid");
     }
     let m = parse_manifest(a.manifest)?;
@@ -1399,7 +1417,10 @@ mod tests {
         assert!(chain(&s.replacen("1800000000000", "01800000000000", 1)));
         assert!(chain(&s.replacen("\"previous\":\"\",", "", 1)));
         assert!(chain(&s.replacen("\"reason\"", "\"issuedAtMs\":1,\"reason\"", 1)));
-        assert!(encode_key_statement(&root(1), None, 1, "scheduled").is_err(), "a root key is not a release key");
+        // 0x0104 is the reserve release suite (Lab R8 retest); a root key itself is refused later, in verify_chain.
+        assert!(encode_key_statement(&root(1), None, 1, "scheduled").is_ok(), "0x0104 is the reserve release suite");
+        let k65 = crate::generate_sig_key(crate::suites::SIG_MLDSA65_ED25519).unwrap();
+        assert!(encode_key_statement(&k65.public_key, None, 1, "scheduled").is_err(), "0x0101 is not a release suite");
     }
 
     #[test]
@@ -1465,10 +1486,15 @@ mod tests {
 // tool, checked by tests/revocation.rs). Rules (fail closed): k distinct roots of the pinned set; sequence monotonic
 // (lower = rollback, same sequence with other bytes = equivocation, same bytes = idempotent replay); cumulative (no
 // silent un-revoke); known suite ids only, strictly ascending; at least one suite; statement <= 16 KiB, <= 64 sigs.
+// Restore rule (Lab R8-9, 2026-12-30): a suite comes back only through a statement with reason "restore", signed by
+// the quorum of a NEWER root set than the one the accepted statement was made under. It lists the suites that stay
+// revoked (it may list none). Within one root set, statements are cumulative and "restore" is refused; a root-set
+// rotation by itself restores nothing (R8-3), the accepted state keeps applying until a newer statement is accepted;
+// a statement for an older root set than the accepted one is a rollback.
 
 pub const REVOCATION_CONTEXT: &str = "uv-release/suite-revocation";
 pub const REVOCATION_FORMAT: &str = "uv-suite-revocation/1";
-const REVOCATION_REASONS: [&str; 3] = ["break", "weakness", "drill"];
+const REVOCATION_REASONS: [&str; 4] = ["break", "weakness", "drill", "restore"];
 const MAX_REVOCATION: usize = 16 * 1024;
 const MAX_REVOCATION_SIGS: usize = 64;
 /// Revocable ids: every id the suite registry knows, including reserved ones (revoking is always safe).
@@ -1527,7 +1553,7 @@ pub fn encode_revocation(r: &SuiteRevocation) -> R<Vec<u8>> {
         Ok(l.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
     };
     let (kem, sig, aead) = (w(&r.kem, &REVOCABLE_KEM, "kem")?, w(&r.sig, &REVOCABLE_SIG, "sig")?, w(&r.aead, &REVOCABLE_AEAD, "aead")?);
-    if r.kem.len() + r.sig.len() + r.aead.len() == 0 {
+    if r.kem.len() + r.sig.len() + r.aead.len() == 0 && r.reason != "restore" {
         return fail(Exit::Chain, "a revocation must list at least one suite");
     }
     Ok(format!(
@@ -1603,12 +1629,28 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
     if previous.as_ref().is_some_and(|p| p.sequence != state.sequence) {
         return fail(Exit::Chain, "state has a statement whose sequence differs from the accepted sequence");
     }
-    if let Some(p) = previous.as_ref() {
-        for (kind, old, new) in [("kem", &p.kem, &r.kem), ("sig", &p.sig, &r.sig), ("aead", &p.aead, &r.aead)] {
-            if let Some(s) = old.iter().find(|s| !new.contains(s)) {
-                return fail(Exit::Chain, format!("un-revoke of {kind} suite {s} needs a root-set rotation"));
-            }
+    // Same sequence here means the same bytes (equivocation is refused above): an idempotent replay of the accepted
+    // statement, so the cross-statement rules below do not apply to it.
+    let replay = r.sequence == state.sequence;
+    if let (false, Some(p)) = (replay, previous.as_ref()) {
+        if r.root_set_version < p.root_set_version {
+            return fail(Exit::Rollback, format!(
+                "rollback: root set {} of this statement is older than root set {} of the accepted revocation", r.root_set_version, p.root_set_version));
         }
+        if r.reason != "restore" {
+            for (kind, old, new) in [("kem", &p.kem, &r.kem), ("sig", &p.sig, &r.sig), ("aead", &p.aead, &r.aead)] {
+                if let Some(s) = old.iter().find(|s| !new.contains(s)) {
+                    return fail(Exit::Chain, format!(
+                        "un-revoke of {kind} suite {s} needs a restore statement signed under a newer root set than {}", p.root_set_version));
+                }
+            }
+        } else if r.root_set_version == p.root_set_version {
+            return fail(Exit::Chain, format!(
+                "restore needs a newer root set than {} (the set the accepted revocation was made under)", p.root_set_version));
+        }
+    }
+    if !replay && previous.is_none() && r.reason == "restore" {
+        return fail(Exit::Chain, "restore without an accepted revocation: nothing to restore");
     }
     let got = count_quorum(&set, REVOCATION_CONTEXT, statement, signatures);
     if (got as u64) < set.k {
@@ -1617,29 +1659,28 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
     Ok(r)
 }
 
-/// Lab R8-1: refuses when the accepted revocation removes the root suite or the release suite. Also refuses an
+/// Lab R8-1: refuses when the accepted revocation removes the root suite or every release suite, and returns the
+/// release policy that is left (after a revocation of 0x0102: the reserve 0x0104 only). Also refuses an
 /// inconsistent state (a sequence without a statement, or a statement whose sequence differs), as `verify_revocation`.
-fn check_not_revoked(state: &RevocationState) -> R<()> {
+fn check_not_revoked(state: &RevocationState) -> R<Policy> {
     if state.sequence > 0 && state.statement.is_none() {
         return fail(Exit::Chain, "revocation state has an accepted sequence but no statement");
     }
-    let Some(st) = state.statement.as_deref() else { return Ok(()) };
+    let Some(st) = state.statement.as_deref() else { return Ok(release_policy()) };
     let r = parse_revocation(st)?;
     if r.sequence != state.sequence {
         return fail(Exit::Chain, "revocation state has a statement whose sequence differs from the accepted sequence");
     }
-    for (role, policy) in [("root", root_policy()), ("release", release_policy())] {
-        if apply_revocation(&policy, &r).sig.is_empty() {
-            return fail(
-                Exit::Chain,
-                format!(
-                    "{role} suite 0x{:04x} is revoked (revocation sequence {}): no release verifies until a software update adds another suite (and, for the root suite, a root-set rotation to it)",
-                    policy.sig[0], r.sequence
-                ),
-            );
-        }
+    if apply_revocation(&root_policy(), &r).sig.is_empty() {
+        return fail(Exit::Chain, format!(
+            "root suite 0x{:04x} is revoked (revocation sequence {}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)",
+            SIG_SLHDSA256S_ED25519, r.sequence));
     }
-    Ok(())
+    let release = apply_revocation(&release_policy(), &r);
+    if release.sig.is_empty() {
+        return fail(Exit::Chain, format!("release suites 0x0102 and reserve 0x0104 are revoked (revocation sequence {}): no release verifies", r.sequence));
+    }
+    Ok(release)
 }
 
 /// Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed).

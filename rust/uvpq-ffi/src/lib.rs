@@ -641,12 +641,72 @@ unsafe fn input_str<'a>(p: *const u8, n: usize) -> Result<&'a str, i32> {
     std::str::from_utf8(unsafe { input(p, n) }?).map_err(|_| err_code(&Error::Encode("path/product/channel must be UTF-8")))
 }
 
+/// The verifier's stored suite revocation as a `RevocationState`. NULL with length 0 = none accepted. Lab R8-10: a
+/// non-NULL pointer with length 0 is refused (a stored statement truncated to zero bytes must not read as "none").
+/// Inner `Err` = message for a USAGE verdict; outer `Err` = UVPQ_ERR_* for a bad call.
+unsafe fn accepted_revocation(p: *const u8, n: usize) -> Result<Result<uvpq::release::RevocationState, String>, i32> {
+    if n == 0 {
+        return Ok(if p.is_null() {
+            Ok(uvpq::release::RevocationState::default())
+        } else {
+            Err("revocation: a non-NULL pointer with length 0 is refused; pass NULL with length 0 when none was accepted".into())
+        });
+    }
+    let b = unsafe { input(p, n) }?;
+    Ok(match uvpq::release::parse_revocation(b) {
+        Ok(r) => Ok(uvpq::release::RevocationState { sequence: r.sequence, statement: Some(b.to_vec()) }),
+        Err(e) => Err(format!("revocation: {}", e.message)),
+    })
+}
+
+/// Verify a signed suite revocation (Lab R8-8), exactly like `verify_revocation` / TS `verifyRevocation`, against the
+/// pinned root set and the statement this verifier accepted before (`accepted`, NULL/0 = none; non-NULL with length 0
+/// is refused, R8-10). `signatures`: framed list (u32 BE length || signature)*. Returns 0 when accepted: the caller
+/// then stores `statement` as its new accepted revocation (replacing `accepted`) and passes it to
+/// `uvpq_release_verify`. Otherwise a UVPQ_RELEASE_* verdict: 1 (stored `accepted` bytes unreadable), 3 (statement
+/// malformed, wrong root-set version, un-revoke, restore rule), 6 (rollback), 7 (equivocation), 12 (quorum); or a
+/// negative UVPQ_ERR_* for a bad call. `out_message` (may be NULL) receives the verdict text.
+///
+/// # Safety
+/// Input pointer/length pairs must be readable; `out_message` is NULL or a valid `UvpqBuf*`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn uvpq_revocation_verify(
+    root_set: *const u8, root_set_len: usize,
+    statement: *const u8, statement_len: usize,
+    signatures: *const u8, signatures_len: usize,
+    accepted: *const u8, accepted_len: usize,
+    out_message: *mut UvpqBuf,
+) -> i32 {
+    guard(|| {
+        let state = match unsafe { accepted_revocation(accepted, accepted_len) }? {
+            Ok(st) => st,
+            Err(m) => {
+                if !out_message.is_null() {
+                    give(out_message, m.replacen("revocation:", "accepted:", 1).into_bytes())?;
+                }
+                return Ok(uvpq::release::Exit::Usage.code());
+            }
+        };
+        let sigs: Vec<Vec<u8>> = framed(unsafe { input(signatures, signatures_len) }?)?.into_iter().map(<[u8]>::to_vec).collect();
+        let st = unsafe { input(statement, statement_len) }?;
+        let (code, msg) = match uvpq::release::verify_revocation(unsafe { input(root_set, root_set_len) }?, st, &sigs, &state) {
+            Ok(r) => (0, format!("accepted: revocation sequence {} for root set {} (reason {})", r.sequence, r.root_set_version, r.reason)),
+            Err(e) => (e.exit.code(), e.message),
+        };
+        if !out_message.is_null() {
+            give(out_message, msg.into_bytes())?;
+        }
+        Ok(code)
+    })
+}
+
 /// Verify a UV release (root set -> release-key statement -> manifest -> files -> state), exactly like
 /// `release-sign.ts verify`. Returns the verify exit code 0..=12 (0 = OK, state advanced; 12 = root quorum not
 /// met; see uvpq.h), or a negative UVPQ_ERR_* for a bad call (NULL pointer, non-UTF-8 path/name, bad framing).
 /// `root_updates`: framed list (u32 BE length || bundle)*, oldest first; may be empty.
 /// `max_age_days` < 0: no age limit (NaN is refused as exit 1). `now_ms` <= 0: system clock (wasm: pass it).
-/// `revocation` (Lab R8-1): the accepted suite-revocation statement as stored, or NULL/0 for none accepted; a
+/// `revocation` (Lab R8-1): the accepted suite-revocation statement as stored (accepted by `uvpq_revocation_verify`),
+/// or NULL/0 for none accepted (non-NULL with length 0 is refused as exit 1, Lab R8-10); a
 /// revocation of 0x0104 or 0x0102 refuses every release (exit 3), bytes that are not a canonical statement exit 1.
 /// `out_message` (may be NULL) receives the human-readable verdict as UTF-8; free with `uvpq_buf_free`.
 ///
@@ -670,18 +730,13 @@ pub unsafe extern "C" fn uvpq_release_verify(
 ) -> i32 {
     guard(|| {
         let updates = framed(unsafe { input(root_updates, root_updates_len) }?)?;
-        let rev_bytes = unsafe { input(revocation, revocation_len) }?;
-        let revocation_state = if rev_bytes.is_empty() {
-            uvpq::release::RevocationState::default()
-        } else {
-            match uvpq::release::parse_revocation(rev_bytes) {
-                Ok(r) => uvpq::release::RevocationState { sequence: r.sequence, statement: Some(rev_bytes.to_vec()) },
-                Err(e) => {
-                    if !out_message.is_null() {
-                        give(out_message, format!("revocation: {}", e.message).into_bytes())?;
-                    }
-                    return Ok(uvpq::release::Exit::Usage.code());
+        let revocation_state = match unsafe { accepted_revocation(revocation, revocation_len) }? {
+            Ok(st) => st,
+            Err(m) => {
+                if !out_message.is_null() {
+                    give(out_message, m.into_bytes())?;
                 }
+                return Ok(uvpq::release::Exit::Usage.code());
             }
         };
         let dir = unsafe { input_str(dir, dir_len) }?;

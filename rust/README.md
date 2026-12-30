@@ -78,6 +78,9 @@ cargo run --release --example ct_check -- 3000
 rustup target add aarch64-linux-android
 NDKB=$LOCALAPPDATA/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/bin
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDKB/aarch64-linux-android24-clang.cmd AR_aarch64_linux_android=$NDKB/llvm-ar.exe
+# Google Play requires 16 KB page alignment for 64-bit native libraries; NDK 27 links at 4 KB by default.
+# (Same for x86_64-linux-android: CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS.)
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 cargo build --release --target aarch64-linux-android -p uvpq-ffi --features jni   # libuvpq_ffi.so (1.2 MB)
 cargo build --release --target aarch64-linux-android -p uvpq --example interop --example ct_check
 ```
@@ -87,7 +90,11 @@ cargo build --release --target aarch64-linux-android -p uvpq --example interop -
 - the laptop (TS) opened/verified all 12 objects the phone made;
 - timing check on the phone: t = 0.27 / 1.16 / -3.98 / 0.25, no alarm.
 
-Not yet tested: `libuvpq_ffi.so` loaded through JNI inside a real APK (and through Flutter's FFI
+Check the alignment with `llvm-readelf -l libuvpq_ffi.so`: every `LOAD` segment must show `Align 0x4000`. (Reported by
+the app lane, 2026-12-30: a build without the flag was 4 KB aligned; the same source rebuilt with it exported the same
+symbols and passed the native tests.)
+
+Not yet tested here: `libuvpq_ffi.so` loaded through JNI inside a real APK (and through Flutter's FFI
 inside the UV app). That needs an app build; product repos are out of scope here.
 
 Also built: `armv7-linux-androideabi` (855 kB; interop 12/12 both ways on the same A54) and

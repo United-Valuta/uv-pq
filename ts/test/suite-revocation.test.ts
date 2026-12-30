@@ -50,6 +50,27 @@ test('anti-rollback, equivocation, idempotent replay, no silent un-revoke', () =
   assert.throws(() => verifyRevocation(set1, rev2, s2, { sequence: 1 }), /no statement/); // R28-2: cannot skip the check
 });
 
+test('Lab R8-11: a malformed state is refused, never read as "none accepted"', () => {
+  for (const bad of [{}, { sequence: NaN }, [], { sequence: -1 }, { sequence: 1.5 }, { sequence: '0' }, { sequence: 0, statement: 'x' }, null]) {
+    assert.throws(() => verifyRevocation(set1, rev1, s1, bad as never), /state has an invalid|no statement/, JSON.stringify(bad));
+  }
+});
+
+test('Lab R8-9: restore only under a newer root set, signed by its quorum; rotation alone restores nothing', () => {
+  const set2 = encodeRootSet({ version: 2, k: 2, roots: [rootB.publicKey, rootC.publicKey, rootD.publicKey] });
+  const restore = encodeRevocation({ rootSetVersion: 2, sequence: 3, issuedAtMs: t0 + 3, reason: 'restore', kem: [], sig: [], aead: [] });
+  const sR = [signRevocation(rootB, restore), signRevocation(rootD, restore)];
+  const r = verifyRevocation(set2, restore, sR, { sequence: 2, statement: rev2 });
+  assert.deepEqual([r.kem, r.sig, r.aead], [[], [], []]);
+  assert.deepEqual(applyRevocation(uv.DEFAULT_POLICY, r), uv.DEFAULT_POLICY, 'every suite is back');
+  assert.equal(verifyRevocation(set2, restore, sR, { sequence: 3, statement: restore }).sequence, 3, 'idempotent replay');
+  assert.throws(() => verifyRevocation(set2, restore, [signRevocation(rootA, restore), sR[0]], { sequence: 2, statement: rev2 }), /quorum: 1 of/);
+  const same = encodeRevocation({ rootSetVersion: 1, sequence: 3, issuedAtMs: t0 + 3, reason: 'restore', kem: [], sig: [], aead: [] });
+  assert.throws(() => verifyRevocation(set1, same, [], { sequence: 2, statement: rev2 }), /restore needs a newer root set than 1/);
+  const drop = encodeRevocation({ rootSetVersion: 2, sequence: 3, issuedAtMs: t0 + 3, reason: 'drill', kem: [], sig: [uv.SigSuite.MLDSA65_ED25519], aead: [] });
+  assert.throws(() => verifyRevocation(set2, drop, [], { sequence: 2, statement: rev2 }), /un-revoke of kem suite 1 needs a restore statement/);
+});
+
 test('strict statement: canonical bytes, known suites only, pinned root-set version', () => {
   assert.throws(() => parseRevocation(Buffer.from(rev1.toString().replace('"drill"', '"drill" '))), RevocationError);
   assert.throws(() => encodeRevocation({ rootSetVersion: 1, sequence: 1, issuedAtMs: t0, reason: 'drill', kem: [0x7777], sig: [], aead: [] }), /unknown kem suite/);

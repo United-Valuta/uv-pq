@@ -8,14 +8,14 @@
 //   release-key statement   canonical JSON naming the release key, signed separately by at least k distinct
 //                  pinned roots (context "uv-release/release-key"), with proof of possession by the release key
 //                  (context "uv-release/release-key-pop").
-//   release key    0x0102 ML-DSA-87 + Ed25519
+//   release key    0x0102 ML-DSA-87 + Ed25519 (reserve, after a revocation of 0x0102: 0x0104 SLH-DSA-256s + Ed25519)
 //     └─ detached signature, context "uv-release/manifest"
 //   manifest       canonical JSON (fixed key order, no whitespace) listing every file with size,
 //                  SHA-256 and SHA3-512, and a monotonic `sequence` per product and channel.
 // A k = 1, n = 1 root set still works (LAB only).
 //
 // Commands (secret keys are only ever written protected with Argon2id, never inside a git work tree):
-//   keygen  --role root|release --out <prefix> (--passphrase-file F | --passphrase-env NAME)
+//   keygen  --role root|release|reserve --out <prefix> (--passphrase-file F | --passphrase-env NAME)
 //        writes <prefix>.pk (public key) and <prefix>.uvpqkey (protectSecretKey, Argon2id)
 //   rootset --version V --k K --root a.pk --root b.pk [--root ...] --out roots.json
 //        writes a canonical root set (pin version 1 in every verifier)
@@ -60,7 +60,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as uv from '../src/index.ts';
 import type { Policy, PublicKey, SecretKey } from '../src/index.ts';
-import { applyRevocation, parseRevocation } from './suite-revocation.ts';
+import { applyRevocation, checkRevocationState, parseRevocation } from './suite-revocation.ts';
 import type { RevocationState } from './suite-revocation.ts';
 
 export const MANIFEST_CONTEXT = 'uv-release/manifest';
@@ -69,9 +69,17 @@ export const POP_CONTEXT = 'uv-release/release-key-pop';
 export const ROOTSET_CONTEXT = 'uv-release/root-set';
 export const ROOT_SUITE = uv.SigSuite.SLHDSA256S_ED25519;
 export const RELEASE_SUITE = uv.SigSuite.MLDSA87_ED25519;
+/**
+ * Reserve release suite (Lab R8 retest, 2026-12-30): pre-installed in every verifier so that, after a revocation of
+ * the release suite 0x0102, an installed app still accepts the recovery update. The roots (0x0104) certify a fresh
+ * release key in this hash-based suite; no software update is needed first. Used only after 0x0102 is revoked.
+ * Revoking 0x0104 removes the root suite as well; that case has no in-band recovery (runbook section F).
+ */
+export const RESERVE_RELEASE_SUITE = uv.SigSuite.SLHDSA256S_ED25519;
 const KEYFILE_POLICY: Policy = { kem: [], aead: [uv.AeadSuite.AES256GCM], sig: [RELEASE_SUITE, ROOT_SUITE] };
 const ROOT_POLICY: Policy = { kem: [], aead: [], sig: [ROOT_SUITE] };
-const RELEASE_POLICY: Policy = { kem: [], aead: [], sig: [RELEASE_SUITE] };
+const RELEASE_POLICY: Policy = { kem: [], aead: [], sig: [RELEASE_SUITE, RESERVE_RELEASE_SUITE] };
+const isReleaseSuite = (suite: number) => suite === RELEASE_SUITE || suite === RESERVE_RELEASE_SUITE;
 const MAX_MANIFEST = 16 * 1024 * 1024;
 const MAX_FILES = 100_000;
 const MAX_ROOTS = 16;
@@ -277,9 +285,9 @@ export type Reason = (typeof REASONS)[number];
 export interface KeyStatement { releaseKey: PublicKey; previous?: PublicKey; issuedAtMs: number; reason: Reason }
 
 export function encodeKeyStatement(s: KeyStatement): Buffer {
-  const isRelease = (k: PublicKey) => k.kind === uv.Kind.SigPublicKey && k.suite === RELEASE_SUITE;
-  if (!isRelease(s.releaseKey)) fail(Exit.CHAIN, 'certified key is not a 0x0102 signature key');
-  if (s.previous !== undefined && !isRelease(s.previous)) fail(Exit.CHAIN, 'previous key is not a 0x0102 signature key');
+  const isRelease = (k: PublicKey) => k.kind === uv.Kind.SigPublicKey && isReleaseSuite(k.suite);
+  if (!isRelease(s.releaseKey)) fail(Exit.CHAIN, 'certified key is not a 0x0102 or reserve 0x0104 signature key');
+  if (s.previous !== undefined && !isRelease(s.previous)) fail(Exit.CHAIN, 'previous key is not a 0x0102 or reserve 0x0104 signature key');
   if (!Number.isSafeInteger(s.issuedAtMs) || s.issuedAtMs < 0) fail(Exit.CHAIN, 'issuedAtMs');
   if (!REASONS.includes(s.reason)) fail(Exit.CHAIN, 'reason');
   return Buffer.from(JSON.stringify({
@@ -296,7 +304,7 @@ export function parseKeyStatement(bytes: Uint8Array): KeyStatement {
     try {
       return uv.decodePublicKey(Buffer.from(h, 'hex'), uv.Kind.SigPublicKey, RELEASE_POLICY);
     } catch (e) {
-      return fail(Exit.CHAIN, `${what} is not a 0x0102 key: ${(e as Error).message}`);
+      return fail(Exit.CHAIN, `${what} is not a 0x0102 or reserve 0x0104 key: ${(e as Error).message}`);
     }
   };
   const s: KeyStatement = {
@@ -415,12 +423,16 @@ export function applyRootUpdates(pinned: RootSet, updates: Uint8Array[]): RootSe
 }
 
 /** Verifies a release-key statement against the effective root set and returns the certified key. */
-export function verifyChain(set: RootSet, cert: Uint8Array): { releaseKey: PublicKey; issuedAtMs: bigint } {
+export function verifyChain(set: RootSet, cert: Uint8Array, releasePolicy: Policy = RELEASE_POLICY): { releaseKey: PublicKey; issuedAtMs: bigint } {
   const b = parseBundle(cert, BundleType.ReleaseKey);
   const st = parseKeyStatement(b.statement);
+  if (!releasePolicy.sig.includes(st.releaseKey.suite)) {
+    fail(Exit.CHAIN, `release key suite 0x${st.releaseKey.suite.toString(16).padStart(4, '0')} is revoked; certify a release key in a suite that is not revoked (reserve 0x0104)`);
+  }
+  if (set.roots.some((r) => r.kid.equals(st.releaseKey.kid))) fail(Exit.CHAIN, 'a root key cannot be the release key');
   let pop = false;
   try {
-    pop = uv.verify(st.releaseKey, POP_CONTEXT, b.statement, b.pop, RELEASE_POLICY);
+    pop = uv.verify(st.releaseKey, POP_CONTEXT, b.statement, b.pop, releasePolicy);
   } catch {
     pop = false;
   }
@@ -432,13 +444,13 @@ export function verifyChain(set: RootSet, cert: Uint8Array): { releaseKey: Publi
 
 // ---- creating statements (offline) ---------------------------------------------------------
 
-export function generateRole(role: 'root' | 'release'): SecretKey {
-  return uv.generateSigKey(role === 'root' ? ROOT_SUITE : RELEASE_SUITE);
+export function generateRole(role: 'root' | 'release' | 'reserve'): SecretKey {
+  return uv.generateSigKey(role === 'root' ? ROOT_SUITE : role === 'reserve' ? RESERVE_RELEASE_SUITE : RELEASE_SUITE);
 }
 
 /** Release-key holder: statement + proof of possession, no root signature yet. */
 export function requestReleaseKey(args: { release: SecretKey; previous?: PublicKey; reason?: Reason; issuedAtMs?: number }): Buffer {
-  if (args.release.suite !== RELEASE_SUITE) fail(Exit.USAGE, 'release key must be suite 0x0102');
+  if (!isReleaseSuite(args.release.suite)) fail(Exit.USAGE, 'release key must be suite 0x0102 (or the reserve 0x0104)');
   const statement = encodeKeyStatement({
     releaseKey: args.release.publicKey, previous: args.previous, issuedAtMs: args.issuedAtMs ?? Date.now(), reason: args.reason ?? 'scheduled',
   });
@@ -499,7 +511,7 @@ export function signRootSetUpdate(newSet: Uint8Array, roots: SecretKey[]): Buffe
 }
 
 export function signManifest(release: SecretKey, manifestBytes: Uint8Array): Buffer {
-  if (release.suite !== RELEASE_SUITE) fail(Exit.USAGE, 'release key must be suite 0x0102');
+  if (!isReleaseSuite(release.suite)) fail(Exit.USAGE, 'release key must be suite 0x0102 (or the reserve 0x0104)');
   const sig = uv.sign(release, MANIFEST_CONTEXT, manifestBytes);
   if (!uv.verify(release.publicKey, MANIFEST_CONTEXT, manifestBytes, sig, RELEASE_POLICY)) fail(Exit.SIGNATURE, 'self-check of the new signature failed');
   return sig;
@@ -598,13 +610,13 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
     if (a.maxAgeDays !== undefined && !(Number.isFinite(a.maxAgeDays) && a.maxAgeDays >= 0)) fail(Exit.USAGE, 'max-age-days must be a number >= 0');
     const minQuorum = a.minQuorum ?? 1;
     if (!Number.isSafeInteger(minQuorum) || minQuorum < 1) fail(Exit.USAGE, 'min-quorum must be an integer >= 1');
-    checkNotRevoked(a.revocation);
+    const releasePolicy = checkNotRevoked(a.revocation);
     const set = applyRootUpdates(parseRootSet(a.rootSet), a.rootUpdates ?? []);
     if (set.k < minQuorum) fail(Exit.QUORUM, `root set ${set.version} needs only ${set.k} of ${set.roots.length} roots; this verifier requires at least ${minQuorum}`);
-    const { releaseKey, issuedAtMs } = verifyChain(set, a.cert);
+    const { releaseKey, issuedAtMs } = verifyChain(set, a.cert, releasePolicy);
     let ok = false;
     try {
-      ok = uv.verify(releaseKey, MANIFEST_CONTEXT, a.manifest, a.signature, RELEASE_POLICY);
+      ok = uv.verify(releaseKey, MANIFEST_CONTEXT, a.manifest, a.signature, releasePolicy);
     } catch {
       ok = false;
     }
@@ -665,10 +677,18 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
 }
 
 /** Lab R8-1: refuses when the accepted revocation removes the root or the release suite; same rules as Rust. */
-function checkNotRevoked(state: RevocationState | undefined): void {
+/** Returns the release policy left after the accepted revocation (Lab R8: the reserve suite stays usable). */
+function checkNotRevoked(state: RevocationState | undefined): Policy {
   if (state === undefined || state === null || typeof state !== 'object') fail(Exit.USAGE, 'revocation state is required ({ sequence: 0 } when none was accepted)');
-  if (state.sequence > 0 && !state.statement) fail(Exit.CHAIN, 'revocation state has an accepted sequence but no statement');
-  if (!state.statement) return;
+  // Lab R8-11: {}, { sequence: NaN }, [] and other malformed states are refused, not read as "none accepted".
+  try {
+    checkRevocationState(state);
+  } catch (e) {
+    const m = (e as Error).message;
+    // A sequence without a statement is an inconsistent state (CHAIN, as in Rust); a wrong shape is a usage error.
+    return fail(m.startsWith('state has an accepted sequence') ? Exit.CHAIN : Exit.USAGE, `revocation ${m}`);
+  }
+  if (!state.statement) return RELEASE_POLICY;
   let r;
   try {
     r = parseRevocation(state.statement);
@@ -676,11 +696,12 @@ function checkNotRevoked(state: RevocationState | undefined): void {
     return fail(Exit.CHAIN, `revocation: ${(e as Error).message}`);
   }
   if (r.sequence !== state.sequence) fail(Exit.CHAIN, 'revocation state has a statement whose sequence differs from the accepted sequence');
-  for (const [role, policy] of [['root', ROOT_POLICY], ['release', RELEASE_POLICY]] as const) {
-    if (applyRevocation(policy, r).sig.length === 0) {
-      fail(Exit.CHAIN, `${role} suite 0x${policy.sig[0].toString(16).padStart(4, '0')} is revoked (revocation sequence ${r.sequence}): no release verifies until a software update adds another suite (and, for the root suite, a root-set rotation to it)`);
-    }
+  if (applyRevocation(ROOT_POLICY, r).sig.length === 0) {
+    fail(Exit.CHAIN, `root suite 0x${ROOT_SUITE.toString(16).padStart(4, '0')} is revoked (revocation sequence ${r.sequence}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)`);
   }
+  const releasePolicy = applyRevocation(RELEASE_POLICY, r);
+  if (releasePolicy.sig.length === 0) fail(Exit.CHAIN, `release suites 0x0102 and reserve 0x0104 are revoked (revocation sequence ${r.sequence}): no release verifies`);
+  return releasePolicy;
 }
 
 // ---- command line --------------------------------------------------------------------------
@@ -736,11 +757,11 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case 'keygen': {
       const role = req(m, 'role');
-      if (role !== 'root' && role !== 'release') fail(Exit.USAGE, '--role root|release');
+      if (role !== 'root' && role !== 'release' && role !== 'reserve') fail(Exit.USAGE, '--role root|release|reserve');
       const out = req(m, 'out');
       refuseInsideGitWorkTree(`${out}.uvpqkey`);
       const pass = passphrase(m);
-      const sk = generateRole(role as 'root' | 'release');
+      const sk = generateRole(role as 'root' | 'release' | 'reserve');
       writeFileSync(`${out}.uvpqkey`, uv.protectSecretKey(sk, { passphrase: pass }, `uv-release/${role}`), { flag: 'wx', mode: 0o600 });
       writeFileSync(`${out}.pk`, uv.encodePublicKey(sk.publicKey), { flag: 'wx' });
       console.log(`${role} suite 0x${sk.suite.toString(16).padStart(4, '0')} kid ${sk.publicKey.kid.toString('hex')}`);

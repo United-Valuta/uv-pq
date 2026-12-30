@@ -64,7 +64,19 @@ test('Lab R8-1: an accepted suite revocation is honoured; revoking the release o
   });
   let res = await verifyRelease(args(r, freshState(), { revocation: rev([uv.SigSuite.MLDSA87_ED25519]) }));
   assert.equal(res.exit, Exit.CHAIN, res.message);
-  assert.match(res.message, /release suite 0x0102 is revoked/);
+  assert.match(res.message, /release key suite 0x0102 is revoked/);
+  // Lab R8 retest: the pre-installed reserve suite 0x0104 lets the installed verifier take the recovery update.
+  const reserve = generateRole('reserve');
+  const rcert = certifyReleaseKey({ roots: [rootA, rootB], release: reserve, previous: release.publicKey, reason: 'suite-migration', issuedAtMs: t0 + 1 });
+  const rsig = signManifest(reserve, r.manifest);
+  res = await verifyRelease(args(r, freshState(), { cert: rcert, signature: rsig, revocation: rev([uv.SigSuite.MLDSA87_ED25519]) }));
+  assert.equal(res.exit, Exit.OK, `reserve recovery: ${res.message}`);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: rcert, signature: r.signature, revocation: rev([uv.SigSuite.MLDSA87_ED25519]) }))).exit, Exit.SIGNATURE);
+  assert.equal((await verifyRelease(args(r, freshState(), { cert: rcert, signature: rsig, revocation: rev([uv.SigSuite.MLDSA87_ED25519, uv.SigSuite.SLHDSA256S_ED25519]) }))).exit, Exit.CHAIN);
+  const rootAsRelease = certifyReleaseKey({ roots: [rootA, rootB], release: rootA, issuedAtMs: t0 + 2 });
+  res = await verifyRelease(args(r, freshState(), { cert: rootAsRelease, signature: signManifest(rootA, r.manifest) }));
+  assert.equal(res.exit, Exit.CHAIN, res.message);
+  assert.match(res.message, /a root key cannot be the release key/);
   res = await verifyRelease(args(r, freshState(), { revocation: rev([uv.SigSuite.SLHDSA256S_ED25519]) }));
   assert.equal(res.exit, Exit.CHAIN, res.message);
   assert.match(res.message, /root suite 0x0104 is revoked/);
@@ -72,6 +84,9 @@ test('Lab R8-1: an accepted suite revocation is honoured; revoking the release o
   assert.equal((await verifyRelease(args(r, freshState(), { revocation: { sequence: 3 } }))).exit, Exit.CHAIN, 'sequence without statement');
   assert.equal((await verifyRelease(args(r, freshState(), { revocation: rev([0x0101], 2) }))).exit, Exit.CHAIN, 'sequence differs');
   assert.equal((await verifyRelease(args(r, freshState(), { revocation: { sequence: 3, statement: Buffer.from('{}') } }))).exit, Exit.CHAIN, 'junk statement');
+  for (const bad of [{}, { sequence: NaN }, [], { sequence: -1 }]) { // Lab R8-11: not "none accepted"
+    assert.equal((await verifyRelease(args(r, freshState(), { revocation: bad as never }))).exit, Exit.USAGE, JSON.stringify(bad));
+  }
   const missing = { ...args(r, freshState()) } as Partial<VerifyArgs>;
   delete missing.revocation;
   assert.equal((await verifyRelease(missing as VerifyArgs)).exit, Exit.USAGE, 'revocation is required at run time');

@@ -27,6 +27,18 @@ unchanged; everything below is additive except the breaking API changes marked b
     (exit 3); an inconsistent state is refused. Also: the suite registry lists the Rust policies of `0x0004` (Lab
     R8-4), a Rust test checks the registry against the crate in both directions (R8-5), and the crypto-agility
     runbook uses the sequenced rotation with the ordered check (R8-2).
+  - Suite revocation restore rule and C ABI (Lab R8 retest, 2026-12-30). New reason `restore`: a suite comes back
+    only through a `restore` statement signed by the quorum of a newer root set than the accepted statement's; it may
+    list no suites. `restore` under the same set, or a statement for an older set than the accepted one, is refused.
+    A rotation alone restores nothing (R8-9). 33 cross-implementation vectors (9 new). C ABI: new
+    `uvpq_revocation_verify` (R8-8); `uvpq_release_verify` refuses a non-NULL revocation pointer with length 0
+    (R8-10). TypeScript refuses a malformed revocation state such as `{}`, `{ sequence: NaN }` or `[]` (R8-11). New
+    LAB tool `ts/tools/suite-drill.ts` runs the six-step revocation drill in TypeScript and, optionally, the native
+    verifier (R8-7). Reserve release suite: verifiers accept release keys in `0x0104` (SLH-DSA-256s + Ed25519) next to
+    `0x0102`, so after a revocation of `0x0102` the recovery update is accepted in-band; a revoked release-key suite is
+    refused; a root key cannot be the release key. API: TS `RESERVE_RELEASE_SUITE`, `generateRole('reserve')`,
+    `keygen --role reserve`, optional `verifyChain(set, cert, releasePolicy)`; Rust `RESERVE_RELEASE_SUITE`,
+    `verify_chain_with`.
 - **Internal pre-audit fixes (2026-12-29; internal review, no audit).** Three findings from an internal
   three-reviewer pass, each with a regression test in Rust and TypeScript:
   - release verifier: the state file now also pins `rootSetSha256`; a different root set under an already-seen

@@ -7,12 +7,18 @@
 //   - the sequence number is monotonic: a verifier stores the highest sequence it accepted and refuses anything lower
 //     (rollback) or a different statement with the same sequence (equivocation);
 //   - revocations are cumulative: statement n must list every suite statement n-1 listed (no silent un-revoke);
-//     restoring a suite needs a new root set, i.e. a root ceremony;
+//   - restore rule (Lab R8-9): a suite comes back only through a statement with reason "restore", signed by the
+//     quorum of a NEWER root set than the accepted statement was made under (a root ceremony). It lists the suites
+//     that stay revoked (it may list none). A root-set rotation by itself restores nothing (R8-3): the accepted state
+//     keeps applying until a newer statement is accepted. "restore" within the same root set is refused, and a
+//     statement for an older root set than the accepted one is a rollback;
 //   - unknown keys, non-canonical bytes, unknown suite ids, too few valid root signatures: refused;
 //   - revoking the root suite itself is allowed (the statement is still checked under the current roots). Release
 //     verification (release-sign.ts verifyRelease / Rust verify_release, which take the accepted state as a required
 //     argument, Lab R8-1) then refuses every release: each policy holds one suite today, so the way back is a software
 //     update that adds another root suite plus a root-set rotation to it. That is the intended fail-closed outcome.
+//     That update is itself a release, which the installed verifier refuses: recovery is an installation outside the
+//     updater (re-install / re-pin). Never drill 0x0102 or 0x0104 on installed products.
 //     Later revocation statements stay verifiable under the current roots, so revocations remain cumulative. Revoking
 //     the release suite likewise refuses every release until a software update adds another release suite.
 // Drill: tools/suite-drill.ts. Nothing here claims a suite is broken; reason "drill" exists for rehearsals.
@@ -23,7 +29,7 @@ import { countQuorum, parseRootSet } from './release-sign.ts';
 export const REVOCATION_CONTEXT = 'uv-release/suite-revocation';
 export const REVOCATION_FORMAT = 'uv-suite-revocation/1';
 const KEYS = ['format', 'rootSetVersion', 'sequence', 'issuedAtMs', 'reason', 'kem', 'sig', 'aead'];
-const REASONS = ['break', 'weakness', 'drill'] as const;
+const REASONS = ['break', 'weakness', 'drill', 'restore'] as const;
 export type RevocationReason = (typeof REASONS)[number];
 const MAX_STATEMENT = 16 * 1024;
 const MAX_SIGS = 64;
@@ -71,7 +77,7 @@ export function encodeRevocation(r: SuiteRevocation): Buffer {
   const kem = suiteList(r.kem, 'kem');
   const sig = suiteList(r.sig, 'sig');
   const aead = suiteList(r.aead, 'aead');
-  if (kem.length + sig.length + aead.length === 0) fail('a revocation must list at least one suite');
+  if (kem.length + sig.length + aead.length === 0 && r.reason !== 'restore') fail('a revocation must list at least one suite');
   return Buffer.from(JSON.stringify({
     format: REVOCATION_FORMAT, rootSetVersion: r.rootSetVersion, sequence: r.sequence, issuedAtMs: r.issuedAtMs,
     reason: r.reason, kem, sig, aead,
@@ -116,23 +122,48 @@ export interface RevocationState {
  * The no-un-revoke check uses the statement in `state` (Lab R28-2: no optional parameter that a caller can forget);
  * a state with a sequence but no statement is refused.
  */
+/**
+ * Lab R8-11: a state is { sequence: safe integer >= 0, statement?: bytes }. Anything else ({}, NaN, an array, a
+ * negative or fractional sequence, a non-byte statement) is refused, as Rust's types refuse it.
+ */
+export function checkRevocationState(state: unknown): asserts state is RevocationState {
+  if (state === null || typeof state !== 'object' || Array.isArray(state)) fail('state has an invalid shape: expected { sequence, statement? }');
+  const st = state as { sequence?: unknown; statement?: unknown };
+  if (!Number.isSafeInteger(st.sequence) || (st.sequence as number) < 0) fail('state has an invalid sequence: expected a safe integer >= 0');
+  if (st.statement !== undefined && !(st.statement instanceof Uint8Array)) fail('state has an invalid statement: expected bytes');
+  if (st.statement === undefined && st.sequence !== 0) fail('state has an accepted sequence but no statement');
+}
+
 export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState): SuiteRevocation {
+  checkRevocationState(state);
   if (signatures.length > MAX_SIGS) fail('too many signatures');
   const set = parseRootSet(rootSetBytes);
   const r = parseRevocation(statement);
   if (r.rootSetVersion !== set.version) fail(`statement is for root set ${r.rootSetVersion}, pinned is ${set.version}`);
   if (r.sequence < state.sequence) fail(`rollback: sequence ${r.sequence} < accepted ${state.sequence}`);
-  if (r.sequence === state.sequence && !(state.statement && state.statement.equals(Buffer.from(statement)))) {
+  if (r.sequence === state.sequence && !(state.statement && Buffer.from(state.statement).equals(Buffer.from(statement)))) {
     fail(`equivocation: a different statement with accepted sequence ${r.sequence}`);
   }
   if (state.sequence > 0 && !state.statement) fail('state has an accepted sequence but no statement');
   const previous = state.statement ? parseRevocation(state.statement) : undefined;
   if (previous && previous.sequence !== state.sequence) fail('state has a statement whose sequence differs from the accepted sequence');
-  if (previous) {
-    for (const k of ['kem', 'sig', 'aead'] as const) {
-      for (const s of previous[k]) if (!r[k].includes(s)) fail(`un-revoke of ${k} suite ${s} needs a root-set rotation`);
+  // Same sequence here means the same bytes (equivocation is refused above): an idempotent replay.
+  const replay = r.sequence === state.sequence;
+  if (!replay && previous) {
+    if (r.rootSetVersion < previous.rootSetVersion) {
+      fail(`rollback: root set ${r.rootSetVersion} of this statement is older than root set ${previous.rootSetVersion} of the accepted revocation`);
+    }
+    if (r.reason !== 'restore') {
+      for (const k of ['kem', 'sig', 'aead'] as const) {
+        for (const s of previous[k]) {
+          if (!r[k].includes(s)) fail(`un-revoke of ${k} suite ${s} needs a restore statement signed under a newer root set than ${previous.rootSetVersion}`);
+        }
+      }
+    } else if (r.rootSetVersion === previous.rootSetVersion) {
+      fail(`restore needs a newer root set than ${previous.rootSetVersion} (the set the accepted revocation was made under)`);
     }
   }
+  if (!replay && !previous && r.reason === 'restore') fail('restore without an accepted revocation: nothing to restore');
   const got = countQuorum(set, REVOCATION_CONTEXT, statement, signatures);
   if (got < set.k) fail(`quorum: ${got} of required ${set.k} root signatures`);
   return r;

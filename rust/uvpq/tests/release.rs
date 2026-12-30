@@ -105,7 +105,38 @@ fn quorum_chain_files_and_state() {
     let accepted = |b: Vec<u8>| RevocationState { sequence: 3, statement: Some(b) };
     let v = with_rev(&accepted(rev(vec![SIG_MLDSA87_ED25519])), &fresh());
     assert_eq!(v.exit, Exit::Chain, "{}", v.message);
-    assert!(v.message.contains("release suite 0x0102 is revoked"), "{}", v.message);
+    assert!(v.message.contains("release key suite 0x0102 is revoked"), "{}", v.message);
+    // Lab R8 retest: after a revocation of 0x0102 the installed verifier still accepts the recovery update, signed by
+    // a release key in the pre-installed reserve suite 0x0104 that the unrevoked roots certify.
+    let reserve = generate_sig_key(RESERVE_RELEASE_SUITE).unwrap();
+    let rst = encode_key_statement(&reserve.public_key, Some(&release.public_key), 1_800_000_000_001, "suite-migration").unwrap();
+    let rcert = encode_bundle(&Bundle {
+        kind: BUNDLE_RELEASE_KEY, pop: sign(&reserve, POP_CONTEXT, &rst).unwrap(),
+        signatures: vec![sign(&a, KEY_CONTEXT, &rst).unwrap(), sign(&b, KEY_CONTEXT, &rst).unwrap()], statement: rst,
+    });
+    let rsig = sign(&reserve, MANIFEST_CONTEXT, &m1).unwrap();
+    let ctr = std::cell::Cell::new(0u32);
+    let with = |cert: &[u8], sig: &[u8], state: &RevocationState| verify_release(&VerifyArgs {
+        root_set: &set1, root_updates: &[], cert, manifest: &m1, signature: sig, dir: &dir,
+        state_path: &{ ctr.set(ctr.get() + 1); states.join(format!("reserve{}.json", ctr.get())) },
+        product: "uv-browser", channel: "stable", max_age_days: None, min_quorum: None, now_ms: Some(now), revocation: state,
+    });
+    let v = with(&rcert, &rsig, &accepted(rev(vec![SIG_MLDSA87_ED25519])));
+    assert_eq!(v.exit, Exit::Ok, "reserve recovery: {}", v.message);
+    assert_eq!(with(&rcert, &rsig, &RevocationState::default()).exit, Exit::Ok, "reserve also valid without a revocation");
+    // A 0x0102-signed manifest under the reserve cert is refused (signature from another key).
+    assert_eq!(with(&rcert, &s1, &accepted(rev(vec![SIG_MLDSA87_ED25519]))).exit, Exit::Signature);
+    // A root key certified as release key is refused.
+    let ast = encode_key_statement(&a.public_key, None, 1_800_000_000_002, "scheduled").unwrap();
+    let acert = encode_bundle(&Bundle {
+        kind: BUNDLE_RELEASE_KEY, pop: sign(&a, POP_CONTEXT, &ast).unwrap(),
+        signatures: vec![sign(&a, KEY_CONTEXT, &ast).unwrap(), sign(&b, KEY_CONTEXT, &ast).unwrap()], statement: ast,
+    });
+    let v = with(&acert, &sign(&a, MANIFEST_CONTEXT, &m1).unwrap(), &RevocationState::default());
+    assert_eq!(v.exit, Exit::Chain, "{}", v.message);
+    assert!(v.message.contains("a root key cannot be the release key"), "{}", v.message);
+    // Revoking both release suites (0x0104 is also the root suite) refuses everything.
+    assert_eq!(with(&rcert, &rsig, &accepted(rev(vec![SIG_MLDSA87_ED25519, SIG_SLHDSA256S_ED25519]))).exit, Exit::Chain);
     let v = with_rev(&accepted(rev(vec![SIG_SLHDSA256S_ED25519])), &fresh());
     assert_eq!(v.exit, Exit::Chain, "{}", v.message);
     assert!(v.message.contains("root suite 0x0104 is revoked"), "{}", v.message);

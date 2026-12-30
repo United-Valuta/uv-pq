@@ -45,7 +45,8 @@ Some guarantees hold only if your application keeps state and passes it back. In
 - **Store and move state forward:** `RotationState` per key line, `SessionHeadState` per agent session, the last
   accepted suite revocation, and the newest accepted root set. Persist the returned state after every accepted
   statement; on an error keep the old one. After a root-set rotation, keep the revocation state and keep applying
-  it (the next statement must still list every revoked suite). Pass it to the release verifier too (`revocation` /
+  it; a suite comes back only through a `restore` statement signed under the newer root set (Lab R8-9). Verify a
+  statement before storing it (C ABI `uvpq_revocation_verify`). Pass it to the release verifier too (`revocation` /
   `--revocation`, C ABI `revocation` argument).
 - **`equivocation:` is evidence:** the key signed two histories. Keep both statements and treat the key as compromised.
 - **Key rotated mid-session:** a tool-call log is checked against one signing key. Verify it in segments, one per
@@ -152,12 +153,13 @@ const moved = uv.rewrap(env, { using: ring.usable(uv.Kind.KemSecretKey), add: [n
 // after every stored object is moved:
 ring.retire(oldKey.publicKey.kid);
 ```
-Publish the change with a signed statement:
-`uv.issueRotation({ authority, oldKey, newKey, newSecret?, issuedAtMs, oldKeyNotAfterMs, reason })`
-and check it with `uv.verifyRotation(statement, authorityPub)`.
+Publish the change with a signed, sequenced statement and check it against a stored state (the form to use):
+`uv.issueRotationSequenced({ authority, oldKey, newKey, newSecret?, issuedAtMs, oldKeyNotAfterMs, reason, sequence })`
+and `uv.verifyRotationOrdered(statement, authorityPub, state)`.
 
-`verifyRotation` checks one statement in isolation. A relying party that follows a key over time must also refuse
-an older statement replayed later, or a compromise rotation can be undone. Use the sequenced form for that:
+The older `uv.issueRotation` / `uv.verifyRotation` pair checks one statement in isolation and reports
+`antiRollback: false`. A relying party that follows a key over time must also refuse an older statement replayed
+later, or a compromise rotation can be undone. Use the sequenced form for that:
 `uv.issueRotationSequenced({ ..., sequence })` (1, 2, ... per key line) and
 `uv.verifyRotationOrdered(statement, authorityPub, state)` with a stored `RotationState`
 (`uv.newRotationState(authorityKid, firstKeyKid)` for a new line). Store the returned state after every accepted
@@ -293,6 +295,7 @@ root set       {version, k, roots: [0x0104 SLH-DSA-SHA2-256s + Ed25519]}   pinne
   └ release-key statement (uv-release-key/1)    signed separately by >= k distinct roots, context "uv-release/release-key";
                                                 proof of possession by the release key, context "uv-release/release-key-pop"
 release key    0x0102 ML-DSA-87 + Ed25519       signs manifests, context "uv-release/manifest"
+               (reserve: 0x0104 SLH-DSA-256s + Ed25519, certified by the roots after 0x0102 is revoked)
   └ release.json + release.json.uvpqsig         detached signature
 ```
 

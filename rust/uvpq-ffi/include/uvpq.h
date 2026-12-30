@@ -130,7 +130,8 @@ int32_t uvpq_unprotect_passphrase(const uint8_t *blob, size_t blob_len,
  * signed by >= k distinct roots -> manifest signature -> product/channel -> freshness -> state file
  * (anti-rollback) -> file sizes and hashes -> state update.
  * revocation / revocation_len (Lab R8-1, preview.10): the suite-revocation statement this verifier accepted earlier
- * (after verifying it), as stored; NULL with length 0 = none accepted. A revocation of the root suite 0x0104 or the
+ * with uvpq_revocation_verify, as stored; NULL with length 0 = none accepted (a non-NULL pointer with length 0 is
+ * refused with UVPQ_RELEASE_USAGE, Lab R8-10). A revocation of the root suite 0x0104 or the
  * release suite 0x0102 refuses every release (UVPQ_RELEASE_CHAIN); bytes that are not a canonical statement return
  * UVPQ_RELEASE_USAGE. Required argument, so a caller cannot forget it.
  * Returns one of UVPQ_RELEASE_* (0..12), or a negative UVPQ_ERR_* for a bad call (NULL, non-UTF-8 text, bad framing).
@@ -162,6 +163,20 @@ int32_t uvpq_release_verify(const uint8_t *root_set, size_t root_set_len,
                             const uint8_t *revocation, size_t revocation_len,
                             double max_age_days, int64_t now_ms,
                             uvpq_buf *out_message);
+
+/* Signed suite revocation (Lab R8-8, preview.10), identical to Rust verify_revocation / TS verifyRevocation:
+ * k distinct roots of the pinned root set; sequence monotonic; cumulative within a root set; a suite comes back only
+ * through a reason "restore" statement signed under a NEWER root set (Lab R8-9). accepted / accepted_len: the
+ * statement accepted before, NULL with length 0 = none (non-NULL with length 0: UVPQ_RELEASE_USAGE). signatures:
+ * framed list (u32 BE length || signature)*. Returns UVPQ_RELEASE_OK when accepted: store `statement` as the new
+ * accepted revocation and pass it to uvpq_release_verify. Otherwise UVPQ_RELEASE_USAGE (stored bytes unreadable),
+ * _CHAIN (malformed, wrong root-set version, un-revoke, restore rule), _ROLLBACK, _REPLAY (equivocation), _QUORUM;
+ * or a negative UVPQ_ERR_* for a bad call. out_message may be NULL; free it with uvpq_buf_free. */
+int32_t uvpq_revocation_verify(const uint8_t *root_set, size_t root_set_len,
+                               const uint8_t *statement, size_t statement_len,
+                               const uint8_t *signatures, size_t signatures_len,
+                               const uint8_t *accepted, size_t accepted_len,
+                               uvpq_buf *out_message);
 
 /* RFC 10073 composite export, id-MLDSA65-Ed25519-SHA512 (SPEC.md §5.3). Raw keys, not UV-PQ objects:
  * secret = ML-DSA seed || Ed25519 seed (64 B), public = mldsaPK || edPK (1984 B), signature 3373 B.
