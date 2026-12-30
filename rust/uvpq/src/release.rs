@@ -611,7 +611,9 @@ pub fn parse_bundle(buf: &[u8], kind: u8) -> R<Bundle> {
 }
 
 /// Number of DISTINCT roots of `set` that validly signed `statement` under `context`. A signature that does not
-/// parse, names an unknown root, repeats an already counted root, or has another context does not count.
+/// parse, names an unknown root, repeats an already counted root, or has another context does not count. A root is
+/// matched by kid AND suite (Lab R5-2, same rule as `objects::verify_quorum`), so a future mixed-suite root set
+/// cannot count a signature under a root of another suite.
 pub fn count_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: &[Vec<u8>]) -> usize {
     let policy = root_policy();
     let mut counted: Vec<[u8; 16]> = Vec::new();
@@ -621,7 +623,7 @@ pub fn count_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: 
         if counted.contains(&kid) {
             continue;
         }
-        let Some(root) = set.roots.iter().find(|r| r.kid == kid) else { continue };
+        let Some(root) = set.roots.iter().find(|r| r.kid == kid && r.suite == p.suite) else { continue };
         if matches!(verify(root, context, statement, s, &policy), Ok(true)) {
             counted.push(kid);
         }

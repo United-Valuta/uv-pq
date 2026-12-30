@@ -22,6 +22,7 @@ Kind: object
 KmsWrap: type
 LogCheckpoint: type
 MAX_DECAP_ATTEMPTS: number
+MAX_QUORUM_SIGNATURES: number
 MEDIA_CONTEXT: string
 MLDSA65_ED25519_SHA512: object
 MLDSA_COSE: object
@@ -46,8 +47,13 @@ PublicKey: type
 RewrapOptions: type
 Rotation: type
 RotationReason: object
+RotationState: type
+SESSION_HEAD_CONTEXT: string
 SealOptions: type
 SecretKey: type
+SequencedRotation: type
+SessionHead: type
+SessionHeadState: type
 SigSuite: object
 StreamSealOptions: type
 TLS_BINDING_CONTEXT: string
@@ -86,6 +92,7 @@ generateSigKey: function
 generateSigKeyForProfile: function
 intentPayloadHash: function
 issueRotation: function
+issueRotationSequenced: function
 keyId: function
 kmsContainerInfo: function
 kmsProtectSecretKey: function
@@ -97,6 +104,7 @@ mlkem1024p384Decapsulate: function
 mlkem1024p384Encapsulate: function
 mlkem1024p384Generate: function
 mlkem1024p384KeyPairDerand: function
+newRotationState: function
 open: function
 openFile: function
 openStream: function
@@ -113,9 +121,11 @@ rewrap: function
 seal: function
 sealFile: function
 sealStream: function
+sessionHeadFor: function
 sign: function
 signCheckpoint: function
 signMedia: function
+signSessionHead: function
 signTlsBinding: function
 signToolCall: function
 signWalletIntent: function
@@ -128,10 +138,16 @@ verifyCheckpoint: function
 verifyCheckpointChain: function
 verifyMany: function
 verifyMedia: function
+verifyQuorum: function
 verifyRotation: function
+verifyRotationOrdered: function
+verifyRotationSequenced: function
+verifySessionHead: function
 verifyTlsBinding: function
 verifyToolCall: function
 verifyToolCallChain: function
+verifyToolCallChainWithHead: function
+verifyToolCallLogOrdered: function
 verifyWalletIntent: function
 xwingDecapsulate: function
 xwingEncapsulate: function

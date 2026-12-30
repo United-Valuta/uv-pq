@@ -140,7 +140,7 @@ export function decodeSecretKey(buf: Uint8Array, kind: SecretKey['kind'], policy
 // oracle for rotation statements or envelope signatures (SPEC §5.2, attack-lab F-08).
 // 'uv-wallet/intent' (A-F2): wallet intents are signed by signWalletIntent only, so a public sign() can never
 // produce a signature that verifyWalletIntent would accept for a caller-chosen payload.
-const RESERVED_EXACT = new Set(['uvpq-rotation', 'uv-wallet/intent']);
+const RESERVED_EXACT = new Set(['uvpq-rotation', 'uvpq-rotation/seq', 'uv-wallet/intent']);
 const RESERVED_PREFIX = ['uvpq-seal/', 'uvpq-provenance/'];
 const isReserved = (c: string) => RESERVED_EXACT.has(c) || RESERVED_PREFIX.some((p) => c.startsWith(p));
 
@@ -199,11 +199,42 @@ export function verify(signer: PublicKey, expectedContext: string, message: Uint
   return verifyInternal(signer, expectedContext, message, sigObject, policy);
 }
 
+/** At most this many signatures are looked at in one quorum check (same bound as release bundles). */
+export const MAX_QUORUM_SIGNATURES = 64;
+
+/**
+ * k-of-n quorum over one (context, message) (Lab R1-2/R2-2, the same rule as the release root quorum): counts the
+ * DISTINCT signers of `signers` (by kid and suite) with a valid signature. A signature that does not parse, names a
+ * key outside `signers`, repeats an already counted signer, or was made under another context does not count.
+ * Returns the kids that counted when there are at least k, else throws AUTH. k must be 1..signers.length (POLICY),
+ * signers must not list one key twice, and more than MAX_QUORUM_SIGNATURES signatures are refused (DECODE). Same
+ * contract as Rust uvpq::objects::verify_quorum.
+ */
+export function verifyQuorum(signers: PublicKey[], k: number, context: string, message: Uint8Array, signatures: Uint8Array[], policy: Policy = DEFAULT_POLICY): Buffer[] {
+  if (isReserved(context)) throw new UvPqError('CONTEXT', 'context is reserved for the library');
+  if (!Number.isInteger(k) || k < 1 || k > signers.length) throw new UvPqError('POLICY', 'quorum k out of range');
+  if (signers.some((a, i) => signers.slice(0, i).some((b) => b.kid.equals(a.kid)))) throw new UvPqError('POLICY', 'signer listed twice');
+  if (signatures.length > MAX_QUORUM_SIGNATURES) throw new UvPqError('DECODE', 'too many signatures for a quorum check');
+  const counted: Buffer[] = [];
+  for (const s of signatures) {
+    let p;
+    try { p = parseSignature(s, policy); } catch { continue; }
+    if (counted.some((c) => c.equals(p.kid))) continue;
+    const pk = signers.find((x) => x.kid.equals(p.kid) && x.suite === p.suite);
+    if (!pk) continue;
+    let ok = false;
+    try { ok = verifyInternal(pk, context, message, s, policy); } catch { ok = false; }
+    if (ok) counted.push(Buffer.from(p.kid));
+  }
+  if (counted.length < k) throw new UvPqError('AUTH', `quorum not reached: ${counted.length} of ${k}`);
+  return counted;
+}
+
 /**
  * Verify many signatures over the SAME (context, message) by different signers, e.g. the votes of a consensus
  * round. One boolean per item, in order; a malformed signature object or a wrong signer is `false`, never an
  * exception. Throws only for a reserved context. Same contract as Rust `uvpq::objects::verify_many`
- * (sequential here). Quorum rules (distinct signers, threshold) stay with the caller.
+ * (sequential here). For a k-of-n decision use verifyQuorum, which counts distinct signers.
  */
 export function verifyMany(context: string, message: Uint8Array, items: ReadonlyArray<readonly [PublicKey, Uint8Array]>, policy: Policy = DEFAULT_POLICY): boolean[] {
   if (isReserved(context)) throw new UvPqError('CONTEXT', 'context is reserved for the library');

@@ -2,7 +2,9 @@
 //!
 //! * an AI agent made a specific tool call with a specific input and got a specific output
 //!   (`uvpq-provenance/tool-call`), chained per agent session so that a dropped, inserted or reordered entry
-//!   in the log is detected; and
+//!   inside the log is detected. The chain alone does not detect a log cut off at the end (the remaining prefix
+//!   still verifies): for that the agent signs a session head (`uvpq-provenance/session-head`, Lab R2-1) with the
+//!   entry count and the link of the last entry, and the verifier checks the log against it; and
 //! * a piece of media was published by the holder of a UV key (`uvpq-provenance/media`), a C2PA-style
 //!   manifest: content hash, type, size, publisher and free-form assertions.
 //!
@@ -23,6 +25,8 @@ const MAGIC: &[u8; 8] = b"UVPQPROV";
 const VERSION: u8 = 1;
 const TYPE_TOOL_CALL: u8 = 1;
 const TYPE_MEDIA: u8 = 2;
+const TYPE_SESSION_HEAD: u8 = 5;
+pub const SESSION_HEAD_CONTEXT: &str = "uvpq-provenance/session-head";
 const MAX_ASSERTIONS: usize = 64 * 1024;
 /// `prev` of the first statement in a session.
 pub const GENESIS: [u8; 64] = [0u8; 64];
@@ -232,6 +236,130 @@ pub fn verify_tool_call_chain(signer: &PublicKey, log: &[Vec<u8>], policy: &Poli
         out.push(t);
     }
     Ok(out)
+}
+
+/// Signed head of a session log (SPEC §7.4, Lab R2-1): how many entries the log has and the link of the last one
+/// (`GENESIS` for an empty log). `closed` marks the final head of a finished session. A verifier that holds a head
+/// can no longer be given a log cut off at the end. An open session gets a new head as it grows; the relying party
+/// keeps the highest `count` it has seen, or requires a closed head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionHead {
+    pub agent: String,
+    pub session: String,
+    pub count: u64,
+    pub last: [u8; 64],
+    pub time_ms: u64,
+    pub closed: bool,
+}
+
+fn encode_head(h: &SessionHead) -> Result<Vec<u8>, Error> {
+    Ok(Writer::new()
+        .raw(MAGIC)
+        .u8(VERSION)
+        .u8(TYPE_SESSION_HEAD)
+        .short(nonempty(&h.agent)?)?
+        .short(nonempty(&h.session)?)?
+        .u64(h.count)
+        .raw(&h.last)
+        .u64(h.time_ms)
+        .u8(h.closed as u8)
+        .done())
+}
+
+fn decode_head(b: &[u8]) -> Result<SessionHead, Error> {
+    let mut r = Reader::new(b);
+    read_head(&mut r, TYPE_SESSION_HEAD)?;
+    let h = SessionHead {
+        agent: utf8(r.short()?)?,
+        session: utf8(r.short()?)?,
+        count: r.u64()?,
+        last: arr64(&mut r)?,
+        time_ms: r.u64()?,
+        closed: match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Error::Decode("session head closed flag")),
+        },
+    };
+    r.end()?;
+    Ok(h)
+}
+
+/// Head for a log the caller has just signed: `count` = number of entries, `last` = link of the last one.
+pub fn session_head_for(log: &[Vec<u8>], agent: &str, session: &str, time_ms: u64, closed: bool) -> SessionHead {
+    SessionHead { agent: agent.into(), session: session.into(), count: log.len() as u64, last: log.last().map(|s| link(s)).unwrap_or(GENESIS), time_ms, closed }
+}
+
+pub fn sign_session_head(signer: &SecretKey, h: &SessionHead) -> Result<Vec<u8>, Error> {
+    let stmt = encode_head(h)?;
+    pack(&stmt, &sign_internal(signer, SESSION_HEAD_CONTEXT, &stmt)?)
+}
+
+pub fn verify_session_head(signer: &PublicKey, signed: &[u8], policy: &Policy) -> Result<SessionHead, Error> {
+    decode_head(unpack(signed, signer, SESSION_HEAD_CONTEXT, policy)?)
+}
+
+/// `verify_tool_call_chain` plus the signed head: the log must have exactly `head.count` entries, end in
+/// `head.last`, and belong to the head's agent and session. Refuses a log cut off at the end (R2-1).
+pub fn verify_tool_call_chain_with_head(signer: &PublicKey, log: &[Vec<u8>], head: &[u8], policy: &Policy) -> Result<(Vec<ToolCall>, SessionHead), Error> {
+    let h = verify_session_head(signer, head, policy)?;
+    let calls = verify_tool_call_chain(signer, log, policy)?;
+    if h.count != log.len() as u64 {
+        return Err(Error::Decode("provenance log length differs from the signed head (truncated or extended)"));
+    }
+    if log.last().map(|s| link(s)).unwrap_or(GENESIS) != h.last {
+        return Err(Error::Decode("provenance log does not end in the signed head"));
+    }
+    if let Some(first) = calls.first() {
+        if first.agent != h.agent || first.session != h.session {
+            return Err(Error::Decode("provenance head is for another agent or session"));
+        }
+    }
+    Ok((calls, h))
+}
+
+/// What a relying party stores per session to keep heads fresh (Lab R2-1a, same pattern as `RotationState`): the
+/// newest accepted head. `None` before the first head.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionHeadState {
+    pub head: Option<(SessionHead, Vec<u8>)>,
+}
+
+/// `verify_tool_call_chain_with_head` plus head freshness against the stored state. Errors with `DECODE` and a
+/// message whose text before ':' is the class:
+/// - "session:": the head is for another agent or session than the stored one;
+/// - "rollback:": a head with a lower count than the stored one (an older head with a log cut off to match);
+/// - "equivocation:": a different, validly signed head with the same count (two histories: keep both and alert);
+/// - "closed:": the stored head is closed, and only that same head is accepted after it.
+///
+/// The stored head again is accepted (idempotent). Returns the records, the head and the next state; on any error
+/// the caller keeps the state it has.
+pub fn verify_tool_call_log_ordered(
+    signer: &PublicKey,
+    log: &[Vec<u8>],
+    head: &[u8],
+    state: &SessionHeadState,
+    policy: &Policy,
+) -> Result<(Vec<ToolCall>, SessionHead, SessionHeadState), Error> {
+    let h = verify_session_head(signer, head, policy)?;
+    if let Some((old, old_bytes)) = &state.head {
+        if old.agent != h.agent || old.session != h.session {
+            return Err(Error::Decode("session: head is for another agent or session than the stored one"));
+        }
+        if old_bytes.as_slice() != head {
+            if old.closed {
+                return Err(Error::Decode("closed: the session was closed by the stored head"));
+            }
+            if h.count < old.count {
+                return Err(Error::Decode("rollback: head older than the stored one"));
+            }
+            if h.count == old.count {
+                return Err(Error::Decode("equivocation: a different head with the same count"));
+            }
+        }
+    }
+    let (calls, h) = verify_tool_call_chain_with_head(signer, log, head, policy)?;
+    Ok((calls, h.clone(), SessionHeadState { head: Some((h, head.to_vec())) }))
 }
 
 pub fn sign_media(signer: &SecretKey, m: &MediaManifest) -> Result<Vec<u8>, Error> {

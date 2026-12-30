@@ -373,13 +373,17 @@ export function countQuorum(set: RootSet, context: string, statement: Uint8Array
   const counted = new Set<string>();
   for (const s of signatures) {
     let kid: string;
+    let suite: number;
     try {
-      kid = uv.parseSignature(s, ROOT_POLICY).kid.toString('hex');
+      const p = uv.parseSignature(s, ROOT_POLICY);
+      kid = p.kid.toString('hex');
+      suite = p.suite;
     } catch {
       continue;
     }
     if (counted.has(kid)) continue;
-    const root = set.roots.find((r) => r.kid.toString('hex') === kid);
+    // Matched by kid AND suite (Lab R5-2, same rule as verifyQuorum and Rust count_quorum).
+    const root = set.roots.find((r) => r.kid.toString('hex') === kid && r.suite === suite);
     if (!root) continue;
     let ok = false;
     try {

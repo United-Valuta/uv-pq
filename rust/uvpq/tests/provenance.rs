@@ -144,3 +144,118 @@ fn typescript_vectors_verify_and_statements_match() {
     let mm = MediaManifest::new(m["media_type"].as_str().unwrap(), &content, m["publisher"].as_str().unwrap(), m["issued_ms"].as_str().unwrap().parse().unwrap(), &h(&m["assertions"]));
     assert_eq!(hex::encode(stmt_of(&sign_media(&signer, &mm).unwrap())), m["statement"].as_str().unwrap());
 }
+
+// ---- Lab R2-1: signed session head refuses a log cut off at the end ----
+
+#[test]
+fn r2_1_session_head_refuses_tail_truncation_and_extension() {
+    let sk = generate_sig_key(SIG_MLDSA65_ED25519).unwrap();
+    let p = Policy::default();
+    let (log, _) = session_log(&sk, 4);
+    let (agent, session) = ("uv-agent/support", "s-2026-12-09-01");
+    let head = sign_session_head(&sk, &session_head_for(&log, agent, session, 9, true)).unwrap();
+    let (calls, h) = verify_tool_call_chain_with_head(&sk.public_key, &log, &head, &p).unwrap();
+    assert_eq!((calls.len(), h.count, h.closed), (4, 4, true));
+    // The prefix still verifies as a chain (the gap R2-1 names) but not against the head.
+    assert!(verify_tool_call_chain(&sk.public_key, &log[..3], &p).is_ok());
+    assert_eq!(code(verify_tool_call_chain_with_head(&sk.public_key, &log[..3], &head, &p)), "DECODE");
+    assert_eq!(code(verify_tool_call_chain_with_head(&sk.public_key, &[], &head, &p)), "DECODE");
+    // A log extended past an older head is refused too (a relying party keeps the newest head).
+    let head3 = sign_session_head(&sk, &session_head_for(&log[..3], agent, session, 8, false)).unwrap();
+    assert_eq!(code(verify_tool_call_chain_with_head(&sk.public_key, &log, &head3, &p)), "DECODE");
+    assert!(verify_tool_call_chain_with_head(&sk.public_key, &log[..3], &head3, &p).is_ok());
+    // Head for another session, head by another signer, and an empty log with a GENESIS head.
+    let other = sign_session_head(&sk, &session_head_for(&log, agent, "s-other", 9, true)).unwrap();
+    assert_eq!(code(verify_tool_call_chain_with_head(&sk.public_key, &log, &other, &p)), "DECODE");
+    let sk2 = generate_sig_key(SIG_MLDSA65_ED25519).unwrap();
+    let foreign = sign_session_head(&sk2, &session_head_for(&log, agent, session, 9, true)).unwrap();
+    assert_eq!(code(verify_tool_call_chain_with_head(&sk.public_key, &log, &foreign, &p)), "BAD_SIGNATURE");
+    let empty = sign_session_head(&sk, &session_head_for(&[], agent, session, 1, false)).unwrap();
+    assert!(verify_tool_call_chain_with_head(&sk.public_key, &[], &empty, &p).is_ok());
+    // The head context is reserved, and a tool-call signature does not pass as a head.
+    assert_eq!(code(sign(&sk, SESSION_HEAD_CONTEXT, b"m")), "CONTEXT");
+    assert!(verify_session_head(&sk.public_key, &log[3], &p).is_err());
+}
+
+#[test]
+fn r2_1_typescript_session_head_vectors() {
+    let dir = format!("{}/../../vectors", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-provenance-vectors.json")).unwrap()).unwrap();
+    let base: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-v1-vectors.json")).unwrap()).unwrap();
+    let p = Policy::default();
+    let h = |x: &serde_json::Value| hex::decode(x.as_str().unwrap()).unwrap();
+    let signer = decode_secret_key(&h(&base["keys"]["signer_mldsa65_ed25519"]["secret_object"]), KIND::SIG_SECRET_KEY, &p).unwrap();
+    let log: Vec<Vec<u8>> = v["tool_call_session"].as_array().unwrap().iter().map(|e| h(&e["signed"])).collect();
+    let full = h(&v["session_heads"]["full"]["signed"]);
+    let two = h(&v["session_heads"]["first_two"]["signed"]);
+    assert!(verify_tool_call_chain_with_head(&signer.public_key, &log, &full, &p).unwrap().1.closed);
+    assert_eq!(code(verify_tool_call_chain_with_head(&signer.public_key, &log[..2], &full, &p)), "DECODE");
+    assert_eq!(verify_tool_call_chain_with_head(&signer.public_key, &log[..2], &two, &p).unwrap().1.count, 2);
+    assert_eq!(code(verify_tool_call_chain_with_head(&signer.public_key, &log, &two, &p)), "DECODE");
+}
+
+// ---- Lab R2-1a: head freshness against a stored SessionHeadState ----
+
+#[test]
+fn r2_1a_ordered_heads_refuse_older_head_equivocation_and_after_close() {
+    let sk = generate_sig_key(SIG_MLDSA65_ED25519).unwrap();
+    let p = Policy::default();
+    let (log, _) = session_log(&sk, 4);
+    let (agent, session) = ("uv-agent/support", "s-2026-12-09-01");
+    let head = |n: usize, t: u64, closed: bool| sign_session_head(&sk, &session_head_for(&log[..n], agent, session, t, closed)).unwrap();
+    let class = |r: Result<(Vec<ToolCall>, SessionHead, SessionHeadState), Error>| match r {
+        Ok(_) => "accept",
+        Err(Error::Decode(m)) => ["session", "rollback", "equivocation", "closed"].into_iter().find(|c| m.starts_with(&format!("{c}:"))).unwrap_or("other"),
+        Err(_) => "other",
+    };
+    let (h2, h3) = (head(2, 2, false), head(3, 3, false));
+    let (_, _, s2) = verify_tool_call_log_ordered(&sk.public_key, &log[..2], &h2, &SessionHeadState::default(), &p).unwrap();
+    let (_, _, s3) = verify_tool_call_log_ordered(&sk.public_key, &log[..3], &h3, &s2, &p).unwrap();
+    // The R2-1a case: an older, validly signed head with a log cut off to match it.
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log[..2], &h2, &s3, &p)), "rollback");
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log[..3], &head(3, 99, false), &s3, &p)), "equivocation");
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log[..3], &h3, &s3, &p)), "accept");
+    let other = sign_session_head(&sk, &session_head_for(&log, agent, "s-other", 5, false)).unwrap();
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log, &other, &s3, &p)), "session");
+    let closed = head(4, 4, true);
+    let (_, _, s4) = verify_tool_call_log_ordered(&sk.public_key, &log, &closed, &s3, &p).unwrap();
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log, &head(4, 5, false), &s4, &p)), "closed");
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log, &closed, &s4, &p)), "accept");
+    // A fresh head with a log that does not match it is still refused by the chain-with-head check.
+    assert_eq!(class(verify_tool_call_log_ordered(&sk.public_key, &log[..3], &head(4, 6, false), &s3, &p)), "other");
+}
+
+#[test]
+fn r2_1a_typescript_session_head_vectors() {
+    let dir = format!("{}/../../vectors", env!("CARGO_MANIFEST_DIR"));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-session-head-vectors.json")).unwrap()).unwrap();
+    let base: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/uvpq-v1-vectors.json")).unwrap()).unwrap();
+    let p = Policy::default();
+    let h = |x: &serde_json::Value| hex::decode(x.as_str().unwrap()).unwrap();
+    let signer = decode_secret_key(&h(&base["keys"]["signer_mldsa65_ed25519"]["secret_object"]), KIND::SIG_SECRET_KEY, &p).unwrap();
+    let pk = &signer.public_key;
+    let log: Vec<Vec<u8>> = v["log"].as_array().unwrap().iter().map(h).collect();
+    let cases = v["cases"].as_array().unwrap();
+    assert!(cases.len() >= 16);
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let state = match c.get("stored") {
+            Some(s) => SessionHeadState { head: Some((verify_session_head(pk, &h(s), &p).unwrap(), h(s))) },
+            None => SessionHeadState::default(),
+        };
+        let n = c["entries"].as_u64().unwrap() as usize;
+        let got = match verify_tool_call_log_ordered(pk, &log[..n], &h(&c["head"]), &state, &p) {
+            Ok((_, _, next)) => {
+                assert_eq!(hex::encode(&next.head.unwrap().1), c["next"].as_str().unwrap(), "{name}: next");
+                "accept"
+            }
+            Err(Error::BadSignature) => "signature",
+            Err(Error::Decode(m)) => ["session", "rollback", "equivocation", "closed"]
+                .into_iter()
+                .find(|k| m.starts_with(&format!("{k}:")))
+                .unwrap_or(if m.starts_with("provenance log") || m.starts_with("provenance head") { "chain" } else { "parse" }),
+            Err(_) => "parse",
+        };
+        assert_eq!(got, c["expect"].as_str().unwrap(), "{name}");
+    }
+}

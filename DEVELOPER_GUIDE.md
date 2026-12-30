@@ -138,6 +138,18 @@ Publish the change with a signed statement:
 `uv.issueRotation({ authority, oldKey, newKey, newSecret?, issuedAtMs, oldKeyNotAfterMs, reason })`
 and check it with `uv.verifyRotation(statement, authorityPub)`.
 
+`verifyRotation` checks one statement in isolation. A relying party that follows a key over time must also refuse
+an older statement replayed later, or a compromise rotation can be undone. Use the sequenced form for that:
+`uv.issueRotationSequenced({ ..., sequence })` (1, 2, ... per key line) and
+`uv.verifyRotationOrdered(statement, authorityPub, state)` with a stored `RotationState`
+(`uv.newRotationState(authorityKid, firstKeyKid)` for a new line). Store the returned state after every accepted
+statement. It refuses an older sequence (`rollback:`), a different statement with the same sequence
+(`equivocation:`: keep both statements and alert, the authority key signed two histories), a statement that does not
+start from the current key (`chain:`), a retired key coming back (`re-activation:`) and any legacy kind-0x30
+statement (`downgrade:`). Only a result of the ordered check has `antiRollback` true; `verifyRotation` results
+have it false and must never be used to update a stored state. Rust:
+`issue_rotation_sequenced`, `verify_rotation_ordered`, `RotationState`.
+
 ## 4. Store secret keys
 
 ```ts
@@ -228,9 +240,29 @@ For consensus votes or multi-party approvals: one (context, message), many signe
 const ok: boolean[] = uv.verifyMany('uvn/vote/<chain-id>', voteBytes, votes.map((v) => [v.publicKey, v.signature]));
 ```
 One boolean per item; a malformed signature or a signature by someone else is `false`; only a reserved context
-throws. Distinct signers and the threshold are your rules, not the library's. Rust `uvpq::objects::verify_many`
+throws. `verifyMany` does not count signers; for a k-of-n decision use the quorum check below. Rust `uvpq::objects::verify_many`
 (parallel across cores), C `uvpq_verify_many` (framed lists, one byte per item), Dart `uv.verifyMany`, JVM `UvPq.verifyMany`, WASM
 `uv.verifyMany`.
+
+**k-of-n quorum** (for example 2 of 3 officers approve a treasury policy):
+```ts
+const counted = uv.verifyQuorum(officerKeys, 2, 'app/treasury-policy', policyBytes, signatures); // throws AUTH below 2
+```
+Counts distinct listed signers with a valid signature under exactly this context and message; the same signer twice,
+an outsider, another message or another context does not count, and garbage is skipped. `k` must be 1..n and a key
+may be listed once. Rust `uvpq::objects::verify_quorum` (same rule as the release root quorum).
+
+**Session heads** (agent tool-call logs): the `prev` chain catches a gap, reorder or splice inside a log, not a log cut
+off at the end. Sign a head when the session grows or ends and verify against it:
+```ts
+const head = uv.signSessionHead(routerKey, uv.sessionHeadFor(log, agent, session, BigInt(Date.now()), /* closed */ true));
+uv.verifyToolCallChainWithHead(routerKey.publicKey, log, head); // throws DECODE if the log is shorter or longer
+```
+`verifyToolCallChainWithHead` checks the log against the head it is given; an older head with a log cut off to
+match it still passes. To refuse that, keep a `SessionHeadState` per session and use
+`uv.verifyToolCallLogOrdered(key, log, head, state)`: it refuses an older head (`rollback:`), a different head with
+the same count (`equivocation:`), another session (`session:`) and anything but the same head after a closed one
+(`closed:`). Store the returned state. Rust `provenance::verify_tool_call_log_ordered`.
 
 ## Release and update signing (preview.8, root quorum and native verifier preview.9)
 
@@ -365,6 +397,10 @@ final ss = uv.kemDecapsulate(KemSuite.xWing, bob.secret, e.ciphertext);
 ```
 
 - Keys are raw bytes, not UV-PQ objects. Bind the suite id and both public keys into your key schedule.
-- Decapsulation never fails on a wrong ciphertext of the right length (implicit rejection): it returns a
-  pseudorandom secret. Authenticate what you derive from it (for example with a MAC or AEAD) before trusting it.
+- A modified ML-KEM or FrodoKEM ciphertext of the right length does not fail (implicit rejection): it yields a
+  pseudorandom secret. A classical part that is not a valid public element (for example an invalid P-384 point or
+  a low-order X25519 share) fails with an error instead. Authenticate what you derive (for example with a MAC or
+  AEAD) before trusting it, and report every failure to your peer the same way: one error, the same timing, no
+  reason. A protocol that answers "bad point" differently from "bad MAC" gives an attacker an oracle. The
+  envelope API already does this: every stanza that fails to decapsulate or unwrap ends in the same `NO_KEY`.
 - Wipe seeds and shared secrets after use.

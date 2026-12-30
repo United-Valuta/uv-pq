@@ -14,6 +14,7 @@ pub mod KIND {
     pub const ENVELOPE: u8 = 0x10;
     pub const SIGNATURE: u8 = 0x20;
     pub const ROTATION_STATEMENT: u8 = 0x30;
+    pub const ROTATION_STATEMENT_SEQ: u8 = 0x31;
     pub const PROTECTED_SECRET_KEY: u8 = 0x40;
 }
 

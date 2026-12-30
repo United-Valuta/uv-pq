@@ -13,15 +13,15 @@ export type { PublicKey, SecretKey } from './objects.ts';
 export {
   decodePublicKey, decodeSecretKey, encodePublicKey, encodeSecretKey, generateKemKey, generateKemKeyForProfile, generateSigKey,
   generateSigKeyForProfile,
-  keyId, parseSignature, sign, verify, verifyMany,
+  keyId, parseSignature, sign, verify, verifyMany, verifyQuorum, MAX_QUORUM_SIGNATURES,
 } from './objects.ts';
 export { EnvelopeVersion, MAX_DECAP_ATTEMPTS, envelopeVersion, open, openStream, recipients, rewrap, seal, sealStream } from './envelope.ts';
 export type { ByteSource, EnvelopeVersionId, OpenOptions, Opened, RewrapOptions, SealOptions, StreamSealOptions } from './envelope.ts';
 export { openFile, sealFile } from './file.ts';
 export {
-  DEFAULT_ARGON2, HwPlatform, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation,
+  DEFAULT_ARGON2, HwPlatform, Keyring, ProtectMethod, RotationReason, issueRotation, protectSecretKey, unprotectSecretKey, verifyRotation, issueRotationSequenced, verifyRotationSequenced, newRotationState, verifyRotationOrdered,
 } from './keys.ts';
-export type { HardwareWrap, KeyState, Protector, Rotation } from './keys.ts';
+export type { HardwareWrap, KeyState, Protector, Rotation, RotationState, SequencedRotation } from './keys.ts';
 export {
   COMPOSITE_PREFIX, MLDSA65_ED25519_SHA512, compositeGenerate, compositeKeyPairFromSecret, compositeMessageRepresentative, compositeSign,
   compositeVerify,
@@ -30,9 +30,10 @@ export type { CompositeAlgorithm, CompositeKeyPair } from './composite.ts';
 export {
   CHECKPOINT_CONTEXT, GENESIS, MEDIA_CONTEXT, TOOL_CALL_CONTEXT, checkpointsConsistent, link, mediaManifest, signCheckpoint, signMedia, signToolCall, toolCall,
   verifyCheckpoint, verifyCheckpointChain, verifyMedia, verifyToolCall, verifyToolCallChain,
+  SESSION_HEAD_CONTEXT, sessionHeadFor, signSessionHead, verifySessionHead, verifyToolCallChainWithHead, verifyToolCallLogOrdered,
   WALLET_INTENT_CONTEXT, WALLET_INTENT_MAX_WINDOW_MS, intentPayloadHash, signWalletIntent, verifyWalletIntent,
 } from './provenance.ts';
-export type { LogCheckpoint, MediaManifest, ToolCall, WalletIntent, WalletIntentExpect } from './provenance.ts';
+export type { LogCheckpoint, MediaManifest, SessionHead, SessionHeadState, ToolCall, WalletIntent, WalletIntentExpect } from './provenance.ts';
 export {
   PQ_TLS_CIPHERSUITES,
   PQ_TLS_CLASSICAL_FALLBACK, PQ_TLS_HYBRID_GROUPS, TLS_BINDING_CONTEXT, assertPqTls, checkPqTls, pqTlsClientOptions, pqTlsGroups, pqTlsInfo,

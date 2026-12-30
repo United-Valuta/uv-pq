@@ -23,6 +23,8 @@ const TYPE_TOOL_CALL = 1;
 const TYPE_MEDIA = 2;
 const TYPE_CHECKPOINT = 3;
 const TYPE_WALLET_INTENT = 4;
+const TYPE_SESSION_HEAD = 5;
+export const SESSION_HEAD_CONTEXT = 'uvpq-provenance/session-head';
 const MAX_ASSERTIONS = 64 * 1024;
 /** `prev` of the first statement in a session. */
 export const GENESIS: Buffer = Buffer.alloc(64);
@@ -157,6 +159,98 @@ export function verifyToolCallChain(signer: PublicKey, log: Uint8Array[], policy
     out.push(t);
   });
   return out;
+}
+
+/**
+ * Signed head of a session log (SPEC §7.4, Lab R2-1): entry count and the link of the last entry (GENESIS for an
+ * empty log); closed marks the final head of a finished session. The prev chain alone does not detect a log cut off
+ * at the end; checked against a head it does. An open session gets a new head as it grows; the relying party keeps
+ * the highest count it has seen, or requires a closed head.
+ */
+export interface SessionHead {
+  agent: string;
+  session: string;
+  count: bigint;
+  last: Buffer;
+  timeMs: bigint;
+  closed: boolean;
+}
+
+function encodeHead(h: SessionHead): Buffer {
+  return new Writer()
+    .raw(MAGIC).u8(VERSION).u8(TYPE_SESSION_HEAD)
+    .short(field(h.agent)).short(field(h.session)).u64(h.count).raw(h64(h.last, 'last')).u64(h.timeMs).u8(h.closed ? 1 : 0)
+    .done();
+}
+
+function decodeHead(b: Buffer): SessionHead {
+  const r = new Reader(b);
+  head(r, TYPE_SESSION_HEAD);
+  const agent = text(r.short());
+  const session = text(r.short());
+  const count = r.u64();
+  const last = Buffer.from(r.raw(64));
+  const timeMs = r.u64();
+  const flag = r.u8();
+  if (flag > 1) throw new UvPqError('DECODE', 'session head closed flag');
+  r.end();
+  return { agent, session, count, last, timeMs, closed: flag === 1 };
+}
+
+/** Head for a log the caller has just signed: count = number of entries, last = link of the last one. */
+export function sessionHeadFor(log: Uint8Array[], agent: string, session: string, timeMs: bigint, closed: boolean): SessionHead {
+  return { agent, session, count: BigInt(log.length), last: log.length ? link(log[log.length - 1]!) : Buffer.from(GENESIS), timeMs, closed };
+}
+
+export function signSessionHead(signer: SecretKey, h: SessionHead): Buffer {
+  const stmt = encodeHead(h);
+  return pack(stmt, signInternal(signer, SESSION_HEAD_CONTEXT, stmt));
+}
+
+export function verifySessionHead(signer: PublicKey, signed: Uint8Array, policy: Policy = DEFAULT_POLICY): SessionHead {
+  return decodeHead(unpack(signed, signer, SESSION_HEAD_CONTEXT, policy));
+}
+
+/** verifyToolCallChain plus the signed head: exactly head.count entries ending in head.last, same agent and session. */
+export function verifyToolCallChainWithHead(signer: PublicKey, log: Uint8Array[], signedHead: Uint8Array, policy: Policy = DEFAULT_POLICY): { calls: ToolCall[]; head: SessionHead } {
+  const h = verifySessionHead(signer, signedHead, policy);
+  const calls = verifyToolCallChain(signer, log, policy);
+  if (h.count !== BigInt(log.length)) throw new UvPqError('DECODE', 'provenance log length differs from the signed head (truncated or extended)');
+  const end = log.length ? link(log[log.length - 1]!) : Buffer.from(GENESIS);
+  if (!end.equals(h.last)) throw new UvPqError('DECODE', 'provenance log does not end in the signed head');
+  if (calls.length && (calls[0]!.agent !== h.agent || calls[0]!.session !== h.session)) throw new UvPqError('DECODE', 'provenance head is for another agent or session');
+  return { calls, head: h };
+}
+
+/** What a relying party stores per session to keep heads fresh (Lab R2-1a): the newest accepted head and its bytes. */
+export interface SessionHeadState {
+  head?: SessionHead;
+  signed?: Buffer;
+}
+
+/**
+ * verifyToolCallChainWithHead plus head freshness against the stored state; same rules as Rust
+ * verify_tool_call_log_ordered. DECODE with class prefix: "session:" (another agent/session than stored),
+ * "rollback:" (lower count), "equivocation:" (different head, same count: keep both and alert), "closed:" (the stored
+ * head is closed; only that same head is accepted after it). The stored head again is accepted. The state passed
+ * in is never changed.
+ */
+export function verifyToolCallLogOrdered(
+  signer: PublicKey, log: Uint8Array[], signedHead: Uint8Array, state: SessionHeadState, policy: Policy = DEFAULT_POLICY,
+): { calls: ToolCall[]; head: SessionHead; state: SessionHeadState } {
+  if ((state.head === undefined) !== (state.signed === undefined)) throw new UvPqError('DECODE', 'state: head and signed must be set together');
+  const h = verifySessionHead(signer, signedHead, policy);
+  const old = state.head;
+  if (old && state.signed) {
+    if (old.agent !== h.agent || old.session !== h.session) throw new UvPqError('DECODE', 'session: head is for another agent or session than the stored one');
+    if (!state.signed.equals(Buffer.from(signedHead))) {
+      if (old.closed) throw new UvPqError('DECODE', 'closed: the session was closed by the stored head');
+      if (h.count < old.count) throw new UvPqError('DECODE', 'rollback: head older than the stored one');
+      if (h.count === old.count) throw new UvPqError('DECODE', 'equivocation: a different head with the same count');
+    }
+  }
+  const r = verifyToolCallChainWithHead(signer, log, signedHead, policy);
+  return { calls: r.calls, head: r.head, state: { head: r.head, signed: Buffer.from(signedHead) } };
 }
 
 export function signMedia(signer: SecretKey, m: MediaManifest): Buffer {

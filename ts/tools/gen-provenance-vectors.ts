@@ -24,6 +24,12 @@ const toolCalls = calls.map((c, i) => {
   return { seq: i, agent: c.agent, session: c.session, tool: c.tool, input: hex(c.input), output: hex(c.output), time_ms: c.timeMs.toString(), statement: hex(stmtOf(signed)), signed: hex(signed) };
 });
 
+// R2-1: signed session heads. A head over the full log, and one over the first two entries (a log cut off at the end
+// verifies as a chain but not against the full head).
+const fullLog = toolCalls.map((t) => Buffer.from(t.signed, 'hex'));
+const headFull = uv.signSessionHead(signer, uv.sessionHeadFor(fullLog, calls[0]!.agent, calls[0]!.session, 1796774400010n, true));
+const headTwo = uv.signSessionHead(signer, uv.sessionHeadFor(fullLog.slice(0, 2), calls[0]!.agent, calls[0]!.session, 1796774400005n, false));
+
 const content = Buffer.from('<!doctype html><title>United Valuta</title><h1>Signed page</h1>\n');
 const assertions = Buffer.from('{"ai_generated":false,"kind":"site-page"}');
 const media = uv.signMedia(signer, uv.mediaManifest('text/html', content, 'United Valuta', 1796774400000n, assertions));
@@ -32,6 +38,7 @@ const out = {
   description: 'UV-PQ provenance statements (SPEC §7.4). Signer: keys.signer_mldsa65_ed25519 of uvpq-v1-vectors.json. Throwaway test key.',
   signer: 'signer_mldsa65_ed25519',
   tool_call_session: toolCalls,
+  session_heads: { full: { count: 3, closed: true, statement: hex(stmtOf(headFull)), signed: hex(headFull) }, first_two: { count: 2, closed: false, statement: hex(stmtOf(headTwo)), signed: hex(headTwo) } },
   media: { media_type: 'text/html', publisher: 'United Valuta', issued_ms: '1796774400000', content: hex(content), assertions: hex(assertions), statement: hex(stmtOf(media)), signed: hex(media) },
 };
 fs.writeFileSync(path.join(dir, 'uvpq-provenance-vectors.json'), JSON.stringify(out, null, 1) + '\n');

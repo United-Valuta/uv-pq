@@ -177,6 +177,7 @@ Every UV-PQ object starts with an 8-byte header:
 | `0x10` | Envelope (§6 version 1, §6.1 version 2) |
 | `0x20` | Detached signature (§5.2) |
 | `0x30` | Rotation statement (§7.2) |
+| `0x31` | Sequenced rotation statement (§7.2a) |
 | `0x40` | Protected secret key (§8) |
 
 **Key id** (16 bytes):
@@ -487,7 +488,23 @@ body = tbs | bytes(authoritySig) | bytes(proofOfPossession)
 signature over `tbs`; otherwise empty. Reasons: 1 scheduled, 2 compromise, 3 suite migration.
 Verifiers refuse any other reason, `oldKeyNotAfterMs < issuedAtMs`, and a header suite
 that differs from the authority signature's suite. A statement carries no sequence number:
-applications that may issue several statements for one key keep their own ordering.
+applications that may issue several statements for one key keep their own ordering, or use §7.2a.
+
+### 7.2a Sequenced rotation statement (kind `0x31`, Lab R4-1)
+```
+tbs  = bytes(oldPublicKeyObject) | bytes(newPublicKeyObject) | u64 sequence | u64 issuedAtMs | u64 oldKeyNotAfterMs | u8 reason
+body = tbs | bytes(authoritySig) | bytes(proofOfPossession)
+```
+As §7.2, signed under the reserved context `uvpq-rotation/seq`; `sequence` starts at 1 and is chosen by the
+authority per key line. A relying party keeps one state per key line: the authority kid, the current key, the last
+accepted sequence and statement, and every retired key. It accepts a statement only if it is signed by that
+authority (all §7.2 checks first), its sequence is greater than the stored one, it starts from the current key, and
+its new key is neither current nor retired. The stored statement itself is accepted again without change. A
+different, validly signed statement with the stored sequence is equivocation: evidence that the authority key signed
+two histories; keep both and alert. Ordering never uses `issuedAtMs`. A kind-`0x30` statement is refused on this path for every state (downgrade
+replay); a standalone §7.2 check reports that it carries no anti-rollback guarantee and never updates the state. Gaps in the sequence are allowed (the chain
+check already refuses a statement that does not start from the current key). Cross-implementation vectors:
+`vectors/uvpq-rotation-seq-vectors.json`.
 
 ### 7.3 Key states
 `active` (one per kind) → `decrypt-only` (after rotation, until every object is
@@ -505,9 +522,14 @@ checkpoint = "UVPQPROV" | 1 | 3 | short(log) | u64 seq | u64 size | short(head, 
 intent    = "UVPQPROV" | 1 | 4 | short(account) | short(wallet) | short(chain) | short(operation) | short(from) | short(to)
             | short(asset) | short(amount) | short(nonce, 16..64 B) | u64 notBeforeMs | u64 expiresMs | short(policy)
             | SHA-512(payload)  context "uv-wallet/intent"                              (draft 2026-12-10, TypeScript only)
+session head = "UVPQPROV" | 1 | 5 | short(agent) | short(session) | u64 count | last (64) | u64 timeMs | u8 closed (0/1)
+            context "uvpq-provenance/session-head" (Lab R2-1); last = SHA-512(last signed statement), 64 zero bytes if count 0
 ```
 Text fields are non-empty UTF-8. A session log verifies only if every signature verifies, `seq` runs 0, 1, 2, …
-without gaps, every `prev` matches, and agent and session are the same throughout. A statement proves who
+without gaps, every `prev` matches, and agent and session are the same throughout. The prev chain detects a dropped, inserted or reordered entry inside a log, not a log cut off at the end: checked
+against a signed session head (exactly `count` entries ending in `last`, same agent and session) it does. A relying
+party keeps the newest head it has seen (the ordered check refuses a lower count, a different head with the same
+count, another session, and any other head after a closed one), or requires a closed one. A statement proves who
 signed which bytes; it does not prove the content is true.
 
 **Log checkpoints** sign the head of an append-only log (the last MAC of an HMAC chain, a hash chain or a Merkle

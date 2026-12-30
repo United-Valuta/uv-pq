@@ -19,6 +19,7 @@ export const Kind = {
   Envelope: 0x10,
   Signature: 0x20,
   RotationStatement: 0x30,
+  RotationStatementSeq: 0x31,
   ProtectedSecretKey: 0x40,
 } as const;
 export type KindId = (typeof Kind)[keyof typeof Kind];

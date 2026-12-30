@@ -3,6 +3,22 @@
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the one breaking API change marked below.
+- **Internal red-team follow-ups (2026-12-30; LAB, internal red team, no audit).**
+  - Key rotation anti-rollback (Lab R4-1): new sequenced rotation statement (kind `0x31`, SPEC §7.2a) with an
+    authority-signed sequence per key line, and an ordered check against a stored state that refuses rollback,
+    equivocation, a chain break, a retired key coming back and any legacy `0x30` statement (downgrade). Kind `0x30`
+    is unchanged for standalone checks, which now report `antiRollback: false`. 30 cross-implementation vectors.
+  - Provenance session heads (Lab R2-1): a signed head (count and last link) so a tool-call log cut off at the end is
+    refused; the chain alone never detected that. A stored `SessionHeadState` with the ordered check (Lab R2-1a) also
+    refuses an older head, a second head with the same count, another session and anything after a closed head.
+  - Quorum helper (Lab R2-2): k-of-n over one context and message, counting distinct listed signers.
+  - API: added (TS) `issueRotationSequenced`, `verifyRotationSequenced`, `verifyRotationOrdered`, `newRotationState`,
+    `SESSION_HEAD_CONTEXT`, `sessionHeadFor`, `signSessionHead`, `verifySessionHead`, `verifyToolCallChainWithHead`,
+    `verifyToolCallLogOrdered`, `verifyQuorum`, `MAX_QUORUM_SIGNATURES`, types `RotationState`, `SequencedRotation`,
+    `SessionHead`, `SessionHeadState`; field
+    `Rotation.antiRollback`. (Rust) `issue_rotation_sequenced`, `verify_rotation_sequenced`, `verify_rotation_ordered`,
+    `RotationState`, `provenance::{sign_session_head, verify_session_head, verify_tool_call_chain_with_head,
+    session_head_for, verify_tool_call_log_ordered, SessionHeadState}`, `objects::verify_quorum`; field `Rotation::anti_rollback`.
 - **Internal pre-audit fixes (2026-12-29; internal review, no audit).** Three findings from an internal
   three-reviewer pass, each with a regression test in Rust and TypeScript:
   - release verifier: the state file now also pins `rootSetSha256`; a different root set under an already-seen

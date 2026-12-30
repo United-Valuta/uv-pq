@@ -154,7 +154,7 @@ pub struct ParsedSignature<'a> {
 // Contexts the library signs under itself (SPEC §5.2): public sign/verify refuse them.
 fn is_reserved(ctx: &str) -> bool {
     // "uv-wallet/intent" (A-F2): reserved like in the TS package, where wallet intents are signed internally only.
-    ctx == "uvpq-rotation" || ctx == "uv-wallet/intent" || ctx.starts_with("uvpq-seal/") || ctx.starts_with("uvpq-provenance/")
+    ctx == "uvpq-rotation" || ctx == "uvpq-rotation/seq" || ctx == "uv-wallet/intent" || ctx.starts_with("uvpq-seal/") || ctx.starts_with("uvpq-provenance/")
 }
 
 pub fn sign(signer: &SecretKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
@@ -200,11 +200,52 @@ pub fn verify(signer: &PublicKey, expected_context: &str, message: &[u8], sig_ob
     verify_internal(signer, expected_context, message, sig_object, policy)
 }
 
+/// At most this many signatures are looked at in one quorum check (same bound as release bundles).
+pub const MAX_QUORUM_SIGNATURES: usize = 64;
+
+/// k-of-n quorum over one `(context, message)` (Lab R1-2/R2-2, the same rule as `release::count_quorum`): counts the
+/// DISTINCT signers of `signers` (by kid and suite) with a valid signature. A signature that does not parse, names
+/// a key outside `signers`, repeats an already counted signer, or was made under another context does not count.
+/// Returns the kids that counted when there are at least `k`, else `AUTH`. `k` must be 1..=signers.len() (`POLICY`),
+/// `signers` must not list one key twice, and more than `MAX_QUORUM_SIGNATURES` signatures are refused (`DECODE`).
+pub fn verify_quorum(signers: &[PublicKey], k: usize, context: &str, message: &[u8], signatures: &[&[u8]], policy: &Policy) -> Result<Vec<[u8; 16]>, Error> {
+    if is_reserved(context) {
+        return Err(Error::Context);
+    }
+    if k == 0 || k > signers.len() {
+        return Err(Error::Policy(0));
+    }
+    for (i, a) in signers.iter().enumerate() {
+        if signers[..i].iter().any(|b| b.kid == a.kid) {
+            return Err(Error::Policy(0));
+        }
+    }
+    if signatures.len() > MAX_QUORUM_SIGNATURES {
+        return Err(Error::Decode("too many signatures for a quorum check"));
+    }
+    let mut counted: Vec<[u8; 16]> = Vec::new();
+    for s in signatures {
+        let Ok(p) = parse_signature(s, policy) else { continue };
+        if counted.contains(&p.kid) {
+            continue;
+        }
+        let Some(pk) = signers.iter().find(|pk| pk.kid == p.kid && pk.suite == p.suite) else { continue };
+        if matches!(verify_internal(pk, context, message, s, policy), Ok(true)) {
+            counted.push(p.kid);
+        }
+    }
+    if counted.len() >= k {
+        Ok(counted)
+    } else {
+        Err(Error::Auth)
+    }
+}
+
 /// Verify many signatures over the SAME `(context, message)` by different signers, e.g. the votes of a
 /// consensus round. Returns one bool per item, in order; a malformed signature object or a wrong signer is
 /// `false` (never an error). Errors only for a reserved context. Uses all CPU cores for larger batches
 /// (ML-DSA has no algebraic batch speed-up; the gain is parallelism and one call per certificate).
-/// Quorum rules (distinct signers, threshold) stay with the caller.
+/// For a k-of-n decision use `verify_quorum`, which counts distinct signers.
 pub fn verify_many(context: &str, message: &[u8], items: &[(&PublicKey, &[u8])], policy: &Policy) -> Result<Vec<bool>, Error> {
     if is_reserved(context) {
         return Err(Error::Context);
