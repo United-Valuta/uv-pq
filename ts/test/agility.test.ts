@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, Keyring, Kind, KemSuite, Profile, RotationReason, SigSuite, UvPqError,
-  generateKemKeyForProfile, generateSigKey, generateSigKeyForProfile, issueRotation, open, profileSuites, recipients, rewrap, seal,
-  sign, verify, verifyRotation,
+  generateKemKeyForProfile, generateSigKey, generateSigKeyForProfile, issueRotation, issueRotationSequenced, newRotationState, open, profileSuites, recipients, rewrap, seal,
+  sign, verify, verifyRotation, verifyRotationOrdered,
 } from '../src/index.ts';
 import type { Policy, SecretKey } from '../src/index.ts';
 
@@ -34,18 +34,26 @@ test('runbook: profile switch INTERACTIVE -> LONG_LIVED -> PURE_PQ with rotation
   const s2 = generateSigKeyForProfile(Profile.LONG_LIVED);
   assert.equal(k2.suite, KemSuite.MLKEM1024_P384);
   assert.equal(s2.suite, SigSuite.MLDSA87_ED25519);
-  const rotK = issueRotation({ authority, oldKey: k1.publicKey, newKey: k2.publicKey, issuedAtMs: T0, oldKeyNotAfterMs: T0 + 86_400_000n, reason: RotationReason.SuiteMigration });
-  const rotS = issueRotation({ authority, oldKey: s1.publicKey, newKey: s2.publicKey, newSecret: s2, issuedAtMs: T0, oldKeyNotAfterMs: T0 + 86_400_000n, reason: RotationReason.SuiteMigration });
-  // Every relying party verifies the statement against the pinned authority before trusting the new key.
-  const vK = verifyRotation(rotK, authority.publicKey);
-  assert.ok(vK.newKey.kid.equals(k2.publicKey.kid));
-  assert.equal(vK.reason, RotationReason.SuiteMigration);
-  assert.ok(verifyRotation(rotS, authority.publicKey).newKey.kid.equals(s2.publicKey.kid));
+  // Sequenced statements (kind 0x31), one key line each, so relying parties can refuse a replayed older statement
+  // (Lab R8-2: the runbook uses the ordered check, not the replayable kind-0x30 path).
+  const rotK = issueRotationSequenced({ authority, oldKey: k1.publicKey, newKey: k2.publicKey, issuedAtMs: T0, oldKeyNotAfterMs: T0 + 86_400_000n, reason: RotationReason.SuiteMigration, sequence: 1n });
+  const rotS = issueRotationSequenced({ authority, oldKey: s1.publicKey, newKey: s2.publicKey, newSecret: s2, issuedAtMs: T0, oldKeyNotAfterMs: T0 + 86_400_000n, reason: RotationReason.SuiteMigration, sequence: 1n });
+  // Every relying party verifies the statement against the pinned authority and its stored state, then stores the
+  // returned state before trusting the new key.
+  const vK = verifyRotationOrdered(rotK, authority.publicKey, newRotationState(authority.publicKey.kid, k1.publicKey.kid));
+  assert.ok(vK.rotation.newKey.kid.equals(k2.publicKey.kid));
+  assert.equal(vK.rotation.reason, RotationReason.SuiteMigration);
+  assert.equal(vK.rotation.antiRollback, true);
+  let stateK = vK.state;
+  assert.ok(verifyRotationOrdered(rotS, authority.publicKey, newRotationState(authority.publicKey.kid, s1.publicKey.kid)).rotation.newKey.kid.equals(s2.publicKey.kid));
   // A statement signed by anyone else, or altered, is refused.
   const mallory = generateSigKey(SigSuite.MLDSA65_ED25519);
   assert.throws(() => verifyRotation(rotK, mallory.publicKey));
   const bent = Buffer.from(rotK); bent[bent.length - 1] ^= 1;
-  assert.throws(() => verifyRotation(bent, authority.publicKey));
+  assert.throws(() => verifyRotationOrdered(bent, authority.publicKey, newRotationState(authority.publicKey.kid, k1.publicKey.kid)));
+  // The legacy unsequenced form is refused on the ordered path (downgrade).
+  const legacy = issueRotation({ authority, oldKey: k1.publicKey, newKey: k2.publicKey, issuedAtMs: T0, oldKeyNotAfterMs: T0 + 86_400_000n, reason: RotationReason.SuiteMigration });
+  assert.throws(() => verifyRotationOrdered(legacy, authority.publicKey, newRotationState(authority.publicKey.kid, k1.publicKey.kid)), /downgrade:/);
   // A signing-key rotation without proof of possession by the new key is refused at issue time.
   assert.throws(() => issueRotation({ authority, oldKey: s1.publicKey, newKey: s2.publicKey, issuedAtMs: T0, oldKeyNotAfterMs: T0, reason: RotationReason.SuiteMigration }), code('KEY'));
 
@@ -84,8 +92,12 @@ test('runbook: profile switch INTERACTIVE -> LONG_LIVED -> PURE_PQ with rotation
   const s3 = generateSigKeyForProfile(Profile.PURE_PQ);
   assert.equal(k3.suite, KemSuite.MLKEM1024);
   assert.equal(s3.suite, SigSuite.MLDSA87);
-  const rot3 = issueRotation({ authority, oldKey: k2.publicKey, newKey: k3.publicKey, issuedAtMs: T0 + 1n, oldKeyNotAfterMs: T0 + 2n, reason: RotationReason.SuiteMigration });
-  assert.ok(verifyRotation(rot3, authority.publicKey, ALL).newKey.kid.equals(k3.publicKey.kid));
+  const rot3 = issueRotationSequenced({ authority, oldKey: k2.publicKey, newKey: k3.publicKey, issuedAtMs: T0 + 1n, oldKeyNotAfterMs: T0 + 2n, reason: RotationReason.SuiteMigration, sequence: 2n });
+  const v3 = verifyRotationOrdered(rot3, authority.publicKey, stateK, ALL);
+  assert.ok(v3.rotation.newKey.kid.equals(k3.publicKey.kid));
+  stateK = v3.state;
+  // Replaying step 1's statement now is a rollback, so k2 cannot be made current again.
+  assert.throws(() => verifyRotationOrdered(rotK, authority.publicKey, stateK, ALL), /rollback:/);
   ring.add(k3);
   const pure = moved.map((env) => rewrap(env, { using: ring.usable(Kind.KemSecretKey), add: [k3.publicKey], remove: [k2.publicKey.kid], policy: ALL }));
   assert.equal(open(pure[4]!, { context: 'uv-agility/store', keys: [k3], policy: CNSA2_POLICY }).plaintext.toString(), 'record 4');
@@ -101,8 +113,8 @@ test('runbook: compromise rotation ends the old key at once', () => {
   const authority = generateSigKeyForProfile(Profile.LONG_LIVED, { root: true });
   const old = generateSigKeyForProfile(Profile.INTERACTIVE);
   const next = generateSigKeyForProfile(Profile.INTERACTIVE);
-  const stmt = issueRotation({ authority, oldKey: old.publicKey, newKey: next.publicKey, newSecret: next, issuedAtMs: T0, oldKeyNotAfterMs: T0, reason: RotationReason.Compromise });
-  const r = verifyRotation(stmt, authority.publicKey);
+  const stmt = issueRotationSequenced({ authority, oldKey: old.publicKey, newKey: next.publicKey, newSecret: next, issuedAtMs: T0, oldKeyNotAfterMs: T0, reason: RotationReason.Compromise, sequence: 1n });
+  const r = verifyRotationOrdered(stmt, authority.publicKey, newRotationState(authority.publicKey.kid, old.publicKey.kid)).rotation;
   assert.equal(r.reason, RotationReason.Compromise);
   assert.equal(r.oldKeyNotAfterMs, r.issuedAtMs); // no overlap window: anything the old key signs from now on is suspect
   // The application's acceptance rule (runbook step C3): a signature by the old key is accepted only for objects

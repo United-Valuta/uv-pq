@@ -9,8 +9,12 @@
 //   - revocations are cumulative: statement n must list every suite statement n-1 listed (no silent un-revoke);
 //     restoring a suite needs a new root set, i.e. a root ceremony;
 //   - unknown keys, non-canonical bytes, unknown suite ids, too few valid root signatures: refused;
-//   - revoking the root suite itself is allowed (the statement is still checked under the current roots), and makes
-//     every later statement unverifiable until a root-set rotation: that is the intended fail-closed outcome.
+//   - revoking the root suite itself is allowed (the statement is still checked under the current roots). Release
+//     verification (release-sign.ts verifyRelease / Rust verify_release, which take the accepted state as a required
+//     argument, Lab R8-1) then refuses every release: each policy holds one suite today, so the way back is a software
+//     update that adds another root suite plus a root-set rotation to it. That is the intended fail-closed outcome.
+//     Later revocation statements stay verifiable under the current roots, so revocations remain cumulative. Revoking
+//     the release suite likewise refuses every release until a software update adds another release suite.
 // Drill: tools/suite-drill.ts. Nothing here claims a suite is broken; reason "drill" exists for rehearsals.
 import * as uv from '../src/index.ts';
 import type { Policy } from '../src/index.ts';

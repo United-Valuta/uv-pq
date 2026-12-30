@@ -45,24 +45,24 @@ objdump -d --no-show-raw-insn --demangle "$bin" | awk '
 [ -s divides-context.txt ] && cat divides-context.txt
 ex=$(grep -c 'exempt:' divides.txt || true)
 # 2026-12-30 (public run of 079da21, arm opt-level s, rustc 1.101.0; reproduced on a GCP t2a arm64 build of ab713a46):
-# the two reviewed Zip::new divides are no longer inlined. rustc now calls core's shared, non-generic-over-element
-# helpers <Chunks<u8> / ChunksMut<u8> as TrustedRandomAccessNoCoerce>::size, which hold the same udiv (slice length /
-# chunk size, both public). Their names carry u8, not a lattice crate, so the name filter above cannot attribute them.
-# So the reviewed count may be met in one of two forms, each exact: KS_EXPECT_EXEMPT inline Zip::new divides, or zero
-# inline plus KS_EXPECT_EXEMPT outlined size-helper divides. Anything else (a third instance, a missing one, a mix)
-# is a finding. Limitation, stated: divides in shared core/std helpers are attributed by name only; the gates that do
-# not depend on names are the memcheck taint runs (every opt-level, both targets) and the libcrux shipping path.
+# the two reviewed Zip::new divides are no longer inlined; rustc calls core's shared helpers
+# <Chunks<u8> / ChunksMut<u8> as TrustedRandomAccessNoCoerce>::size, which hold a udiv (slice length / chunk size).
+# Those helpers carry a u8 name and are shared with non-lattice code: on the public run of b41773b they hold 2 divides
+# at opt-level 1 and s on BOTH targets, and 0 at opt-level 2 and 3. So an outlined divide is NOT attributable to lattice
+# code by name. Both counts are therefore pinned exactly per configuration (Lab review of 4c97ff37):
+#   KS_EXPECT_EXEMPT  = inline reviewed Zip::new divides, KS_EXPECT_OUTLINED = divides in those two core helpers.
+# Any difference in either count is a finding (a new toolchain re-opens the review; that is the point of the pin).
+# Limitation, stated: divides in shared core/std helpers are attributed by name only; the gates that do not depend on
+# names are the memcheck taint runs (every opt-level, both targets) and the libcrux shipping path.
+# Self-test of this rule with replayed disassembly: kyberslash-scan-selftest.sh (runs in CI before the build).
 outl=$(objdump -d --no-show-raw-insn --demangle "$bin" | awk '
   /^[0-9a-f]+ <.*>:$/ { fn=$0; next }
   /\t(udiv|sdiv|div|idiv|divl|divq|idivl|idivq)[ \t]/ && fn ~ /^[0-9a-f]+ <<core::slice::iter::Chunks(Mut)?<u8> as core::iter::adapters::zip::TrustedRandomAccessNoCoerce>::size>:$/ { print fn; print "    " $0 }')
 nout=$(printf '%s\n' "$outl" | grep -c '^    ' || true)
-echo "exempt divides (reviewed, public lengths): $ex inline, $nout in core's outlined Chunks<u8> size helpers (expected ${KS_EXPECT_EXEMPT:-0})"
-[ "$nout" -gt 0 ] && printf '%s\n' "$outl" | sed 's/^/    [outlined core helper, public lengths] /'
-if [ "$ex" = "${KS_EXPECT_EXEMPT:-0}" ]; then :
-elif [ "$ex" = 0 ] && [ "${KS_EXPECT_EXEMPT:-0}" != 0 ] && [ "$nout" = "${KS_EXPECT_EXEMPT:-0}" ]; then
-  echo "reviewed divides found in their outlined form (core Chunks<u8> size helpers), count exact"
-else
-  echo "FINDING: exempt divide count $ex inline / $nout outlined differs from the reviewed count ${KS_EXPECT_EXEMPT:-0}: review the new instance"; exit 1
+echo "exempt divides (reviewed, public lengths): $ex inline (expected ${KS_EXPECT_EXEMPT:-0}), $nout in core's outlined Chunks<u8> size helpers (expected ${KS_EXPECT_OUTLINED:-0})"
+[ "$nout" -gt 0 ] && printf '%s\n' "$outl" | sed 's/^/    [outlined core helper, shared, public lengths] /'
+if [ "$ex" != "${KS_EXPECT_EXEMPT:-0}" ] || [ "$nout" != "${KS_EXPECT_OUTLINED:-0}" ]; then
+  echo "FINDING: exempt divide counts $ex inline / $nout outlined differ from the reviewed counts ${KS_EXPECT_EXEMPT:-0} / ${KS_EXPECT_OUTLINED:-0}: review the new instance"; exit 1
 fi
 echo "hardware divides in lattice functions: $(grep -c '^    [^[]' divides.txt || true)"
 cat divides.txt

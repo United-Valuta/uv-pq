@@ -129,6 +129,10 @@ int32_t uvpq_unprotect_passphrase(const uint8_t *blob, size_t blob_len,
  * pinned k-of-n root set -> optional root-set updates (framed list, oldest first) -> release-key statement
  * signed by >= k distinct roots -> manifest signature -> product/channel -> freshness -> state file
  * (anti-rollback) -> file sizes and hashes -> state update.
+ * revocation / revocation_len (Lab R8-1, preview.10): the suite-revocation statement this verifier accepted earlier
+ * (after verifying it), as stored; NULL with length 0 = none accepted. A revocation of the root suite 0x0104 or the
+ * release suite 0x0102 refuses every release (UVPQ_RELEASE_CHAIN); bytes that are not a canonical statement return
+ * UVPQ_RELEASE_USAGE. Required argument, so a caller cannot forget it.
  * Returns one of UVPQ_RELEASE_* (0..12), or a negative UVPQ_ERR_* for a bad call (NULL, non-UTF-8 text, bad framing).
  * dir / state_path / product / channel are UTF-8. max_age_days < 0: no limit (NaN: UVPQ_RELEASE_USAGE).
  * now_ms <= 0: system clock (WebAssembly hosts must pass it). out_message may be NULL; otherwise it receives
@@ -155,6 +159,7 @@ int32_t uvpq_release_verify(const uint8_t *root_set, size_t root_set_len,
                             const uint8_t *state_path, size_t state_path_len,
                             const uint8_t *product, size_t product_len,
                             const uint8_t *channel, size_t channel_len,
+                            const uint8_t *revocation, size_t revocation_len,
                             double max_age_days, int64_t now_ms,
                             uvpq_buf *out_message);
 

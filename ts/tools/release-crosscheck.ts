@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BundleType, Exit, encodeBundle, parseBundle } from './release-sign.ts';
+import { encodeRevocation } from './suite-revocation.ts';
 
 const rust = process.argv[2];
 if (!rust || !existsSync(rust)) {
@@ -84,7 +85,13 @@ try {
     `${JSON.stringify({ format: 'uv-release-state/1', certIssuedAtMs: '0', rootSetVersion, channels: { 'uv-browser/stable': { sequence: seq, manifestSha256: sha } } }, null, 2)}\n`;
 
   type Case = { name: string; expect: number; args: Record<string, string | string[]>; state?: string };
-  const base = { roots: p('roots.json'), cert: p('cert-12.uvpqrk'), manifest: p('m5.json'), dir: p('dist'), product: 'uv-browser', channel: 'stable' };
+  // Lab R8-1: accepted revocation statements (the verifier's stored state; not re-verified by verify)
+  const rev = (sig: number[]) => encodeRevocation({ rootSetVersion: 1, sequence: 2, issuedAtMs: 1_800_000_000_000, reason: 'drill', kem: [], sig, aead: [] });
+  writeFileSync(p('rev-release.json'), rev([0x0102]));
+  writeFileSync(p('rev-root.json'), rev([0x0104]));
+  writeFileSync(p('rev-other.json'), rev([0x0101]));
+  writeFileSync(p('rev-junk.json'), '{}');
+  const base = { roots: p('roots.json'), cert: p('cert-12.uvpqrk'), manifest: p('m5.json'), dir: p('dist'), product: 'uv-browser', channel: 'stable', revocation: 'none' };
   const cases: Case[] = [
     { name: 'valid 2 of 3', expect: Exit.OK, args: base },
     { name: 'not newer (same manifest again)', expect: Exit.NOT_NEWER, args: base, state: state(5, digest('m5.json')) },
@@ -112,6 +119,11 @@ try {
     { name: 'single-root set accepted with --min-quorum 1 (LAB)', expect: Exit.OK, args: { ...base, roots: p('lab-roots.json'), cert: p('c-r1.uvpqrk'), 'min-quorum': '1' } },
     { name: '2-of-3 set refused by --min-quorum 3', expect: Exit.QUORUM, args: { ...base, 'min-quorum': '3' } },
     { name: 'min-quorum 0 is a usage error', expect: Exit.USAGE, args: { ...base, 'min-quorum': '0' } },
+    { name: 'missing --revocation is a usage error (R8-1)', expect: Exit.USAGE, args: { ...base, revocation: [] } },
+    { name: 'accepted revocation of the release suite 0x0102 refuses (R8-1)', expect: Exit.CHAIN, args: { ...base, revocation: p('rev-release.json') } },
+    { name: 'accepted revocation of the root suite 0x0104 refuses (R8-1)', expect: Exit.CHAIN, args: { ...base, revocation: p('rev-root.json') } },
+    { name: 'accepted revocation of another suite changes nothing (R8-1)', expect: Exit.OK, args: { ...base, revocation: p('rev-other.json') } },
+    { name: 'a revocation file that does not parse is a usage error (R8-1)', expect: Exit.USAGE, args: { ...base, revocation: p('rev-junk.json') } },
   ];
 
   console.log('\nverdicts (TS | Rust | expected):');

@@ -15,6 +15,7 @@ import {
   mergeBundles, parseBundle, parseManifest, parseRootSet, refuseInsideGitWorkTree, requestReleaseKey, signManifest, signRootSetUpdate, verifyRelease,
 } from '../tools/release-sign.ts';
 import type { Manifest, VerifyArgs } from '../tools/release-sign.ts';
+import { encodeRevocation } from '../tools/suite-revocation.ts';
 
 const TOOL = new URL('../tools/release-sign.ts', import.meta.url);
 const work = mkdtempSync(join(tmpdir(), 'uvpq-release-'));
@@ -52,8 +53,29 @@ async function release1(opts: { dir?: string; sequence?: number; product?: strin
 }
 const NOW = Date.parse('2027-01-02T00:00:00.000Z');
 function args(r: { dir: string; manifest: Buffer; signature: Buffer }, statePath: string, over: Partial<VerifyArgs> = {}): VerifyArgs {
-  return { rootSet: set1, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, ...over };
+  return { rootSet: set1, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, revocation: { sequence: 0 }, ...over };
 }
+
+test('Lab R8-1: an accepted suite revocation is honoured; revoking the release or root suite refuses every release', async () => {
+  const r = await release1();
+  const rev = (sig: number[], sequence = 3) => ({
+    sequence,
+    statement: encodeRevocation({ rootSetVersion: 1, sequence: 3, issuedAtMs: 1_800_000_000_000, reason: 'drill', kem: [], sig, aead: [] }),
+  });
+  let res = await verifyRelease(args(r, freshState(), { revocation: rev([uv.SigSuite.MLDSA87_ED25519]) }));
+  assert.equal(res.exit, Exit.CHAIN, res.message);
+  assert.match(res.message, /release suite 0x0102 is revoked/);
+  res = await verifyRelease(args(r, freshState(), { revocation: rev([uv.SigSuite.SLHDSA256S_ED25519]) }));
+  assert.equal(res.exit, Exit.CHAIN, res.message);
+  assert.match(res.message, /root suite 0x0104 is revoked/);
+  assert.equal((await verifyRelease(args(r, freshState(), { revocation: rev([0x0101]) }))).exit, Exit.OK);
+  assert.equal((await verifyRelease(args(r, freshState(), { revocation: { sequence: 3 } }))).exit, Exit.CHAIN, 'sequence without statement');
+  assert.equal((await verifyRelease(args(r, freshState(), { revocation: rev([0x0101], 2) }))).exit, Exit.CHAIN, 'sequence differs');
+  assert.equal((await verifyRelease(args(r, freshState(), { revocation: { sequence: 3, statement: Buffer.from('{}') } }))).exit, Exit.CHAIN, 'junk statement');
+  const missing = { ...args(r, freshState()) } as Partial<VerifyArgs>;
+  delete missing.revocation;
+  assert.equal((await verifyRelease(missing as VerifyArgs)).exit, Exit.USAGE, 'revocation is required at run time');
+});
 
 test('round trip 2-of-3: canonical manifest and root set, quorum, signature, hashes, state advances', async (t) => {
   const r = await release1();
@@ -353,7 +375,7 @@ test('CLI: keygen, rootset, certify + co-sign + merge (2 of 3), sign, verify exi
   assert.equal(sign('by1.uvpqrk', 'one.json').status, Exit.QUORUM, 'sign refuses a statement without quorum');
   ok(sign('release-key.uvpqrk', 'release.json'));
   const verify = (certFile: string, ...extra: string[]) => run('verify', '--roots', join(d, 'roots.json'), '--cert', join(d, certFile),
-    '--manifest', join(d, 'release.json'), '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', ...extra);
+    '--manifest', join(d, 'release.json'), '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', '--revocation', 'none', ...extra);
   assert.equal(verify('by1.uvpqrk').status, Exit.QUORUM);
   let v = verify('release-key.uvpqrk');
   assert.equal(v.status, Exit.OK, v.stderr);

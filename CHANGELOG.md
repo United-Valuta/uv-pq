@@ -2,7 +2,7 @@
 
 ## 0.1.0-preview.10 (prepared 2026-12-15, not tagged, nothing published)
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
-unchanged; everything below is additive except the one breaking API change marked below.
+unchanged; everything below is additive except the breaking API changes marked below.
 - **Internal red-team follow-ups (2026-12-30; LAB, internal red team, no audit).**
   - Key rotation anti-rollback (Lab R4-1): new sequenced rotation statement (kind `0x31`, SPEC §7.2a) with an
     authority-signed sequence per key line, and an ordered check against a stored state that refuses rollback,
@@ -19,6 +19,14 @@ unchanged; everything below is additive except the one breaking API change marke
     `Rotation.antiRollback`. (Rust) `issue_rotation_sequenced`, `verify_rotation_sequenced`, `verify_rotation_ordered`,
     `RotationState`, `provenance::{sign_session_head, verify_session_head, verify_tool_call_chain_with_head,
     session_head_for, verify_tool_call_log_ordered, SessionHeadState}`, `objects::verify_quorum`; field `Rotation::anti_rollback`.
+  - Release verification honours an accepted suite revocation (Lab R8-1). **Breaking (release verifier only):**
+    the accepted revocation state is a required argument everywhere: TS `verifyRelease({ revocation })` (also
+    checked at run time), Rust `VerifyArgs::revocation`, the TS and Rust CLIs `--revocation <statement>|none`, and the
+    C ABI `uvpq_release_verify(..., revocation, revocation_len, ...)` (NULL/0 = none accepted; added before
+    `max_age_days`). A revocation of the root suite `0x0104` or the release suite `0x0102` refuses every release
+    (exit 3); an inconsistent state is refused. Also: the suite registry lists the Rust policies of `0x0004` (Lab
+    R8-4), a Rust test checks the registry against the crate in both directions (R8-5), and the crypto-agility
+    runbook uses the sequenced rotation with the ordered check (R8-2).
 - **Internal pre-audit fixes (2026-12-29; internal review, no audit).** Three findings from an internal
   three-reviewer pass, each with a regression test in Rust and TypeScript:
   - release verifier: the state file now also pins `rootSetSha256`; a different root set under an already-seen

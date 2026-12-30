@@ -8,6 +8,12 @@ import { AEAD_NAMES, ALL_SUITES, CAT5_POLICY, CNSA2_POLICY, DEFAULT_POLICY, EU_S
 
 /** Suites defined in SPEC.md §3 that this TypeScript library refuses (Rust crate only). */
 const RUST_ONLY: ReadonlyMap<number, string> = new Map([[KemSuite.FRODO1344_MLKEM1024_P384, 'UVPQ-KEM-FRODO1344-MLKEM1024-P384']]);
+/**
+ * Membership of the Rust-only suites in the shipped policies OF THE RUST CRATE (Lab R8-4: the TS policies refuse them,
+ * so computing it from TS left it empty). Same policy names; Rust's own test tests/registry.rs checks every suite and
+ * policy of this file against the crate in both directions, so this list cannot drift silently.
+ */
+const RUST_ONLY_POLICIES: ReadonlyMap<number, string[]> = new Map([[KemSuite.FRODO1344_MLKEM1024_P384, ['cat5', 'eu-strict', 'all']]]);
 
 const hex = (n: number) => '0x' + n.toString(16).padStart(4, '0');
 const policies: [string, Policy][] = [['default', DEFAULT_POLICY], ['cat5', CAT5_POLICY], ['cnsa2', CNSA2_POLICY], ['eu-strict', EU_STRICT_POLICY], ['all', ALL_SUITES]];
@@ -17,7 +23,7 @@ const inPolicies = (role: 'kem' | 'sig' | 'aead', id: number) =>
 export function registry() {
   const suites = [
     ...[...KEM_NAMES].map(([id, name]) => ({ id: hex(id), role: 'kem', name, implementations: ['rust', 'typescript'], policies: inPolicies('kem', id) })),
-    ...[...RUST_ONLY].map(([id, name]) => ({ id: hex(id), role: 'kem', name, implementations: ['rust'], policies: inPolicies('kem', id) })),
+    ...[...RUST_ONLY].map(([id, name]) => ({ id: hex(id), role: 'kem', name, implementations: ['rust'], policies: RUST_ONLY_POLICIES.get(id) ?? [] })),
     ...[...SIG_PARAMS].map(([id, p]) => ({ id: hex(id), role: 'sig', name: p.name, implementations: ['rust', 'typescript'], policies: inPolicies('sig', id) })),
     ...[...AEAD_NAMES].map(([id, name]) => ({ id: hex(id), role: 'aead', name, implementations: ['rust', 'typescript'], policies: inPolicies('aead', id) })),
   ].sort((a, b) => a.id.localeCompare(b.id));

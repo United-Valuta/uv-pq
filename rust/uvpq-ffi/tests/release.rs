@@ -61,9 +61,38 @@ fn release_verify_through_the_abi() {
             state.as_ptr(), state.len(),
             product.as_ptr(), product.len(),
             "stable".as_ptr(), 6,
+            std::ptr::null(), 0,
             max_age, now, msg,
         )
     };
+    // Lab R8-1: the accepted suite revocation (statement bytes as stored) is an argument of the C ABI too
+    let call_rev = |rev: &[u8], msg: *mut UvpqBuf| unsafe {
+        uvpq_release_verify(
+            set.as_ptr(), set.len(), std::ptr::null(), 0, cert.as_ptr(), cert.len(), manifest.as_ptr(), manifest.len(),
+            sig.as_ptr(), sig.len(), dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), b"uv-cli".as_ptr(), 6,
+            b"stable".as_ptr(), 6, rev.as_ptr(), rev.len(), -1.0, now, msg,
+        )
+    };
+    let rev = |sig: Vec<u16>| {
+        encode_revocation(&SuiteRevocation {
+            root_set_version: 1, sequence: 1, issued_at_ms: 1_800_000_000_000, reason: "drill".into(), kem: vec![], sig, aead: vec![],
+        })
+        .unwrap()
+    };
+    let mut m = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    assert_eq!(call_rev(&rev(vec![SIG_MLDSA87_ED25519]), &mut m as *mut UvpqBuf), 3, "release suite revoked");
+    assert!(String::from_utf8(take(m)).unwrap().contains("release suite 0x0102 is revoked"));
+    assert_eq!(call_rev(&rev(vec![SIG_SLHDSA256S_ED25519]), std::ptr::null_mut()), 3, "root suite revoked");
+    let mut m = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    assert_eq!(call_rev(b"{}", &mut m as *mut UvpqBuf), 1, "not a canonical statement");
+    assert!(String::from_utf8(take(m)).unwrap().starts_with("revocation: "));
+    let r = unsafe {
+        uvpq_release_verify(
+            set.as_ptr(), set.len(), std::ptr::null(), 0, cert.as_ptr(), cert.len(), manifest.as_ptr(), manifest.len(), sig.as_ptr(), sig.len(),
+            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), b"uv-cli".as_ptr(), 6, b"stable".as_ptr(), 6, std::ptr::null(), 4, -1.0, now, std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(r, UVPQ_ERR_NULL, "NULL revocation with a non-zero length");
     let mut msg = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
     assert_eq!(call(&[], &cert, "uv-cli", -1.0, &mut msg as *mut UvpqBuf), UVPQ_RELEASE_OK_CODE);
     assert_eq!(String::from_utf8(take(msg)).unwrap(), "OK uv-cli/stable 2.0.0 sequence 3, 1 file(s)");
@@ -83,7 +112,7 @@ fn release_verify_through_the_abi() {
     let r = unsafe {
         uvpq_release_verify(
             std::ptr::null(), 5, std::ptr::null(), 0, cert.as_ptr(), cert.len(), manifest.as_ptr(), manifest.len(), sig.as_ptr(), sig.len(),
-            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), b"uv-cli".as_ptr(), 6, b"stable".as_ptr(), 6, -1.0, now, std::ptr::null_mut(),
+            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), b"uv-cli".as_ptr(), 6, b"stable".as_ptr(), 6, std::ptr::null(), 0, -1.0, now, std::ptr::null_mut(),
         )
     };
     assert_eq!(r, UVPQ_ERR_NULL);
@@ -92,7 +121,7 @@ fn release_verify_through_the_abi() {
     let r = unsafe {
         uvpq_release_verify(
             set.as_ptr(), set.len(), std::ptr::null(), 0, cert.as_ptr(), cert.len(), manifest.as_ptr(), manifest.len(), sig.as_ptr(), sig.len(),
-            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), bad.as_ptr(), 2, b"stable".as_ptr(), 6, -1.0, now, std::ptr::null_mut(),
+            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), bad.as_ptr(), 2, b"stable".as_ptr(), 6, std::ptr::null(), 0, -1.0, now, std::ptr::null_mut(),
         )
     };
     assert_eq!(r, UVPQ_ERR_ENCODE_CODE);

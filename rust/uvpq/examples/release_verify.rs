@@ -2,13 +2,14 @@
 //! so updaters without Node can check a UV release and CI can compare both verdicts case by case.
 //!   cargo run --release --example release_verify -- verify --roots roots.json [--root-update u.uvpqrs ...]
 //!     --cert release-key.uvpqrk --manifest release.json [--sig release.json.uvpqsig] --dir <artifacts>
-//!     --state <state.json> --product P --channel C [--max-age-days D] [--min-quorum Q (default 2)]
+//!     --state <state.json> --product P --channel C --revocation <accepted-statement>|none [--max-age-days D]
+//!     [--min-quorum Q (default 2)]
 //! Exit codes 0-12: see uvpq::release::Exit and DEVELOPER_GUIDE "Release and update signing".
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use uvpq::release::{verify_release, Exit, VerifyArgs};
+use uvpq::release::{parse_revocation, verify_release, Exit, RevocationState, VerifyArgs};
 
 fn main() {
     let (code, msg) = run(std::env::args().skip(1).collect());
@@ -86,9 +87,19 @@ fn run(argv: Vec<String>) -> (Exit, String) {
             }
             Some(q) => return Err(format!("min-quorum must be an integer >= 1, got {q:?}")),
         };
-        Ok((roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum))
+        // Lab R8-1: required, so a verifier cannot forget an accepted revocation. "none" = none accepted; otherwise the
+        // statement this verifier accepted earlier (after verify_revocation), as stored.
+        let revocation = match req(&m, "revocation")? {
+            "none" => RevocationState::default(),
+            p => {
+                let statement = read(p)?;
+                let r = parse_revocation(&statement).map_err(|e| format!("--revocation: {}", e.message))?;
+                RevocationState { sequence: r.sequence, statement: Some(statement) }
+            }
+        };
+        Ok((roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum, revocation))
     })();
-    let (roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum) = match inputs {
+    let (roots, updates, cert, manifest, sig, dir, state, product, channel, max, min_quorum, revocation) = match inputs {
         Ok(v) => v,
         Err(e) => return usage(e),
     };
@@ -106,6 +117,7 @@ fn run(argv: Vec<String>) -> (Exit, String) {
         max_age_days: max,
         min_quorum: Some(min_quorum),
         now_ms: None,
+        revocation: &revocation,
     });
     (v.exit, v.message)
 }

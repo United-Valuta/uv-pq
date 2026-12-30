@@ -99,7 +99,7 @@
    "expect": "quorum"
   },
   {
-   "name": "kid of a pinned root under another suite (R5-2)",
+   "name": "policy test: kid of a pinned root with its suite id set to 0x0102 (refused by the root policy before kid matching; R5-2 kid+suite rule is defence in depth)",
    "statement": "7b22666f726d6174223a2275762d73756974652d7265766f636174696f6e2f31222c22726f6f7453657456657273696f6e223a312c2273657175656e6365223a312c2269737375656441744d73223a313830303030303030303030312c22726561736f6e223a226472696c6c222c226b656d223a5b5d2c22736967223a5b3235375d2c2261656164223a5b5d7d",
    "signatures": [
     0,

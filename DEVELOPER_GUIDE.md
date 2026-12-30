@@ -44,8 +44,9 @@ Some guarantees hold only if your application keeps state and passes it back. In
 [docs/INTEGRATION_CHECKLIST.md](docs/INTEGRATION_CHECKLIST.md)):
 - **Store and move state forward:** `RotationState` per key line, `SessionHeadState` per agent session, the last
   accepted suite revocation, and the newest accepted root set. Persist the returned state after every accepted
-  statement; on an error keep the old one. After a root-set rotation, start the revocation state again from the
-  statements signed under the new set.
+  statement; on an error keep the old one. After a root-set rotation, keep the revocation state and keep applying
+  it (the next statement must still list every revoked suite). Pass it to the release verifier too (`revocation` /
+  `--revocation`, C ABI `revocation` argument).
 - **`equivocation:` is evidence:** the key signed two histories. Keep both statements and treat the key as compromised.
 - **Key rotated mid-session:** a tool-call log is checked against one signing key. Verify it in segments, one per
   key, and link the segments with the rotation statement for that key.
@@ -328,14 +329,16 @@ node tools/release-sign.ts sign --key /media/offline/release.uvpqkey --passphras
 node tools/release-sign.ts rootset-update --set roots-v2.json --out roots-v2.uvpqrs   # then certify --in ... + merge
 # on the client / updater (Node)
 node tools/release-sign.ts verify --roots roots.json [--root-update roots-v2.uvpqrs] --cert release-key.uvpqrk \
-  --manifest release.json --dir dist/ --state ~/.uv/release-state.json --product uv-browser --channel stable [--max-age-days 90]
+  --manifest release.json --dir dist/ --state ~/.uv/release-state.json --product uv-browser --channel stable \
+  --revocation ~/.uv/suite-revocation.json   # or: --revocation none (no revocation accepted)   [--max-age-days 90]
 # on the client / updater without Node: same arguments, same exit codes, same state file
 cargo run --release --example release_verify -- verify --roots roots.json ...
 ```
 
 Native verifier (preview.9): `uvpq::release::verify_release` in Rust, the example `release_verify` with the
 arguments above, and the C ABI `uvpq_release_verify` (`uvpq.h`, exit codes as `UVPQ_RELEASE_*`) for the Dart, JVM,
-Swift and C/C++ updaters. It verifies exactly what the TS tool verifies, in the same order, and writes a
+Swift and C/C++ updaters. It verifies exactly what the TS tool verifies, in the same order, including the accepted
+suite revocation (C ABI argument `revocation`, NULL/0 = none), and writes a
 byte-identical state file. CI job `release` makes the keys and objects with the TS tool and requires both verifiers
 to return the expected code in every case. Signing stays in the TS tool.
 

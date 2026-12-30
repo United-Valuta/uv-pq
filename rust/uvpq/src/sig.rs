@@ -37,7 +37,7 @@ pub(crate) fn mldsa_sign<P: Level>(xi: &[u8], mp: &[u8], ctx: &[u8]) -> Result<V
 /// in a register) then no longer turns a forgery into an accept. The second run gets its inputs through
 /// `black_box`, so the optimiser cannot merge the two calls into one. Same rule as `pqVerifyTwice` in ts/src/sig.ts.
 /// This is a fault-hardening measure, not a claim of fault resistance.
-#[inline(never)] // kept as a symbol so tools/verify_twice_scan.sh can count its calls (R27-1)
+#[inline(never)] // kept as a symbol so tools/verify_twice_scan.py can count its calls (R27-1)
 pub(crate) fn mldsa_verify<P: Level>(pk: &[u8], mp: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
     pq_verify_twice(P::verify, pk, mp, ctx, sig)
 }

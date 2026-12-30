@@ -70,6 +70,7 @@ fn quorum_chain_files_and_state() {
             max_age_days: max_age,
             min_quorum: None,
             now_ms: Some(now_ms),
+            revocation: &RevocationState::default(),
         })
     };
     let cert_ab = cert(&[&sa, &sb]);
@@ -86,6 +87,32 @@ fn quorum_chain_files_and_state() {
     assert_eq!(parsed.channels[0].1.manifest_sha256, sha256_hex(&m1));
     assert_eq!(text, encode_state(&parsed));
     assert_eq!(ok(&cert_ab, &st), Exit::NotNewer);
+
+    // Lab R8-1: an accepted suite revocation is honoured. Revoking the release suite (0x0102) or the root suite
+    // (0x0104) refuses every release; revoking another suite changes nothing; an inconsistent state is refused.
+    let rev = |sig: Vec<u16>| {
+        encode_revocation(&SuiteRevocation {
+            root_set_version: 1, sequence: 3, issued_at_ms: 1_800_000_000_000, reason: "drill".into(), kem: vec![], sig, aead: vec![],
+        })
+        .unwrap()
+    };
+    let with_rev = |state: &RevocationState, path: &Path| {
+        verify_release(&VerifyArgs {
+            root_set: &set1, root_updates: &[], cert: &cert_ab, manifest: &m1, signature: &s1, dir: &dir, state_path: path,
+            product: "uv-browser", channel: "stable", max_age_days: None, min_quorum: None, now_ms: Some(now), revocation: state,
+        })
+    };
+    let accepted = |b: Vec<u8>| RevocationState { sequence: 3, statement: Some(b) };
+    let v = with_rev(&accepted(rev(vec![SIG_MLDSA87_ED25519])), &fresh());
+    assert_eq!(v.exit, Exit::Chain, "{}", v.message);
+    assert!(v.message.contains("release suite 0x0102 is revoked"), "{}", v.message);
+    let v = with_rev(&accepted(rev(vec![SIG_SLHDSA256S_ED25519])), &fresh());
+    assert_eq!(v.exit, Exit::Chain, "{}", v.message);
+    assert!(v.message.contains("root suite 0x0104 is revoked"), "{}", v.message);
+    assert_eq!(with_rev(&accepted(rev(vec![0x0101])), &fresh()).exit, Exit::Ok);
+    assert_eq!(with_rev(&RevocationState { sequence: 3, statement: None }, &fresh()).exit, Exit::Chain);
+    assert_eq!(with_rev(&RevocationState { sequence: 2, statement: Some(rev(vec![0x0101])) }, &fresh()).exit, Exit::Chain);
+    assert_eq!(with_rev(&RevocationState { sequence: 3, statement: Some(b"{}".to_vec()) }, &fresh()).exit, Exit::Chain);
 
     // quorum: 1 of 3, duplicate, unknown root, none
     assert_eq!(ok(&cert(&[&sa]), &fresh()), Exit::Quorum);

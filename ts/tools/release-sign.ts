@@ -33,7 +33,8 @@
 //        --cert release-key.uvpqrk --product P --version V --channel C --sequence N --dir <artifacts> --out release.json
 //        writes release.json and release.json.uvpqsig; signs every regular file under --dir (recursively)
 //   verify  --roots roots.json [--root-update u.uvpqrs ...] --cert release-key.uvpqrk --manifest release.json
-//        [--sig release.json.uvpqsig] --dir <artifacts> --state <state.json> --product P --channel C [--max-age-days D] [--min-quorum Q (default 2)]
+//        [--sig release.json.uvpqsig] --dir <artifacts> --state <state.json> --product P --channel C
+//        --revocation <accepted-statement>|none [--max-age-days D] [--min-quorum Q (default 2)]
 //
 // verify exit codes (stable; updaters switch on them; the Rust verifier rust/uvpq/src/release.rs returns the same):
 //   0 OK            everything verified; state advanced to this sequence
@@ -59,6 +60,8 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as uv from '../src/index.ts';
 import type { Policy, PublicKey, SecretKey } from '../src/index.ts';
+import { applyRevocation, parseRevocation } from './suite-revocation.ts';
+import type { RevocationState } from './suite-revocation.ts';
 
 export const MANIFEST_CONTEXT = 'uv-release/manifest';
 export const KEY_CONTEXT = 'uv-release/release-key';
@@ -574,6 +577,14 @@ export interface VerifyArgs {
    */
   minQuorum?: number;
   nowMs?: number;
+  /**
+   * The verifier's accepted suite revocation (Lab R8-1): the state stored after `verifyRevocation` succeeded;
+   * `{ sequence: 0 }` = none accepted. Required (also checked at run time), so a caller cannot forget it. Revoked
+   * suites are removed from the root and release policies first; each holds one suite, so revoking it refuses every
+   * release (fail closed) until a software update adds another suite. The stored statement is the verifier's own
+   * state (like statePath): parsed and checked for consistency here, not re-verified.
+   */
+  revocation: RevocationState;
 }
 export interface VerifyResult { exit: ExitCode; message: string; manifest?: Manifest }
 
@@ -587,6 +598,7 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
     if (a.maxAgeDays !== undefined && !(Number.isFinite(a.maxAgeDays) && a.maxAgeDays >= 0)) fail(Exit.USAGE, 'max-age-days must be a number >= 0');
     const minQuorum = a.minQuorum ?? 1;
     if (!Number.isSafeInteger(minQuorum) || minQuorum < 1) fail(Exit.USAGE, 'min-quorum must be an integer >= 1');
+    checkNotRevoked(a.revocation);
     const set = applyRootUpdates(parseRootSet(a.rootSet), a.rootUpdates ?? []);
     if (set.k < minQuorum) fail(Exit.QUORUM, `root set ${set.version} needs only ${set.k} of ${set.roots.length} roots; this verifier requires at least ${minQuorum}`);
     const { releaseKey, issuedAtMs } = verifyChain(set, a.cert);
@@ -649,6 +661,25 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
   } catch (e) {
     if (e instanceof ReleaseError) return { exit: e.exit, message: e.message };
     return { exit: Exit.USAGE, message: (e as Error).message };
+  }
+}
+
+/** Lab R8-1: refuses when the accepted revocation removes the root or the release suite; same rules as Rust. */
+function checkNotRevoked(state: RevocationState | undefined): void {
+  if (state === undefined || state === null || typeof state !== 'object') fail(Exit.USAGE, 'revocation state is required ({ sequence: 0 } when none was accepted)');
+  if (state.sequence > 0 && !state.statement) fail(Exit.CHAIN, 'revocation state has an accepted sequence but no statement');
+  if (!state.statement) return;
+  let r;
+  try {
+    r = parseRevocation(state.statement);
+  } catch (e) {
+    return fail(Exit.CHAIN, `revocation: ${(e as Error).message}`);
+  }
+  if (r.sequence !== state.sequence) fail(Exit.CHAIN, 'revocation state has a statement whose sequence differs from the accepted sequence');
+  for (const [role, policy] of [['root', ROOT_POLICY], ['release', RELEASE_POLICY]] as const) {
+    if (applyRevocation(policy, r).sig.length === 0) {
+      fail(Exit.CHAIN, `${role} suite 0x${policy.sig[0].toString(16).padStart(4, '0')} is revoked (revocation sequence ${r.sequence}): no release verifies until a software update adds another suite (and, for the root suite, a root-set rotation to it)`);
+    }
   }
 }
 
@@ -776,6 +807,19 @@ async function main(argv: string[]): Promise<number> {
       const manifestPath = req(m, 'manifest');
       const maxAge = opt(m, 'max-age-days');
       const minQ = opt(m, 'min-quorum');
+      // Lab R8-1: required; "none" = none accepted, otherwise the statement this verifier accepted earlier, as stored
+      const revArg = req(m, 'revocation');
+      let revocation: RevocationState = { sequence: 0 };
+      if (revArg !== 'none') {
+        const statement = readFileSync(revArg);
+        let seq: number;
+        try {
+          seq = parseRevocation(statement).sequence;
+        } catch (e) {
+          return fail(Exit.USAGE, `--revocation: ${(e as Error).message}`);
+        }
+        revocation = { sequence: seq, statement };
+      }
       const r = await verifyRelease({
         rootSet: readFileSync(req(m, 'roots')),
         rootUpdates: all(m, 'root-update').map((p) => readFileSync(p)),
@@ -790,6 +834,7 @@ async function main(argv: string[]): Promise<number> {
         maxAgeDays: maxAge === undefined ? undefined : (/^\d{1,9}(\.\d{1,9})?$/.test(maxAge) ? Number(maxAge) : NaN),
         // CLI default 2: a single root key must not be able to certify release keys outside a LAB
         minQuorum: minQ === undefined ? 2 : (/^[1-9]\d{0,2}$/.test(minQ) ? Number(minQ) : NaN),
+        revocation,
       });
       (r.exit === Exit.OK ? console.log : console.error)(r.message);
       return r.exit;

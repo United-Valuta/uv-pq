@@ -52,7 +52,11 @@
       "implementations": [
         "rust"
       ],
-      "policies": []
+      "policies": [
+        "cat5",
+        "eu-strict",
+        "all"
+      ]
     },
     {
       "id": "0x0101",

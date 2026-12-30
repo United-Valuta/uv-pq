@@ -646,6 +646,8 @@ unsafe fn input_str<'a>(p: *const u8, n: usize) -> Result<&'a str, i32> {
 /// met; see uvpq.h), or a negative UVPQ_ERR_* for a bad call (NULL pointer, non-UTF-8 path/name, bad framing).
 /// `root_updates`: framed list (u32 BE length || bundle)*, oldest first; may be empty.
 /// `max_age_days` < 0: no age limit (NaN is refused as exit 1). `now_ms` <= 0: system clock (wasm: pass it).
+/// `revocation` (Lab R8-1): the accepted suite-revocation statement as stored, or NULL/0 for none accepted; a
+/// revocation of 0x0104 or 0x0102 refuses every release (exit 3), bytes that are not a canonical statement exit 1.
 /// `out_message` (may be NULL) receives the human-readable verdict as UTF-8; free with `uvpq_buf_free`.
 ///
 /// # Safety
@@ -661,12 +663,27 @@ pub unsafe extern "C" fn uvpq_release_verify(
     state_path: *const u8, state_path_len: usize,
     product: *const u8, product_len: usize,
     channel: *const u8, channel_len: usize,
+    revocation: *const u8, revocation_len: usize,
     max_age_days: f64,
     now_ms: i64,
     out_message: *mut UvpqBuf,
 ) -> i32 {
     guard(|| {
         let updates = framed(unsafe { input(root_updates, root_updates_len) }?)?;
+        let rev_bytes = unsafe { input(revocation, revocation_len) }?;
+        let revocation_state = if rev_bytes.is_empty() {
+            uvpq::release::RevocationState::default()
+        } else {
+            match uvpq::release::parse_revocation(rev_bytes) {
+                Ok(r) => uvpq::release::RevocationState { sequence: r.sequence, statement: Some(rev_bytes.to_vec()) },
+                Err(e) => {
+                    if !out_message.is_null() {
+                        give(out_message, format!("revocation: {}", e.message).into_bytes())?;
+                    }
+                    return Ok(uvpq::release::Exit::Usage.code());
+                }
+            }
+        };
         let dir = unsafe { input_str(dir, dir_len) }?;
         let state_path = unsafe { input_str(state_path, state_path_len) }?;
         let v = uvpq::release::verify_release(&uvpq::release::VerifyArgs {
@@ -684,6 +701,7 @@ pub unsafe extern "C" fn uvpq_release_verify(
             // the CLI verifiers default to --min-quorum 2.
             min_quorum: None,
             now_ms: if now_ms > 0 { Some(now_ms) } else { None },
+            revocation: &revocation_state,
         });
         if !out_message.is_null() {
             give(out_message, v.message.into_bytes())?;

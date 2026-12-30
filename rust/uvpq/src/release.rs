@@ -1044,6 +1044,12 @@ pub struct VerifyArgs<'a> {
     pub min_quorum: Option<u64>,
     /// Defaults to the system clock.
     pub now_ms: Option<i64>,
+    /// The verifier's accepted suite revocation (Lab R8-1): the state stored after `verify_revocation` succeeded;
+    /// `RevocationState::default()` = none accepted. Required, so a caller cannot forget it. Revoked suites are removed
+    /// from the root and release policies before anything is checked; since each policy holds one suite, revoking it
+    /// refuses every release (fail closed) until a software update adds another suite. The stored statement is the
+    /// verifier's own state (like `state_path`), so it is parsed and checked for consistency here, not re-verified.
+    pub revocation: &'a RevocationState,
 }
 
 #[derive(Debug)]
@@ -1106,6 +1112,7 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if min_quorum < 1 {
         return fail(Exit::Usage, "min-quorum must be an integer >= 1");
     }
+    check_not_revoked(a.revocation)?;
     let set = apply_root_updates(parse_root_set(a.root_set)?, a.root_updates)?;
     if set.k < min_quorum {
         return fail(
@@ -1608,6 +1615,31 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
         return fail(Exit::Quorum, format!("quorum: {got} of required {} root signatures", set.k));
     }
     Ok(r)
+}
+
+/// Lab R8-1: refuses when the accepted revocation removes the root suite or the release suite. Also refuses an
+/// inconsistent state (a sequence without a statement, or a statement whose sequence differs), as `verify_revocation`.
+fn check_not_revoked(state: &RevocationState) -> R<()> {
+    if state.sequence > 0 && state.statement.is_none() {
+        return fail(Exit::Chain, "revocation state has an accepted sequence but no statement");
+    }
+    let Some(st) = state.statement.as_deref() else { return Ok(()) };
+    let r = parse_revocation(st)?;
+    if r.sequence != state.sequence {
+        return fail(Exit::Chain, "revocation state has a statement whose sequence differs from the accepted sequence");
+    }
+    for (role, policy) in [("root", root_policy()), ("release", release_policy())] {
+        if apply_revocation(&policy, &r).sig.is_empty() {
+            return fail(
+                Exit::Chain,
+                format!(
+                    "{role} suite 0x{:04x} is revoked (revocation sequence {}): no release verifies until a software update adds another suite (and, for the root suite, a root-set rotation to it)",
+                    policy.sig[0], r.sequence
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed).

@@ -31,7 +31,7 @@ const cases: Case[] = [
   { name: 'one root', statement: hex(r1), signatures: [hex(s1[0]!)], state: { sequence: 0 }, expect: 'quorum' },
   { name: 'duplicated root', statement: hex(r1), signatures: [hex(s1[0]!), hex(s1[0]!)], state: { sequence: 0 }, expect: 'quorum' },
   { name: 'outsider root', statement: hex(r1), signatures: [hex(s1[0]!), hex(out)], state: { sequence: 0 }, expect: 'quorum' },
-  { name: 'kid of a pinned root under another suite (R5-2)', statement: hex(r1), signatures: [hex(s1[0]!), (() => { const c = Buffer.from(s1[1]!); c.writeUInt16BE(0x0102, 6); return hex(c); })()], state: { sequence: 0 }, expect: 'quorum' },
+  { name: 'policy test: kid of a pinned root with its suite id set to 0x0102 (refused by the root policy before kid matching; R5-2 kid+suite rule is defence in depth)', statement: hex(r1), signatures: [hex(s1[0]!), (() => { const c = Buffer.from(s1[1]!); c.writeUInt16BE(0x0102, 6); return hex(c); })()], state: { sequence: 0 }, expect: 'quorum' },
   { name: 'signatures over another statement', statement: hex(r2), signatures: s1.map(hex), state: { sequence: 0 }, expect: 'quorum' },
   { name: 'rollback', statement: hex(r1), signatures: s1.map(hex), state: { sequence: 2, statement: hex(r2) }, expect: 'rollback' },
   { name: 'equivocation', statement: hex(r1), signatures: s1.map(hex), state: { sequence: 1, statement: hex(r2) }, expect: 'equivocation' },

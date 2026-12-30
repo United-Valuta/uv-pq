@@ -10,14 +10,20 @@ independent audit.
 |---|---|---|---|
 | Key rotation (per key line) | `RotationState` returned by the ordered check | `verifyRotationOrdered` / `verify_rotation_ordered` | an older, validly signed rotation can be replayed and undo a compromise rotation |
 | Agent tool-call log (per session) | `SessionHeadState` returned by the ordered check | `verifyToolCallLogOrdered` / `verify_tool_call_log_ordered` | an older head with a log cut off to match it passes |
-| Suite revocation | the last accepted revocation (sequence + statement) | `verifyRevocation` / `verify_revocation` | an older revocation can be replayed and a revoked suite comes back |
+| Suite revocation | the last accepted revocation (sequence + statement) | `verifyRevocation` / `verify_revocation`; pass the same state to the release verifier (`revocation` / `--revocation`) | an older revocation can be replayed and a revoked suite comes back |
 | Release roots | the newest root set you accepted, and its digest | the release verifier state file | an older root set, or a fork under the same version |
 
 Rules for all four:
 - Persist the returned state after every accepted statement, atomically, before you act on it.
 - On any error keep the state you had. The library never changes the state you pass in.
 - One state per line, session or root set. Never share one state across lines.
-- After a root-set rotation, start revocation state again from the statements signed under the new set.
+- After a root-set rotation, KEEP the revocation state and keep applying it. The next statement, signed under the
+  new set, must still list every suite already revoked (revocations are cumulative); restarting the state would let a
+  broken suite back in until that statement arrives.
+- Pass the accepted revocation to the release verifier: `verifyRelease({ revocation })`, Rust
+  `VerifyArgs { revocation }`, the CLIs' `--revocation <statement>|none` and the C ABI `uvpq_release_verify(...,
+  revocation, revocation_len, ...)` (NULL/0 = none accepted). All four require it. Revoking the root suite (0x0104)
+  or the release suite (0x0102) refuses every release until a software update adds another suite.
 
 ## 2. Errors that are evidence
 
