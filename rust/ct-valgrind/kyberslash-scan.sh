@@ -44,9 +44,25 @@ objdump -d --no-show-raw-insn --demangle "$bin" | awk '
   }' > divides-context.txt || true
 [ -s divides-context.txt ] && cat divides-context.txt
 ex=$(grep -c 'exempt:' divides.txt || true)
-echo "exempt divides (reviewed, public lengths): $ex (expected ${KS_EXPECT_EXEMPT:-0})"
-if [ "$ex" != "${KS_EXPECT_EXEMPT:-0}" ]; then
-  echo "FINDING: exempt divide count $ex differs from the reviewed count ${KS_EXPECT_EXEMPT:-0}: review the new instance"; exit 1
+# 2026-12-30 (public run of 079da21, arm opt-level s, rustc 1.101.0; reproduced on a GCP t2a arm64 build of ab713a46):
+# the two reviewed Zip::new divides are no longer inlined. rustc now calls core's shared, non-generic-over-element
+# helpers <Chunks<u8> / ChunksMut<u8> as TrustedRandomAccessNoCoerce>::size, which hold the same udiv (slice length /
+# chunk size, both public). Their names carry u8, not a lattice crate, so the name filter above cannot attribute them.
+# So the reviewed count may be met in one of two forms, each exact: KS_EXPECT_EXEMPT inline Zip::new divides, or zero
+# inline plus KS_EXPECT_EXEMPT outlined size-helper divides. Anything else (a third instance, a missing one, a mix)
+# is a finding. Limitation, stated: divides in shared core/std helpers are attributed by name only; the gates that do
+# not depend on names are the memcheck taint runs (every opt-level, both targets) and the libcrux shipping path.
+outl=$(objdump -d --no-show-raw-insn --demangle "$bin" | awk '
+  /^[0-9a-f]+ <.*>:$/ { fn=$0; next }
+  /\t(udiv|sdiv|div|idiv|divl|divq|idivl|idivq)[ \t]/ && fn ~ /^[0-9a-f]+ <<core::slice::iter::Chunks(Mut)?<u8> as core::iter::adapters::zip::TrustedRandomAccessNoCoerce>::size>:$/ { print fn; print "    " $0 }')
+nout=$(printf '%s\n' "$outl" | grep -c '^    ' || true)
+echo "exempt divides (reviewed, public lengths): $ex inline, $nout in core's outlined Chunks<u8> size helpers (expected ${KS_EXPECT_EXEMPT:-0})"
+[ "$nout" -gt 0 ] && printf '%s\n' "$outl" | sed 's/^/    [outlined core helper, public lengths] /'
+if [ "$ex" = "${KS_EXPECT_EXEMPT:-0}" ]; then :
+elif [ "$ex" = 0 ] && [ "${KS_EXPECT_EXEMPT:-0}" != 0 ] && [ "$nout" = "${KS_EXPECT_EXEMPT:-0}" ]; then
+  echo "reviewed divides found in their outlined form (core Chunks<u8> size helpers), count exact"
+else
+  echo "FINDING: exempt divide count $ex inline / $nout outlined differs from the reviewed count ${KS_EXPECT_EXEMPT:-0}: review the new instance"; exit 1
 fi
 echo "hardware divides in lattice functions: $(grep -c '^    [^[]' divides.txt || true)"
 cat divides.txt
