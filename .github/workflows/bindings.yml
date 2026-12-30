@@ -42,3 +42,34 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/rust/target/release
         run: swift test -Xlinker -L"$LIBDIR" -Xlinker -luvpq_ffi
+  dotnet:
+    # .NET (P/Invoke over the same C ABI; preview, not published to NuGet): net8.0 on three OSes, and on Windows also
+    # .NET Framework 4.8 (the library's netstandard2.0 build). Same vectors and checks as the other bindings.
+    name: .NET binding against the shared vectors (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, lib: libuvpq_ffi.so }
+          - { os: windows-latest, lib: uvpq_ffi.dll }
+          - { os: macos-latest, lib: libuvpq_ffi.dylib }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env:
+      UVPQ_LIB: ${{ github.workspace }}/rust/target/release/${{ matrix.lib }}
+      UVPQ_REQUIRE_LIB: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the C ABI library
+        working-directory: rust
+        run: cargo build --release --locked -p uvpq-ffi
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - name: .NET 8 against the shared vectors
+        run: dotnet run -c Release --project dotnet/UvPq.Tests -f net8.0
+      - name: .NET Framework 4.8 against the shared vectors (netstandard2.0 build)
+        if: ${{ runner.os == 'Windows' && !cancelled() }}
+        run: dotnet run -c Release --project dotnet/UvPq.Tests -f net48

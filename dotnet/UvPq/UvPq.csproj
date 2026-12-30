@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- UV-PQ for .NET: P/Invoke over the Rust core's C ABI (rust/uvpq-ffi/include/uvpq.h). No NuGet dependencies. -->
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <RootNamespace>UnitedValuta.Pq</RootNamespace>
+    <AssemblyName>UnitedValuta.Pq</AssemblyName>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <IsPackable>false</IsPackable>
+    <Version>0.1.0-preview</Version>
+    <PackageLicenseExpression>Apache-2.0 OR MIT</PackageLicenseExpression>
+  </PropertyGroup>
+</Project>
