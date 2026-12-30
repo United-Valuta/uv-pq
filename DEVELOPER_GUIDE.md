@@ -39,6 +39,23 @@ C ABI: `uvpq_kem_generate_suite(UVPQ_KEM_MLKEM1024_P384, ...)`; WASM/Dart/JVM: `
 MLKEM1024-P384 follows draft-irtf-cfrg-concrete-hybrid-kems-04, an Internet-Draft that can still change
 before it becomes an RFC; if it does, the new form gets a new suite id and old objects stay readable.
 
+## 0a. Relying-party integration checklist
+Some guarantees hold only if your application keeps state and passes it back. In short (full list with the reasons:
+[docs/INTEGRATION_CHECKLIST.md](docs/INTEGRATION_CHECKLIST.md)):
+- **Store and move state forward:** `RotationState` per key line, `SessionHeadState` per agent session, the last
+  accepted suite revocation, and the newest accepted root set. Persist the returned state after every accepted
+  statement; on an error keep the old one. After a root-set rotation, start the revocation state again from the
+  statements signed under the new set.
+- **`equivocation:` is evidence:** the key signed two histories. Keep both statements and treat the key as compromised.
+- **Key rotated mid-session:** a tool-call log is checked against one signing key. Verify it in segments, one per
+  key, and link the segments with the rotation statement for that key.
+- **Order, not clocks:** `timeMs` / `issuedAtMs` are what the signer claims. Sequence numbers and the `prev` chain
+  decide the order.
+- **Content needs the raw data:** the chain proves order, structure and hashes. Keep raw inputs, outputs or media if
+  you must later show what was said or published (`verifyToolCall`, `verifyMedia`).
+- **One uniform failure:** with the raw KEM API, an invalid classical element errors while a modified ML-KEM or
+  FrodoKEM ciphertext gives a pseudorandom secret. Answer the other party the same way in both cases (see "Raw KEM").
+
 ## 1. Encrypt a message or file
 
 ```ts
