@@ -50,6 +50,13 @@ try {
   tool('merge', '--in', p('c-r1.uvpqrk'), '--in', p('c-r2.uvpqrk'), '--out', p('cert-12.uvpqrk'));
   tool('merge', '--in', p('c-r1.uvpqrk'), '--in', p('c-r4.uvpqrk'), '--out', p('cert-14.uvpqrk'));
   tool('merge', '--in', p('c-r2.uvpqrk'), '--in', p('c-r4.uvpqrk'), '--out', p('cert-24.uvpqrk'));
+  // Lab R8 item 3: a format /2 root set with a reserve root suite (0x0102: x1, x2, k 2), and the same release key
+  // certified by the two reserve roots.
+  for (const x of ['x1', 'x2']) tool('keygen', '--role', 'reserve-root', '--out', p(x), ...pass);
+  tool('rootset', '--version', '1', '--k', '2', '--root', p('r1.pk'), '--root', p('r2.pk'), '--root', p('r3.pk'),
+    '--reserve-k', '2', '--reserve-root', p('x1.pk'), '--reserve-root', p('x2.pk'), '--out', p('roots-reserve.json'));
+  for (const x of ['x1', 'x2']) tool('certify', '--in', p('req.uvpqrk'), '--root-key', p(`${x}.uvpqkey`), ...rootPass, '--out', p(`c-${x}.uvpqrk`));
+  tool('merge', '--in', p('c-x1.uvpqrk'), '--in', p('c-x2.uvpqrk'), '--out', p('cert-x12.uvpqrk'));
   // a duplicate root signature cannot be made with the tool (it refuses); build it from the bundle
   const c1 = parseBundle(readFileSync(p('c-r1.uvpqrk')), BundleType.ReleaseKey);
   writeFileSync(p('cert-11.uvpqrk'), encodeBundle({ ...c1, signatures: [c1.signatures[0], c1.signatures[0]] }));
@@ -91,7 +98,9 @@ try {
   writeFileSync(p('rev-root.json'), rev([0x0104]));
   writeFileSync(p('rev-other.json'), rev([0x0101]));
   writeFileSync(p('rev-junk.json'), '{}');
-  const base = { roots: p('roots.json'), cert: p('cert-12.uvpqrk'), manifest: p('m5.json'), dir: p('dist'), product: 'uv-browser', channel: 'stable', revocation: 'none' };
+  // Lab R8-13: the stored state before any revocation is a signed "baseline" listing no suites; none is refused.
+  writeFileSync(p('rev-baseline.json'), encodeRevocation({ rootSetVersion: 1, sequence: 1, issuedAtMs: 1_800_000_000_000, reason: 'baseline', kem: [], sig: [], aead: [] }));
+  const base = { roots: p('roots.json'), cert: p('cert-12.uvpqrk'), manifest: p('m5.json'), dir: p('dist'), product: 'uv-browser', channel: 'stable', revocation: p('rev-baseline.json') };
   const cases: Case[] = [
     { name: 'valid 2 of 3', expect: Exit.OK, args: base },
     { name: 'not newer (same manifest again)', expect: Exit.NOT_NEWER, args: base, state: state(5, digest('m5.json')) },
@@ -124,6 +133,11 @@ try {
     { name: 'accepted revocation of the root suite 0x0104 refuses (R8-1)', expect: Exit.CHAIN, args: { ...base, revocation: p('rev-root.json') } },
     { name: 'accepted revocation of another suite changes nothing (R8-1)', expect: Exit.OK, args: { ...base, revocation: p('rev-other.json') } },
     { name: 'a revocation file that does not parse is a usage error (R8-1)', expect: Exit.USAGE, args: { ...base, revocation: p('rev-junk.json') } },
+    { name: 'no revocation state (--revocation none) refuses every release (R8-13)', expect: Exit.CHAIN, args: { ...base, revocation: 'none' } },
+    { name: 'reserve root set, before activation: 0x0104 roots certify (R8 reserve root)', expect: Exit.OK, args: { ...base, roots: p('roots-reserve.json') } },
+    { name: 'reserve root set, before activation: reserve roots alone do not count (R8 reserve root)', expect: Exit.QUORUM, args: { ...base, roots: p('roots-reserve.json'), cert: p('cert-x12.uvpqrk') } },
+    { name: 'reserve root set, 0x0104 revoked: reserve roots certify (R8 reserve root)', expect: Exit.OK, args: { ...base, roots: p('roots-reserve.json'), cert: p('cert-x12.uvpqrk'), revocation: p('rev-root.json') } },
+    { name: 'reserve root set, 0x0104 revoked: 0x0104 roots no longer count (R8 reserve root)', expect: Exit.QUORUM, args: { ...base, roots: p('roots-reserve.json'), revocation: p('rev-root.json') } },
   ];
 
   console.log('\nverdicts (TS | Rust | expected):');

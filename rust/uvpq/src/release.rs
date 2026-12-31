@@ -32,6 +32,8 @@ pub const KEY_CONTEXT: &str = "uv-release/release-key";
 pub const POP_CONTEXT: &str = "uv-release/release-key-pop";
 pub const ROOTSET_CONTEXT: &str = "uv-release/root-set";
 pub const ROOTSET_FORMAT: &str = "uv-release-rootset/1";
+/// Root set with a reserve root suite (Lab R8, 2026-12-31): adds reserveK and reserveRoots (0x0102 keys).
+pub const ROOTSET_FORMAT_RESERVE: &str = "uv-release-rootset/2";
 pub const KEY_FORMAT: &str = "uv-release-key/1";
 pub const STATE_FORMAT: &str = "uv-release-state/1";
 pub const BUNDLE_RELEASE_KEY: u8 = 1;
@@ -101,6 +103,37 @@ fn root_policy() -> Policy {
 /// key in this hash-based suite that the (unrevoked) roots certify. Revoking 0x0104 also removes the root suite: no
 /// in-band recovery then (runbook section F).
 pub const RESERVE_RELEASE_SUITE: u16 = SIG_SLHDSA256S_ED25519;
+
+/// Reserve ROOT suite (Lab R8 item 3, maintainers' decision relayed 2026-12-31): ML-DSA-87 + Ed25519, a lattice
+/// family next to the hash-based root suite 0x0104, pre-installed in root sets of format /2 (keys offline, held apart
+/// from the 0x0104 roots). Its roots count only (a) together with the 0x0104 quorum, in the statement that revokes
+/// 0x0104 (the activation), and (b) alone once a revocation of 0x0104 has been accepted. Same as TS
+/// `RESERVE_ROOT_SUITE`.
+pub const RESERVE_ROOT_SUITE: u16 = SIG_MLDSA87_ED25519;
+
+fn reserve_root_policy() -> Policy {
+    Policy { kem: vec![], sig: vec![RESERVE_ROOT_SUITE], aead: vec![] }
+}
+
+/// Which roots decide (Lab R8 item 3): the 0x0104 roots, or, after an accepted revocation of 0x0104, the reserve roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootMode {
+    Primary,
+    Reserve,
+}
+
+/// The mode an accepted revocation puts a verifier in. Both root suites revoked: refused (recovery outside the updater).
+pub fn root_mode(accepted: Option<&SuiteRevocation>) -> R<RootMode> {
+    let Some(r) = accepted else { return Ok(RootMode::Primary) };
+    if !r.sig.contains(&SIG_SLHDSA256S_ED25519) {
+        return Ok(RootMode::Primary);
+    }
+    if r.sig.contains(&RESERVE_ROOT_SUITE) {
+        return fail(Exit::Chain, format!(
+            "root suite 0x0104 and reserve root suite 0x0102 are both revoked (revocation sequence {}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)", r.sequence));
+    }
+    Ok(RootMode::Reserve)
+}
 
 fn release_policy() -> Policy {
     Policy { kem: vec![], sig: vec![SIG_MLDSA87_ED25519, RESERVE_RELEASE_SUITE], aead: vec![] }
@@ -435,19 +468,39 @@ pub struct RootSet {
     pub version: u64,
     pub k: u64,
     pub roots: Vec<PublicKey>,
+    /// Reserve root suite (format /2): k and the 0x0102 roots; 0 and empty in a format /1 set.
+    pub reserve_k: u64,
+    pub reserve_roots: Vec<PublicKey>,
 }
 
 /// Canonical root set (roots sorted by the hex of their encoding). For tests and tooling.
 pub fn encode_root_set(version: u64, k: u64, roots: &[PublicKey]) -> R<Vec<u8>> {
-    let mut hexes: Vec<String> = roots.iter().map(|r| to_hex(&encode_public_key(r))).collect();
-    hexes.sort();
-    let out = format!(
-        "{{\"format\":\"{ROOTSET_FORMAT}\",\"version\":{version},\"k\":{k},\"roots\":[{}]}}",
+    encode_root_set_reserve(version, k, roots, 0, &[])
+}
+
+/// As `encode_root_set`, with a reserve root suite (format /2) when `reserve` is not empty.
+pub fn encode_root_set_reserve(version: u64, k: u64, roots: &[PublicKey], reserve_k: u64, reserve: &[PublicKey]) -> R<Vec<u8>> {
+    let list = |v: &[PublicKey]| {
+        let mut hexes: Vec<String> = v.iter().map(|r| to_hex(&encode_public_key(r))).collect();
+        hexes.sort();
         hexes.iter().map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(",")
-    )
+    };
+    let out = if reserve.is_empty() {
+        format!("{{\"format\":\"{ROOTSET_FORMAT}\",\"version\":{version},\"k\":{k},\"roots\":[{}]}}", list(roots))
+    } else {
+        format!(
+            "{{\"format\":\"{ROOTSET_FORMAT_RESERVE}\",\"version\":{version},\"k\":{k},\"roots\":[{}],\"reserveK\":{reserve_k},\"reserveRoots\":[{}]}}",
+            list(roots), list(reserve)
+        )
+    }
     .into_bytes();
     parse_root_set(&out)?;
     Ok(out)
+}
+
+/// Canonical bytes of a parsed set (for the state file's root-set digest).
+pub fn encode_set(set: &RootSet) -> R<Vec<u8>> {
+    encode_root_set_reserve(set.version, set.k, &set.roots, set.reserve_k, &set.reserve_roots)
 }
 
 /// Strict parse of a pinned root set or of the new set inside an update. Any defect: exit 3.
@@ -455,13 +508,22 @@ pub fn parse_root_set(bytes: &[u8]) -> R<RootSet> {
     if bytes.len() > MAX_FIELD {
         return fail(Exit::Chain, "root set too large");
     }
+    let reserve_format = bytes.starts_with(format!("{{\"format\":\"{ROOTSET_FORMAT_RESERVE}\"").as_bytes());
     let mut c = Canon::new(bytes, Exit::Chain, "root set");
-    c.lit(&format!("{{\"format\":\"{ROOTSET_FORMAT}\",\"version\":"))?;
+    c.lit(&format!("{{\"format\":\"{}\",\"version\":", if reserve_format { ROOTSET_FORMAT_RESERVE } else { ROOTSET_FORMAT }))?;
     let version = c.uint()?;
     c.lit(",\"k\":")?;
     let k = c.uint()?;
     c.lit(",\"roots\":")?;
     let hexes = c.list(MAX_ROOTS, |c| c.string())?;
+    let (reserve_k, reserve_hexes) = if reserve_format {
+        c.lit(",\"reserveK\":")?;
+        let rk = c.uint()?;
+        c.lit(",\"reserveRoots\":")?;
+        (rk, c.list(MAX_ROOTS, |c| c.string())?)
+    } else {
+        (0, Vec::new())
+    };
     c.lit("}")?;
     c.end()?;
     if version < 1 {
@@ -484,7 +546,29 @@ pub fn parse_root_set(bytes: &[u8]) -> R<RootSet> {
             .map_err(|e| ReleaseError { exit: Exit::Chain, message: format!("root cannot be decoded as a 0x0104 key: {e}") })?;
         roots.push(pk);
     }
-    Ok(RootSet { version, k, roots })
+    let mut reserve_roots = Vec::with_capacity(reserve_hexes.len());
+    if reserve_format {
+        if reserve_hexes.is_empty() {
+            return fail(Exit::Chain, format!("reserve root suite needs 1..{MAX_ROOTS} roots"));
+        }
+        if reserve_k < 1 || reserve_k > reserve_hexes.len() as u64 {
+            return fail(Exit::Chain, "root set reserveK must be 1..n");
+        }
+        let rpolicy = reserve_root_policy();
+        for (i, h) in reserve_hexes.iter().enumerate() {
+            if i > 0 && *h <= reserve_hexes[i - 1] {
+                return fail(Exit::Chain, "reserve roots not strictly sorted (or duplicate)");
+            }
+            let raw = from_hex_lower(h).ok_or_else(|| ReleaseError { exit: Exit::Chain, message: "reserve root is not lowercase hex".into() })?;
+            let pk = decode_public_key(&raw, KIND::SIG_PUBLIC_KEY, &rpolicy)
+                .map_err(|e| ReleaseError { exit: Exit::Chain, message: format!("reserve root cannot be decoded as a 0x0102 key: {e}") })?;
+            if roots.iter().any(|r| r.kid == pk.kid) {
+                return fail(Exit::Chain, "a reserve root is also a 0x0104 root");
+            }
+            reserve_roots.push(pk);
+        }
+    }
+    Ok(RootSet { version, k, roots, reserve_k, reserve_roots })
 }
 
 // ---- release-key statement ---------------------------------------------------------------------
@@ -621,7 +705,27 @@ pub fn parse_bundle(buf: &[u8], kind: u8) -> R<Bundle> {
 /// matched by kid AND suite (Lab R5-2, same rule as `objects::verify_quorum`), so a future mixed-suite root set
 /// cannot count a signature under a root of another suite.
 pub fn count_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: &[Vec<u8>]) -> usize {
-    let policy = root_policy();
+    count_in(&set.roots, &root_policy(), context, statement, signatures)
+}
+
+/// As `count_quorum`, over the reserve roots (0x0102).
+pub fn count_reserve_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: &[Vec<u8>]) -> usize {
+    count_in(&set.reserve_roots, &reserve_root_policy(), context, statement, signatures)
+}
+
+/// (valid distinct signers, required) for the roots that decide in `mode`. Reserve mode on a set without a reserve
+/// root suite is refused (CHAIN): the root suite is revoked and nothing can sign.
+fn mode_quorum(set: &RootSet, mode: RootMode, context: &str, statement: &[u8], signatures: &[Vec<u8>]) -> R<(usize, u64, &'static str)> {
+    match mode {
+        RootMode::Primary => Ok((count_quorum(set, context, statement, signatures), set.k, "roots")),
+        RootMode::Reserve if set.reserve_roots.is_empty() => fail(Exit::Chain, format!(
+            "root suite 0x0104 is revoked and root set {} has no reserve root suite: nothing can sign; recovery is a re-install or re-pin outside the updater (runbook section F)", set.version)),
+        RootMode::Reserve => Ok((count_reserve_quorum(set, context, statement, signatures), set.reserve_k, "reserve roots (0x0102)")),
+    }
+}
+
+fn count_in(roots: &[PublicKey], policy: &Policy, context: &str, statement: &[u8], signatures: &[Vec<u8>]) -> usize {
+    let policy = policy.clone();
     let mut counted: Vec<[u8; 16]> = Vec::new();
     for s in signatures {
         let Ok(p) = parse_signature(s, &policy) else { continue };
@@ -629,7 +733,7 @@ pub fn count_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: 
         if counted.contains(&kid) {
             continue;
         }
-        let Some(root) = set.roots.iter().find(|r| r.kid == kid && r.suite == p.suite) else { continue };
+        let Some(root) = roots.iter().find(|r| r.kid == kid && r.suite == p.suite) else { continue };
         if matches!(verify(root, context, statement, s, &policy), Ok(true)) {
             counted.push(kid);
         }
@@ -639,6 +743,11 @@ pub fn count_quorum(set: &RootSet, context: &str, statement: &[u8], signatures: 
 
 /// Applies root-set updates in order; each needs k distinct roots of the current set and version + 1.
 pub fn apply_root_updates(pinned: RootSet, updates: &[&[u8]]) -> R<RootSet> {
+    apply_root_updates_in(pinned, updates, RootMode::Primary)
+}
+
+/// As `apply_root_updates`; in reserve mode each update needs reserveK reserve roots of the set before it.
+pub fn apply_root_updates_in(pinned: RootSet, updates: &[&[u8]], mode: RootMode) -> R<RootSet> {
     if updates.len() > MAX_UPDATES {
         return fail(Exit::Chain, "too many root-set updates");
     }
@@ -649,11 +758,11 @@ pub fn apply_root_updates(pinned: RootSet, updates: &[&[u8]]) -> R<RootSet> {
         if next.version != cur.version + 1 {
             return fail(Exit::Chain, format!("root-set update to version {} does not follow version {}", next.version, cur.version));
         }
-        let n = count_quorum(&cur, ROOTSET_CONTEXT, &b.statement, &b.signatures);
-        if (n as u64) < cur.k {
+        let (n, need, who) = mode_quorum(&cur, mode, ROOTSET_CONTEXT, &b.statement, &b.signatures)?;
+        if (n as u64) < need {
             return fail(
                 Exit::Quorum,
-                format!("root quorum not met for root set {}: {n} of {} required roots of set {}", next.version, cur.k, cur.version),
+                format!("root quorum not met for root set {}: {n} of {need} required {who} of set {}", next.version, cur.version),
             );
         }
         cur = next;
@@ -668,21 +777,26 @@ pub fn verify_chain(set: &RootSet, cert: &[u8]) -> R<(PublicKey, u64)> {
 
 /// As `verify_chain`, with the release policy left after an accepted revocation (Lab R8: the reserve suite).
 pub fn verify_chain_with(set: &RootSet, cert: &[u8], release: &Policy) -> R<(PublicKey, u64)> {
+    verify_chain_in(set, cert, release, RootMode::Primary)
+}
+
+/// As `verify_chain_with`; in reserve mode the release-key statement needs reserveK reserve roots.
+pub fn verify_chain_in(set: &RootSet, cert: &[u8], release: &Policy, mode: RootMode) -> R<(PublicKey, u64)> {
     let b = parse_bundle(cert, BUNDLE_RELEASE_KEY)?;
     let st = parse_key_statement(&b.statement)?;
     if !release.sig.contains(&st.release_key.suite) {
         return fail(Exit::Chain, format!(
             "release key suite 0x{:04x} is revoked; certify a release key in a suite that is not revoked (reserve 0x0104)", st.release_key.suite));
     }
-    if set.roots.iter().any(|r| r.kid == st.release_key.kid) {
+    if set.roots.iter().chain(set.reserve_roots.iter()).any(|r| r.kid == st.release_key.kid) {
         return fail(Exit::Chain, "a root key cannot be the release key");
     }
     if !matches!(verify(&st.release_key, POP_CONTEXT, &b.statement, &b.pop, release), Ok(true)) {
         return fail(Exit::Chain, "release key has no valid proof of possession");
     }
-    let n = count_quorum(set, KEY_CONTEXT, &b.statement, &b.signatures);
-    if (n as u64) < set.k {
-        return fail(Exit::Quorum, format!("root quorum not met: {n} of {} required roots of set {} signed the release key", set.k, set.version));
+    let (n, need, who) = mode_quorum(set, mode, KEY_CONTEXT, &b.statement, &b.signatures)?;
+    if (n as u64) < need {
+        return fail(Exit::Quorum, format!("root quorum not met: {n} of {need} required {who} of set {} signed the release key", set.version));
     }
     Ok((st.release_key, st.issued_at_ms))
 }
@@ -1063,9 +1177,10 @@ pub struct VerifyArgs<'a> {
     /// Defaults to the system clock.
     pub now_ms: Option<i64>,
     /// The verifier's accepted suite revocation (Lab R8-1): the state stored after `verify_revocation` succeeded;
-    /// `RevocationState::default()` = none accepted. Required, so a caller cannot forget it. Revoked suites are removed
-    /// from the root and release policies before anything is checked; since each policy holds one suite, revoking it
-    /// refuses every release (fail closed) until a software update adds another suite. The stored statement is the
+    /// required, so a caller cannot forget it. An empty state (`RevocationState::default()`, no statement) is refused
+    /// (Lab R8-13): a fresh install first accepts the current signed statement (a "baseline" before any revocation).
+    /// Revoked suites are removed from the root and release policies before anything is checked; a revocation of the
+    /// release suite 0x0102 leaves the reserve 0x0104, a revocation of 0x0104 refuses every release. The stored statement is the
     /// verifier's own state (like `state_path`), so it is parsed and checked for consistency here, not re-verified.
     pub revocation: &'a RevocationState,
 }
@@ -1130,15 +1245,22 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if min_quorum < 1 {
         return fail(Exit::Usage, "min-quorum must be an integer >= 1");
     }
-    let release = check_not_revoked(a.revocation)?;
-    let set = apply_root_updates(parse_root_set(a.root_set)?, a.root_updates)?;
-    if set.k < min_quorum {
+    let (release, mode, rev_seq) = check_not_revoked(a.revocation)?;
+    let pinned = parse_root_set(a.root_set)?;
+    if mode == RootMode::Reserve && pinned.reserve_roots.is_empty() {
+        return fail(Exit::Chain, format!(
+            "root suite 0x{:04x} is revoked (revocation sequence {rev_seq}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)",
+            SIG_SLHDSA256S_ED25519));
+    }
+    let set = apply_root_updates_in(pinned, a.root_updates, mode)?;
+    let (k, n_roots) = if mode == RootMode::Reserve { (set.reserve_k, set.reserve_roots.len()) } else { (set.k, set.roots.len()) };
+    if k < min_quorum {
         return fail(
             Exit::Quorum,
-            format!("root set {} needs only {} of {} roots; this verifier requires at least {min_quorum}", set.version, set.k, set.roots.len()),
+            format!("root set {} needs only {k} of {n_roots} roots; this verifier requires at least {min_quorum}", set.version),
         );
     }
-    let (release_key, issued_at_ms) = verify_chain_with(&set, a.cert, &release)?;
+    let (release_key, issued_at_ms) = verify_chain_in(&set, a.cert, &release, mode)?;
     if !matches!(verify(&release_key, MANIFEST_CONTEXT, a.manifest, a.signature, &release), Ok(true)) {
         return fail(Exit::Signature, "manifest signature invalid");
     }
@@ -1161,7 +1283,7 @@ fn verify_inner(a: &VerifyArgs<'_>) -> R<Manifest> {
     if set.version < state.root_set_version {
         return fail(Exit::KeyRollback, format!("root set {} older than set {} already seen", set.version, state.root_set_version));
     }
-    let set_digest = sha256_hex(&encode_root_set(set.version, set.k, &set.roots)?);
+    let set_digest = sha256_hex(&encode_set(&set)?);
     if set.version == state.root_set_version {
         if let Some(seen) = &state.root_set_sha256 {
             if *seen != set_digest {
@@ -1485,16 +1607,22 @@ mod tests {
 // off in every verifier. Cross-implementation vectors: vectors/uvpq-suite-revocation-vectors.json (made by the TS
 // tool, checked by tests/revocation.rs). Rules (fail closed): k distinct roots of the pinned set; sequence monotonic
 // (lower = rollback, same sequence with other bytes = equivocation, same bytes = idempotent replay); cumulative (no
-// silent un-revoke); known suite ids only, strictly ascending; at least one suite; statement <= 16 KiB, <= 64 sigs.
+// silent un-revoke); known suite ids only, strictly ascending; at least one suite (except "restore" and "baseline");
+// statement <= 16 KiB, <= 64 sigs.
 // Restore rule (Lab R8-9, 2026-12-30): a suite comes back only through a statement with reason "restore", signed by
 // the quorum of a NEWER root set than the one the accepted statement was made under. It lists the suites that stay
 // revoked (it may list none). Within one root set, statements are cumulative and "restore" is refused; a root-set
 // rotation by itself restores nothing (R8-3), the accepted state keeps applying until a newer statement is accepted;
 // a statement for an older root set than the accepted one is a rollback.
+// Lab R8-13 (2026-12-31): every statement lists the FULL set of suites revoked at its sequence (cumulative rule; a
+// restore lists those still revoked), so a fresh install learns the current state from the latest statement alone,
+// whatever its reason. Reason "baseline" is a signed state that may list no suites (cumulative like the others), so
+// a product can ship one before any suite is revoked. Release verification refuses an empty state (no statement).
+// Lab R8-14: `verify_revocation_chain` reaches a newer root set only through signed root-set updates.
 
 pub const REVOCATION_CONTEXT: &str = "uv-release/suite-revocation";
 pub const REVOCATION_FORMAT: &str = "uv-suite-revocation/1";
-const REVOCATION_REASONS: [&str; 4] = ["break", "weakness", "drill", "restore"];
+const REVOCATION_REASONS: [&str; 5] = ["break", "weakness", "drill", "restore", "baseline"];
 const MAX_REVOCATION: usize = 16 * 1024;
 const MAX_REVOCATION_SIGS: usize = 64;
 /// Revocable ids: every id the suite registry knows, including reserved ones (revoking is always safe).
@@ -1553,7 +1681,7 @@ pub fn encode_revocation(r: &SuiteRevocation) -> R<Vec<u8>> {
         Ok(l.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
     };
     let (kem, sig, aead) = (w(&r.kem, &REVOCABLE_KEM, "kem")?, w(&r.sig, &REVOCABLE_SIG, "sig")?, w(&r.aead, &REVOCABLE_AEAD, "aead")?);
-    if r.kem.len() + r.sig.len() + r.aead.len() == 0 && r.reason != "restore" {
+    if r.kem.len() + r.sig.len() + r.aead.len() == 0 && r.reason != "restore" && r.reason != "baseline" {
         return fail(Exit::Chain, "a revocation must list at least one suite");
     }
     Ok(format!(
@@ -1611,7 +1739,27 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
     if signatures.len() > MAX_REVOCATION_SIGS {
         return fail(Exit::Chain, "too many signatures");
     }
-    let set = parse_root_set(root_set)?;
+    verify_revocation_under(&parse_root_set(root_set)?, statement, signatures, state)
+}
+
+/// Lab R8-14: as `verify_revocation`, but the root set is the INSTALLED (pinned) set plus the root-set update bundles
+/// (oldest first), each signed by k roots of the set before it (`apply_root_updates`). A caller cannot hand in a
+/// newer root set it made itself: a restore needs a newer set than the accepted statement's, and that set must be
+/// reached through signed updates from the pinned one. This is what the C ABI `uvpq_revocation_verify` calls.
+pub fn verify_revocation_chain(pinned: &[u8], updates: &[&[u8]], statement: &[u8], signatures: &[Vec<u8>], state: &RevocationState) -> R<SuiteRevocation> {
+    if signatures.len() > MAX_REVOCATION_SIGS {
+        return fail(Exit::Chain, "too many signatures");
+    }
+    // In reserve mode (0x0104 revoked by the accepted statement) the updates are signed by the reserve roots.
+    let previous = state.statement.as_deref().map(parse_revocation).transpose()?;
+    // A pinned set without a reserve root suite keeps counting its 0x0104 roots, as before (no reserve mode).
+    let pinned = parse_root_set(pinned)?;
+    let mode = if pinned.reserve_roots.is_empty() { RootMode::Primary } else { root_mode(previous.as_ref())? };
+    let set = apply_root_updates_in(pinned, updates, mode)?;
+    verify_revocation_under(&set, statement, signatures, state)
+}
+
+fn verify_revocation_under(set: &RootSet, statement: &[u8], signatures: &[Vec<u8>], state: &RevocationState) -> R<SuiteRevocation> {
     let r = parse_revocation(statement)?;
     if r.root_set_version != set.version {
         return fail(Exit::Chain, format!("statement is for root set {}, pinned is {}", r.root_set_version, set.version));
@@ -1649,12 +1797,25 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
                 "restore needs a newer root set than {} (the set the accepted revocation was made under)", p.root_set_version));
         }
     }
-    if !replay && previous.is_none() && r.reason == "restore" {
-        return fail(Exit::Chain, "restore without an accepted revocation: nothing to restore");
+    // Lab R8-13: with nothing accepted (a fresh install) the first statement may have any reason, a restore included:
+    // every statement lists the full set of suites revoked at its sequence, so the first one accepted is the
+    // complete current state. The floor against an old statement is the one the installer ships (runbook F).
+    // Lab R8 item 3: before a revocation of 0x0104 is accepted, the 0x0104 roots decide; afterwards the reserve roots
+    // alone (a set without a reserve keeps counting its 0x0104 roots, as before, so later statements stay cumulative).
+    // In a set with a reserve root suite, the statement that revokes 0x0104 (the activation) needs BOTH quorums.
+    let mode = if set.reserve_roots.is_empty() { RootMode::Primary } else { root_mode(previous.as_ref())? };
+    let (got, need, who) = mode_quorum(set, mode, REVOCATION_CONTEXT, statement, signatures)?;
+    if (got as u64) < need {
+        return fail(Exit::Quorum, format!("quorum: {got} of required {need} {who} signatures"));
     }
-    let got = count_quorum(&set, REVOCATION_CONTEXT, statement, signatures);
-    if (got as u64) < set.k {
-        return fail(Exit::Quorum, format!("quorum: {got} of required {} root signatures", set.k));
+    let activates = mode == RootMode::Primary && !set.reserve_roots.is_empty() && r.sig.contains(&SIG_SLHDSA256S_ED25519)
+        && !previous.as_ref().is_some_and(|p| p.sig.contains(&SIG_SLHDSA256S_ED25519));
+    if activates {
+        let rv = count_reserve_quorum(set, REVOCATION_CONTEXT, statement, signatures);
+        if (rv as u64) < set.reserve_k {
+            return fail(Exit::Quorum, format!(
+                "quorum: revoking root suite 0x0104 activates the reserve root suite and needs both quorums: {rv} of required {} reserve root (0x0102) signatures", set.reserve_k));
+        }
     }
     Ok(r)
 }
@@ -1662,25 +1823,27 @@ pub fn verify_revocation(root_set: &[u8], statement: &[u8], signatures: &[Vec<u8
 /// Lab R8-1: refuses when the accepted revocation removes the root suite or every release suite, and returns the
 /// release policy that is left (after a revocation of 0x0102: the reserve 0x0104 only). Also refuses an
 /// inconsistent state (a sequence without a statement, or a statement whose sequence differs), as `verify_revocation`.
-fn check_not_revoked(state: &RevocationState) -> R<Policy> {
+fn check_not_revoked(state: &RevocationState) -> R<(Policy, RootMode, u64)> {
     if state.sequence > 0 && state.statement.is_none() {
         return fail(Exit::Chain, "revocation state has an accepted sequence but no statement");
     }
-    let Some(st) = state.statement.as_deref() else { return Ok(release_policy()) };
+    // Lab R8-13: no "none accepted" any more. A fresh install first accepts the current signed statement (the
+    // installer ships one; a "baseline" statement may list no suites), so it cannot start on a stale empty state.
+    let Some(st) = state.statement.as_deref() else {
+        return fail(Exit::Chain, "no revocation state: accept the current signed revocation statement (verify_revocation) before verifying a release (R8-13)");
+    };
     let r = parse_revocation(st)?;
     if r.sequence != state.sequence {
         return fail(Exit::Chain, "revocation state has a statement whose sequence differs from the accepted sequence");
     }
-    if apply_revocation(&root_policy(), &r).sig.is_empty() {
-        return fail(Exit::Chain, format!(
-            "root suite 0x{:04x} is revoked (revocation sequence {}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)",
-            SIG_SLHDSA256S_ED25519, r.sequence));
-    }
+    // 0x0104 revoked: reserve mode (the caller refuses it when the root set has no reserve root suite); 0x0104 and
+    // 0x0102 both revoked: refused here.
+    let mode = root_mode(Some(&r))?;
     let release = apply_revocation(&release_policy(), &r);
     if release.sig.is_empty() {
         return fail(Exit::Chain, format!("release suites 0x0102 and reserve 0x0104 are revoked (revocation sequence {}): no release verifies", r.sequence));
     }
-    Ok(release)
+    Ok((release, mode, r.sequence))
 }
 
 /// Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed).

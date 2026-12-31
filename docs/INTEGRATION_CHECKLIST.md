@@ -23,10 +23,26 @@ Rules for all four:
 - Check a statement before you store it: `verifyRevocation` / `verify_revocation` / C ABI `uvpq_revocation_verify`.
   Never store bytes you did not verify: whoever supplies them could stop all updates.
 - The release state file does not record that a revocation was accepted (Lab R8-12). Keep the revocation state in
-  durable storage next to it, and never pass `none` once a statement was accepted.
+  durable storage next to it.
+- A fresh install needs a signed revocation state before its first update (Lab R8-13). Ship the current statement
+  and its signatures in the installer (a `baseline` statement listing no suites if nothing was ever revoked), verify
+  it on first start with `uvpq_revocation_verify` / `verifyRevocationChain`, and store it. With no state the release
+  verifier refuses every release (exit 3).
+- Verify statements against the INSTALLED root set plus the signed root-set updates you hold (Lab R8-14):
+  `verifyRevocationChain` / `verify_revocation_chain` / C ABI `uvpq_revocation_verify(root_set, root_updates, ...)`.
+  Never build a newer root set from bytes you were handed and pass it as the pinned set.
+- Pin a root set of format `uv-release-rootset/2` (with a reserve root suite, `0x0102`) in new installs, so that a
+  revocation of `0x0104` does not force a re-install (runbook section F). Nothing else changes for the product: the
+  verifier picks the roots that decide from the accepted revocation.
+- Delivery (R8 item 4): fetch the revocation feed (`uv-revocation-feed/1`, `ts/tools/revocation-feed.ts`) at start
+  and on a timer, verify it with `pullFeed` (or parse it and call `uvpq_revocation_verify` with its statement,
+  signatures and root-set updates), store the statement atomically, then apply it. On a fetch or verify error keep
+  the stored state and retry; an unreachable feed never means "no revocation". Report the poll interval you use: the
+  72-hour target needs sign + publish + poll interval + verify to stay under 72 hours.
 - Pass the accepted revocation to the release verifier: `verifyRelease({ revocation })`, Rust
-  `VerifyArgs { revocation }`, the CLIs' `--revocation <statement>|none` and the C ABI `uvpq_release_verify(...,
-  revocation, revocation_len, ...)` (NULL/0 = none accepted; non-NULL with length 0 is refused). All four require it.
+  `VerifyArgs { revocation }`, the CLIs' `--revocation <statement>` and the C ABI `uvpq_release_verify(...,
+  revocation, revocation_len, ...)`. All four require it, and all four refuse an empty state (`none`, NULL/0) with
+  exit 3 (Lab R8-13); a non-NULL pointer with length 0 is refused as exit 1.
   Revoking the release suite (0x0102) leaves the pre-installed reserve release suite (0x0104): the recovery update,
   signed by a reserve release key that the roots certify, is accepted. Revoking the root suite (0x0104) refuses every
   release, including the update that would fix it: recovery is a re-install or re-pin outside the updater (runbook

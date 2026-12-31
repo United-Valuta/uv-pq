@@ -46,7 +46,9 @@ Some guarantees hold only if your application keeps state and passes it back. In
   accepted suite revocation, and the newest accepted root set. Persist the returned state after every accepted
   statement; on an error keep the old one. After a root-set rotation, keep the revocation state and keep applying
   it; a suite comes back only through a `restore` statement signed under the newer root set (Lab R8-9). Verify a
-  statement before storing it (C ABI `uvpq_revocation_verify`). Pass it to the release verifier too (`revocation` /
+  statement before storing it (C ABI `uvpq_revocation_verify`, against the installed root set plus signed root-set
+  updates, Lab R8-14). Ship the current statement in the installer: with no stored statement the release verifier
+  refuses every release (Lab R8-13). Pass it to the release verifier too (`revocation` /
   `--revocation`, C ABI `revocation` argument).
 - **`equivocation:` is evidence:** the key signed two histories. Keep both statements and treat the key as compromised.
 - **Key rotated mid-session:** a tool-call log is checked against one signing key. Verify it in segments, one per

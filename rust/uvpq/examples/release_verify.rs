@@ -87,8 +87,8 @@ fn run(argv: Vec<String>) -> (Exit, String) {
             }
             Some(q) => return Err(format!("min-quorum must be an integer >= 1, got {q:?}")),
         };
-        // Lab R8-1: required, so a verifier cannot forget an accepted revocation. "none" = none accepted; otherwise the
-        // statement this verifier accepted earlier (after verify_revocation), as stored.
+        // Lab R8-1: required, so a verifier cannot forget an accepted revocation: the statement this verifier accepted
+        // earlier (after verify_revocation), as stored. "none" = no state, which verify_release refuses (exit 3, R8-13).
         let revocation = match req(&m, "revocation")? {
             "none" => RevocationState::default(),
             p => {

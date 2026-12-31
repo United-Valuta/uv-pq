@@ -659,12 +659,16 @@ unsafe fn accepted_revocation(p: *const u8, n: usize) -> Result<Result<uvpq::rel
     })
 }
 
-/// Verify a signed suite revocation (Lab R8-8), exactly like `verify_revocation` / TS `verifyRevocation`, against the
-/// pinned root set and the statement this verifier accepted before (`accepted`, NULL/0 = none; non-NULL with length 0
-/// is refused, R8-10). `signatures`: framed list (u32 BE length || signature)*. Returns 0 when accepted: the caller
+/// Verify a signed suite revocation (Lab R8-8), exactly like `verify_revocation_chain` / TS `verifyRevocationChain`,
+/// against the INSTALLED (pinned) root set plus `root_updates` (framed list (u32 BE length || root-set bundle)*,
+/// oldest first, may be empty; each signed by k roots of the set before it, Lab R8-14: a newer root set, which a
+/// restore needs, is reached only through signed updates, never handed in directly) and the statement this verifier
+/// accepted before (`accepted`, NULL/0 = none yet, a fresh install: the first statement may have any reason, Lab
+/// R8-13; non-NULL with length 0 is refused, R8-10). `signatures`: framed list (u32 BE length || signature)*. Returns 0 when accepted: the caller
 /// then stores `statement` as its new accepted revocation (replacing `accepted`) and passes it to
 /// `uvpq_release_verify`. Otherwise a UVPQ_RELEASE_* verdict: 1 (stored `accepted` bytes unreadable), 3 (statement
-/// malformed, wrong root-set version, un-revoke, restore rule), 6 (rollback), 7 (equivocation), 12 (quorum); or a
+/// malformed, wrong root-set version, un-revoke, restore rule, root-set update out of order), 6 (rollback),
+/// 7 (equivocation), 12 (quorum, of the statement or of a root-set update); or a
 /// negative UVPQ_ERR_* for a bad call. `out_message` (may be NULL) receives the verdict text.
 ///
 /// # Safety
@@ -672,6 +676,7 @@ unsafe fn accepted_revocation(p: *const u8, n: usize) -> Result<Result<uvpq::rel
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn uvpq_revocation_verify(
     root_set: *const u8, root_set_len: usize,
+    root_updates: *const u8, root_updates_len: usize,
     statement: *const u8, statement_len: usize,
     signatures: *const u8, signatures_len: usize,
     accepted: *const u8, accepted_len: usize,
@@ -688,8 +693,9 @@ pub unsafe extern "C" fn uvpq_revocation_verify(
             }
         };
         let sigs: Vec<Vec<u8>> = framed(unsafe { input(signatures, signatures_len) }?)?.into_iter().map(<[u8]>::to_vec).collect();
+        let updates = framed(unsafe { input(root_updates, root_updates_len) }?)?;
         let st = unsafe { input(statement, statement_len) }?;
-        let (code, msg) = match uvpq::release::verify_revocation(unsafe { input(root_set, root_set_len) }?, st, &sigs, &state) {
+        let (code, msg) = match uvpq::release::verify_revocation_chain(unsafe { input(root_set, root_set_len) }?, &updates, st, &sigs, &state) {
             Ok(r) => (0, format!("accepted: revocation sequence {} for root set {} (reason {})", r.sequence, r.root_set_version, r.reason)),
             Err(e) => (e.exit.code(), e.message),
         };
@@ -706,8 +712,10 @@ pub unsafe extern "C" fn uvpq_revocation_verify(
 /// `root_updates`: framed list (u32 BE length || bundle)*, oldest first; may be empty.
 /// `max_age_days` < 0: no age limit (NaN is refused as exit 1). `now_ms` <= 0: system clock (wasm: pass it).
 /// `revocation` (Lab R8-1): the accepted suite-revocation statement as stored (accepted by `uvpq_revocation_verify`),
-/// or NULL/0 for none accepted (non-NULL with length 0 is refused as exit 1, Lab R8-10); a
-/// revocation of 0x0104 or 0x0102 refuses every release (exit 3), bytes that are not a canonical statement exit 1.
+/// required: NULL/0 (none accepted) refuses every release with exit 3 (Lab R8-13; a fresh install first accepts the
+/// current signed statement, a "baseline" before any revocation); non-NULL with length 0 is refused as exit 1 (Lab
+/// R8-10); a revocation of 0x0104 refuses every release (exit 3), of 0x0102 leaves the reserve 0x0104; bytes that are
+/// not a canonical statement exit 1.
 /// `out_message` (may be NULL) receives the human-readable verdict as UTF-8; free with `uvpq_buf_free`.
 ///
 /// # Safety

@@ -52,8 +52,10 @@ async function release1(opts: { dir?: string; sequence?: number; product?: strin
   return { dir, m, manifest, signature: signManifest(release, manifest) };
 }
 const NOW = Date.parse('2027-01-02T00:00:00.000Z');
+// Lab R8-13: every verifier holds a signed revocation state; before any revocation a "baseline" listing no suites.
+const BASELINE = encodeRevocation({ rootSetVersion: 1, sequence: 1, issuedAtMs: 1_800_000_000_000, reason: 'baseline', kem: [], sig: [], aead: [] });
 function args(r: { dir: string; manifest: Buffer; signature: Buffer }, statePath: string, over: Partial<VerifyArgs> = {}): VerifyArgs {
-  return { rootSet: set1, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, revocation: { sequence: 0 }, ...over };
+  return { rootSet: set1, cert, manifest: r.manifest, signature: r.signature, dir: r.dir, statePath, product: 'uv-browser', channel: 'stable', nowMs: NOW, revocation: { sequence: 1, statement: BASELINE }, ...over };
 }
 
 test('Lab R8-1: an accepted suite revocation is honoured; revoking the release or root suite refuses every release', async () => {
@@ -389,8 +391,11 @@ test('CLI: keygen, rootset, certify + co-sign + merge (2 of 3), sign, verify exi
     '--cert', join(d, certFile), '--product', 'uv-cli', '--version', '2.0.0', '--channel', 'stable', '--sequence', '3', '--dir', dir, '--out', join(d, out));
   assert.equal(sign('by1.uvpqrk', 'one.json').status, Exit.QUORUM, 'sign refuses a statement without quorum');
   ok(sign('release-key.uvpqrk', 'release.json'));
-  const verify = (certFile: string, ...extra: string[]) => run('verify', '--roots', join(d, 'roots.json'), '--cert', join(d, certFile),
-    '--manifest', join(d, 'release.json'), '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', '--revocation', 'none', ...extra);
+  writeFileSync(join(d, 'baseline.json'), BASELINE); // Lab R8-13: the stored signed revocation state
+  const verifyRev = (rev: string, certFile: string, ...extra: string[]) => run('verify', '--roots', join(d, 'roots.json'), '--cert', join(d, certFile),
+    '--manifest', join(d, 'release.json'), '--dir', dir, '--state', join(d, 'state.json'), '--product', 'uv-cli', '--channel', 'stable', '--revocation', rev, ...extra);
+  const verify = (certFile: string, ...extra: string[]) => verifyRev(join(d, 'baseline.json'), certFile, ...extra);
+  assert.equal(verifyRev('none', 'release-key.uvpqrk').status, Exit.CHAIN, 'R8-13: no revocation state refuses');
   assert.equal(verify('by1.uvpqrk').status, Exit.QUORUM);
   let v = verify('release-key.uvpqrk');
   assert.equal(v.status, Exit.OK, v.stderr);

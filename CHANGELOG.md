@@ -4,6 +4,25 @@
 Release candidate; tag and publication only after the maintainers' release approval. Preview, not yet independently audited. UV-PQ objects, envelopes, signatures and all existing vectors are
 unchanged; everything below is additive except the breaking API changes marked below.
 - **Internal red-team follow-ups (2026-12-30; LAB, internal red team, no audit).**
+  - Suite revocation, fresh installs (Lab R8-13, 2026-12-31, **breaking**): release verification (TS
+    `verifyRelease`, Rust `verify_release`, both CLIs, C ABI `uvpq_release_verify`) refuses an empty revocation state
+    with exit 3; products ship the current signed statement in the installer. New reason `baseline` (a signed state
+    that may list no suites, cumulative). A first statement may now be a `restore` (it lists the suites still
+    revoked), so an install made after a restore learns the current state.
+  - Suite revocation, root sets (Lab R8-14, 2026-12-31, **breaking C ABI**): `uvpq_revocation_verify` gains
+    `root_updates` after `root_set` and verifies against the installed set plus signed root-set updates (new Rust
+    `verify_revocation_chain`, TS `verifyRevocationChain`); a forged newer root set is refused (exit 12).
+    Revocation vectors: 37 cases (was 33), with `rootSet2Update`, `forgedRootSet2`, `forgedUpdate`.
+  - Reserve root suite (Lab R8 item 3, 2026-12-31): root-set format `uv-release-rootset/2` with `reserveK` and
+    `reserveRoots` (`0x0102`, ML-DSA-87 + Ed25519; format /1 bytes unchanged). Reserve roots count only together with
+    the `0x0104` quorum in the revocation of `0x0104` (activation), and alone once it is accepted (release keys,
+    root-set updates, later revocations). Rust `RESERVE_ROOT_SUITE`, `RootMode`, `root_mode`, `encode_root_set_reserve`;
+    TS `RESERVE_ROOT_SUITE`, `rootMode`, `modeQuorum`, keygen `--role reserve-root`, rootset `--reserve-k/--reserve-root`.
+    Revocation vectors: 45 cases (`rootSetReserve`, `pinned: 3`).
+  - Suite revocation delivery (Lab R8 item 4, 2026-12-31): revocation feed `uv-revocation-feed/1`
+    (`ts/tools/revocation-feed.ts`: `encodeFeed`, `parseFeed`, `pullFeed`, `pack` / `pull` CLI; the feed is
+    verified against the installed root set and stored state, never trusted) and a LAB end-to-end measurement with
+    simulated products (`ts/tools/revocation-e2e.ts`).
   - Key rotation anti-rollback (Lab R4-1): new sequenced rotation statement (kind `0x31`, SPEC §7.2a) with an
     authority-signed sequence per key line, and an ordered check against a stored state that refuses rollback,
     equivocation, a chain break, a retired key coming back and any legacy `0x30` statement (downgrade). Kind `0x30`

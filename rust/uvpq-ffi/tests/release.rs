@@ -50,6 +50,11 @@ fn release_verify_through_the_abi() {
     let state = base.join("state.json").to_str().unwrap().to_string();
     let now = iso_ms("2027-01-02T00:00:00.000Z").unwrap();
 
+    // Lab R8-13: the verifier's signed revocation state; before any revocation a "baseline" listing no suites.
+    let baseline = encode_revocation(&SuiteRevocation {
+        root_set_version: 1, sequence: 1, issued_at_ms: 1_800_000_000_000, reason: "baseline".into(), kem: vec![], sig: vec![], aead: vec![],
+    })
+    .unwrap();
     let call = |updates: &[u8], cert: &[u8], product: &str, max_age: f64, msg: *mut UvpqBuf| unsafe {
         uvpq_release_verify(
             set.as_ptr(), set.len(),
@@ -61,7 +66,7 @@ fn release_verify_through_the_abi() {
             state.as_ptr(), state.len(),
             product.as_ptr(), product.len(),
             "stable".as_ptr(), 6,
-            std::ptr::null(), 0,
+            baseline.as_ptr(), baseline.len(),
             max_age, now, msg,
         )
     };
@@ -93,6 +98,16 @@ fn release_verify_through_the_abi() {
         )
     };
     assert_eq!(r, UVPQ_ERR_NULL, "NULL revocation with a non-zero length");
+    // Lab R8-13: no revocation state (NULL/0) refuses the release (exit 3), state file untouched.
+    let mut m = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
+    let r = unsafe {
+        uvpq_release_verify(
+            set.as_ptr(), set.len(), std::ptr::null(), 0, cert.as_ptr(), cert.len(), manifest.as_ptr(), manifest.len(), sig.as_ptr(), sig.len(),
+            dir_s.as_ptr(), dir_s.len(), state.as_ptr(), state.len(), b"uv-cli".as_ptr(), 6, b"stable".as_ptr(), 6, std::ptr::null(), 0, -1.0, now, &mut m as *mut UvpqBuf,
+        )
+    };
+    assert_eq!(r, 3, "no revocation state");
+    assert!(String::from_utf8(take(m)).unwrap().contains("no revocation state"));
     let mut msg = UvpqBuf { ptr: std::ptr::null_mut(), len: 0 };
     assert_eq!(call(&[], &cert, "uv-cli", -1.0, &mut msg as *mut UvpqBuf), UVPQ_RELEASE_OK_CODE);
     assert_eq!(String::from_utf8(take(msg)).unwrap(), "OK uv-cli/stable 2.0.0 sequence 3, 1 file(s)");

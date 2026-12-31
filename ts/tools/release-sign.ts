@@ -13,11 +13,13 @@
 //   manifest       canonical JSON (fixed key order, no whitespace) listing every file with size,
 //                  SHA-256 and SHA3-512, and a monotonic `sequence` per product and channel.
 // A k = 1, n = 1 root set still works (LAB only).
+// Reserve root suite (format uv-release-rootset/2, Lab R8 item 3): reserveK of reserveRoots (0x0102 ML-DSA-87 +
+// Ed25519) count only with the 0x0104 quorum in the revocation of 0x0104, and alone once it is accepted.
 //
 // Commands (secret keys are only ever written protected with Argon2id, never inside a git work tree):
-//   keygen  --role root|release|reserve --out <prefix> (--passphrase-file F | --passphrase-env NAME)
+//   keygen  --role root|release|reserve|reserve-root --out <prefix> (--passphrase-file F | --passphrase-env NAME)
 //        writes <prefix>.pk (public key) and <prefix>.uvpqkey (protectSecretKey, Argon2id)
-//   rootset --version V --k K --root a.pk --root b.pk [--root ...] --out roots.json
+//   rootset --version V --k K --root a.pk --root b.pk [--root ...] [--reserve-k KR --reserve-root r.pk ...] --out roots.json
 //        writes a canonical root set (pin version 1 in every verifier)
 //   rootset-update --set roots-v2.json --out roots-v2.uvpqrs
 //        wraps a new root set for co-signing by the CURRENT set's roots (then `certify --in`, `merge`)
@@ -78,6 +80,17 @@ export const RELEASE_SUITE = uv.SigSuite.MLDSA87_ED25519;
 export const RESERVE_RELEASE_SUITE = uv.SigSuite.SLHDSA256S_ED25519;
 const KEYFILE_POLICY: Policy = { kem: [], aead: [uv.AeadSuite.AES256GCM], sig: [RELEASE_SUITE, ROOT_SUITE] };
 const ROOT_POLICY: Policy = { kem: [], aead: [], sig: [ROOT_SUITE] };
+/**
+ * Reserve ROOT suite (Lab R8 item 3, maintainers' decision relayed 2026-12-31): ML-DSA-87 + Ed25519, a lattice family
+ * next to the hash-based root suite 0x0104, pre-installed in root sets of format /2; keys offline, held apart from the
+ * 0x0104 roots. Its roots count only together with the 0x0104 quorum in the statement that revokes 0x0104 (the
+ * activation), and alone once a revocation of 0x0104 has been accepted. Same as Rust RESERVE_ROOT_SUITE.
+ */
+export const RESERVE_ROOT_SUITE = uv.SigSuite.MLDSA87_ED25519;
+const RESERVE_ROOT_POLICY: Policy = { kem: [], aead: [], sig: [RESERVE_ROOT_SUITE] };
+const ANY_ROOT_POLICY: Policy = { kem: [], aead: [], sig: [ROOT_SUITE, RESERVE_ROOT_SUITE] };
+/** Which roots decide: the 0x0104 roots, or, after an accepted revocation of 0x0104, the reserve roots. */
+export type RootMode = 'primary' | 'reserve';
 const RELEASE_POLICY: Policy = { kem: [], aead: [], sig: [RELEASE_SUITE, RESERVE_RELEASE_SUITE] };
 const isReleaseSuite = (suite: number) => suite === RELEASE_SUITE || suite === RESERVE_RELEASE_SUITE;
 const MAX_MANIFEST = 16 * 1024 * 1024;
@@ -242,8 +255,11 @@ export async function buildManifest(args: { product: string; version: string; ch
 // ---- root set ------------------------------------------------------------------------------
 
 export const ROOTSET_FORMAT = 'uv-release-rootset/1';
+export const ROOTSET_FORMAT_RESERVE = 'uv-release-rootset/2';
 const ROOTSET_KEYS = ['format', 'version', 'k', 'roots'];
-export interface RootSet { version: number; k: number; roots: PublicKey[] }
+const ROOTSET_KEYS_RESERVE = ['format', 'version', 'k', 'roots', 'reserveK', 'reserveRoots'];
+/** reserve (format /2): the reserve root suite, 0x0102 keys and their own k. */
+export interface RootSet { version: number; k: number; roots: PublicKey[]; reserve?: { k: number; roots: PublicKey[] } }
 
 /** Canonical root set: roots as hex of their encoded public keys, sorted ascending, distinct; 1 <= k <= n <= 16. */
 export function encodeRootSet(s: RootSet): Buffer {
@@ -255,13 +271,24 @@ export function encodeRootSet(s: RootSet): Buffer {
     return hex(uv.encodePublicKey(r));
   }).sort();
   for (let i = 1; i < hexes.length; i++) if (hexes[i] === hexes[i - 1]) fail(Exit.CHAIN, 'duplicate root in root set');
-  return Buffer.from(JSON.stringify({ format: ROOTSET_FORMAT, version: s.version, k: s.k, roots: hexes }), 'utf8');
+  if (s.reserve === undefined) return Buffer.from(JSON.stringify({ format: ROOTSET_FORMAT, version: s.version, k: s.k, roots: hexes }), 'utf8');
+  const r = s.reserve;
+  if (!Array.isArray(r.roots) || r.roots.length < 1 || r.roots.length > MAX_ROOTS) fail(Exit.CHAIN, `reserve root suite needs 1..${MAX_ROOTS} roots`);
+  if (!Number.isSafeInteger(r.k) || r.k < 1 || r.k > r.roots.length) fail(Exit.CHAIN, 'root set reserveK must be 1..n');
+  const rhexes = r.roots.map((x) => {
+    if (x.kind !== uv.Kind.SigPublicKey || x.suite !== RESERVE_ROOT_SUITE) fail(Exit.CHAIN, 'every reserve root must be a 0x0102 signature key');
+    if (s.roots.some((p) => p.kid.equals(x.kid))) fail(Exit.CHAIN, 'a reserve root is also a 0x0104 root');
+    return hex(uv.encodePublicKey(x));
+  }).sort();
+  for (let i = 1; i < rhexes.length; i++) if (rhexes[i] === rhexes[i - 1]) fail(Exit.CHAIN, 'duplicate reserve root in root set');
+  return Buffer.from(JSON.stringify({ format: ROOTSET_FORMAT_RESERVE, version: s.version, k: s.k, roots: hexes, reserveK: r.k, reserveRoots: rhexes }), 'utf8');
 }
 
 /** Strict parse of a pinned root set or of the new set inside an update. Any defect: exit 3. */
 export function parseRootSet(bytes: Uint8Array): RootSet {
-  const v = strictObject(bytes, ROOTSET_KEYS, Exit.CHAIN, 'root set', MAX_FIELD);
-  if (v.format !== ROOTSET_FORMAT) fail(Exit.CHAIN, 'root set format');
+  const withReserve = Buffer.from(bytes).subarray(0, 64).toString('latin1').startsWith(`{"format":"${ROOTSET_FORMAT_RESERVE}"`);
+  const v = strictObject(bytes, withReserve ? ROOTSET_KEYS_RESERVE : ROOTSET_KEYS, Exit.CHAIN, 'root set', MAX_FIELD);
+  if (v.format !== (withReserve ? ROOTSET_FORMAT_RESERVE : ROOTSET_FORMAT)) fail(Exit.CHAIN, 'root set format');
   if (!Array.isArray(v.roots) || v.roots.length < 1 || v.roots.length > MAX_ROOTS) fail(Exit.CHAIN, `root set needs 1..${MAX_ROOTS} roots`);
   const roots = (v.roots as unknown[]).map((h) => {
     if (typeof h !== 'string' || !HEX_RE.test(h)) return fail(Exit.CHAIN, 'root is not lowercase hex');
@@ -272,6 +299,18 @@ export function parseRootSet(bytes: Uint8Array): RootSet {
     }
   });
   const s: RootSet = { version: v.version as number, k: v.k as number, roots };
+  if (withReserve) {
+    if (!Array.isArray(v.reserveRoots) || v.reserveRoots.length < 1 || v.reserveRoots.length > MAX_ROOTS) fail(Exit.CHAIN, `reserve root suite needs 1..${MAX_ROOTS} roots`);
+    const rroots = (v.reserveRoots as unknown[]).map((h) => {
+      if (typeof h !== 'string' || !HEX_RE.test(h)) return fail(Exit.CHAIN, 'reserve root is not lowercase hex');
+      try {
+        return uv.decodePublicKey(Buffer.from(h, 'hex'), uv.Kind.SigPublicKey, RESERVE_ROOT_POLICY);
+      } catch (e) {
+        return fail(Exit.CHAIN, `reserve root cannot be decoded as a 0x0102 key: ${(e as Error).message}`);
+      }
+    });
+    s.reserve = { k: v.reserveK as number, roots: rroots };
+  }
   if (!encodeRootSet(s).equals(Buffer.from(bytes))) fail(Exit.CHAIN, 'root set is not canonical');
   return s;
 }
@@ -381,12 +420,39 @@ const contextOf = (t: BundleTypeId) => (t === BundleType.ReleaseKey ? KEY_CONTEX
  * parse, names an unknown root, repeats an already counted root, or has another context does not count.
  */
 export function countQuorum(set: RootSet, context: string, statement: Uint8Array, signatures: Uint8Array[]): number {
+  return countIn(set.roots, ROOT_POLICY, context, statement, signatures);
+}
+
+/** As countQuorum, over the reserve roots (0x0102); 0 for a set without a reserve root suite. */
+export function countReserveQuorum(set: RootSet, context: string, statement: Uint8Array, signatures: Uint8Array[]): number {
+  return set.reserve ? countIn(set.reserve.roots, RESERVE_ROOT_POLICY, context, statement, signatures) : 0;
+}
+
+/** The mode an accepted revocation puts a verifier in; both root suites revoked is refused. Same as Rust root_mode. */
+export function rootMode(accepted: { sequence: number; sig: number[] } | undefined): RootMode {
+  if (!accepted || !accepted.sig.includes(ROOT_SUITE)) return 'primary';
+  if (accepted.sig.includes(RESERVE_ROOT_SUITE)) {
+    fail(Exit.CHAIN, `root suite 0x0104 and reserve root suite 0x0102 are both revoked (revocation sequence ${accepted.sequence}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)`);
+  }
+  return 'reserve';
+}
+
+/** [valid distinct signers, required, who] for the roots that decide in `mode`. Same as Rust mode_quorum. */
+export function modeQuorum(set: RootSet, mode: RootMode, context: string, statement: Uint8Array, signatures: Uint8Array[]): [number, number, string] {
+  if (mode === 'primary') return [countQuorum(set, context, statement, signatures), set.k, 'roots'];
+  if (!set.reserve) {
+    return fail(Exit.CHAIN, `root suite 0x0104 is revoked and root set ${set.version} has no reserve root suite: nothing can sign; recovery is a re-install or re-pin outside the updater (runbook section F)`);
+  }
+  return [countReserveQuorum(set, context, statement, signatures), set.reserve.k, 'reserve roots (0x0102)'];
+}
+
+function countIn(roots: PublicKey[], policy: Policy, context: string, statement: Uint8Array, signatures: Uint8Array[]): number {
   const counted = new Set<string>();
   for (const s of signatures) {
     let kid: string;
     let suite: number;
     try {
-      const p = uv.parseSignature(s, ROOT_POLICY);
+      const p = uv.parseSignature(s, policy);
       kid = p.kid.toString('hex');
       suite = p.suite;
     } catch {
@@ -394,11 +460,11 @@ export function countQuorum(set: RootSet, context: string, statement: Uint8Array
     }
     if (counted.has(kid)) continue;
     // Matched by kid AND suite (Lab R5-2, same rule as verifyQuorum and Rust count_quorum).
-    const root = set.roots.find((r) => r.kid.toString('hex') === kid && r.suite === suite);
+    const root = roots.find((r) => r.kid.toString('hex') === kid && r.suite === suite);
     if (!root) continue;
     let ok = false;
     try {
-      ok = uv.verify(root, context, statement, s, ROOT_POLICY);
+      ok = uv.verify(root, context, statement, s, policy);
     } catch {
       ok = false;
     }
@@ -408,28 +474,28 @@ export function countQuorum(set: RootSet, context: string, statement: Uint8Array
 }
 
 /** Applies root-set updates in order; each needs k distinct roots of the current set and version + 1. */
-export function applyRootUpdates(pinned: RootSet, updates: Uint8Array[]): RootSet {
+export function applyRootUpdates(pinned: RootSet, updates: Uint8Array[], mode: RootMode = 'primary'): RootSet {
   if (updates.length > MAX_UPDATES) fail(Exit.CHAIN, 'too many root-set updates');
   let cur = pinned;
   for (const u of updates) {
     const b = parseBundle(u, BundleType.RootSet);
     const next = parseRootSet(b.statement);
     if (next.version !== cur.version + 1) fail(Exit.CHAIN, `root-set update to version ${next.version} does not follow version ${cur.version}`);
-    const n = countQuorum(cur, ROOTSET_CONTEXT, b.statement, b.signatures);
-    if (n < cur.k) fail(Exit.QUORUM, `root quorum not met for root set ${next.version}: ${n} of ${cur.k} required roots of set ${cur.version}`);
+    const [n, need, who] = modeQuorum(cur, mode, ROOTSET_CONTEXT, b.statement, b.signatures);
+    if (n < need) fail(Exit.QUORUM, `root quorum not met for root set ${next.version}: ${n} of ${need} required ${who} of set ${cur.version}`);
     cur = next;
   }
   return cur;
 }
 
 /** Verifies a release-key statement against the effective root set and returns the certified key. */
-export function verifyChain(set: RootSet, cert: Uint8Array, releasePolicy: Policy = RELEASE_POLICY): { releaseKey: PublicKey; issuedAtMs: bigint } {
+export function verifyChain(set: RootSet, cert: Uint8Array, releasePolicy: Policy = RELEASE_POLICY, mode: RootMode = 'primary'): { releaseKey: PublicKey; issuedAtMs: bigint } {
   const b = parseBundle(cert, BundleType.ReleaseKey);
   const st = parseKeyStatement(b.statement);
   if (!releasePolicy.sig.includes(st.releaseKey.suite)) {
     fail(Exit.CHAIN, `release key suite 0x${st.releaseKey.suite.toString(16).padStart(4, '0')} is revoked; certify a release key in a suite that is not revoked (reserve 0x0104)`);
   }
-  if (set.roots.some((r) => r.kid.equals(st.releaseKey.kid))) fail(Exit.CHAIN, 'a root key cannot be the release key');
+  if ([...set.roots, ...(set.reserve?.roots ?? [])].some((r) => r.kid.equals(st.releaseKey.kid))) fail(Exit.CHAIN, 'a root key cannot be the release key');
   let pop = false;
   try {
     pop = uv.verify(st.releaseKey, POP_CONTEXT, b.statement, b.pop, releasePolicy);
@@ -437,15 +503,15 @@ export function verifyChain(set: RootSet, cert: Uint8Array, releasePolicy: Polic
     pop = false;
   }
   if (!pop) fail(Exit.CHAIN, 'release key has no valid proof of possession');
-  const n = countQuorum(set, KEY_CONTEXT, b.statement, b.signatures);
-  if (n < set.k) fail(Exit.QUORUM, `root quorum not met: ${n} of ${set.k} required roots of set ${set.version} signed the release key`);
+  const [n, need, who] = modeQuorum(set, mode, KEY_CONTEXT, b.statement, b.signatures);
+  if (n < need) fail(Exit.QUORUM, `root quorum not met: ${n} of ${need} required ${who} of set ${set.version} signed the release key`);
   return { releaseKey: st.releaseKey, issuedAtMs: BigInt(st.issuedAtMs) };
 }
 
 // ---- creating statements (offline) ---------------------------------------------------------
 
-export function generateRole(role: 'root' | 'release' | 'reserve'): SecretKey {
-  return uv.generateSigKey(role === 'root' ? ROOT_SUITE : role === 'reserve' ? RESERVE_RELEASE_SUITE : RELEASE_SUITE);
+export function generateRole(role: 'root' | 'release' | 'reserve' | 'reserve-root'): SecretKey {
+  return uv.generateSigKey(role === 'root' ? ROOT_SUITE : role === 'reserve' ? RESERVE_RELEASE_SUITE : role === 'reserve-root' ? RESERVE_ROOT_SUITE : RELEASE_SUITE);
 }
 
 /** Release-key holder: statement + proof of possession, no root signature yet. */
@@ -465,7 +531,7 @@ export function requestRootSetUpdate(newSet: Uint8Array): Buffer {
 
 /** One root adds its signature (same statement bytes, fixed context). Refuses a second signature by the same root. */
 export function cosign(bundle: Uint8Array, root: SecretKey): Buffer {
-  if (root.suite !== ROOT_SUITE) fail(Exit.USAGE, 'root key must be suite 0x0104');
+  if (root.suite !== ROOT_SUITE && root.suite !== RESERVE_ROOT_SUITE) fail(Exit.USAGE, 'root key must be suite 0x0104 (or a reserve root, 0x0102)');
   const b = parseBundle(bundle, bundleType(bundle));
   if (b.type === BundleType.ReleaseKey) {
     const st = parseKeyStatement(b.statement);
@@ -474,7 +540,7 @@ export function cosign(bundle: Uint8Array, root: SecretKey): Buffer {
     parseRootSet(b.statement);
   }
   for (const s of b.signatures) {
-    if (uv.parseSignature(s, ROOT_POLICY).kid.equals(root.publicKey.kid)) fail(Exit.USAGE, 'this root already signed this statement');
+    if (uv.parseSignature(s, ANY_ROOT_POLICY).kid.equals(root.publicKey.kid)) fail(Exit.USAGE, 'this root already signed this statement');
   }
   const sig = uv.sign(root, contextOf(b.type), b.statement);
   return encodeBundle({ ...b, signatures: [...b.signatures, sig] });
@@ -490,7 +556,7 @@ export function mergeBundles(bundles: Uint8Array[]): Buffer {
   for (const p of parsed) {
     if (!p.statement.equals(first.statement) || !p.pop.equals(first.pop)) fail(Exit.USAGE, 'bundles are not copies of the same statement');
     for (const s of p.signatures) {
-      const kid = uv.parseSignature(s, ROOT_POLICY).kid.toString('hex');
+      const kid = uv.parseSignature(s, ANY_ROOT_POLICY).kid.toString('hex');
       if (!byKid.has(kid)) byKid.set(kid, s);
     }
   }
@@ -591,9 +657,10 @@ export interface VerifyArgs {
   nowMs?: number;
   /**
    * The verifier's accepted suite revocation (Lab R8-1): the state stored after `verifyRevocation` succeeded;
-   * `{ sequence: 0 }` = none accepted. Required (also checked at run time), so a caller cannot forget it. Revoked
-   * suites are removed from the root and release policies first; each holds one suite, so revoking it refuses every
-   * release (fail closed) until a software update adds another suite. The stored statement is the verifier's own
+   * required (also checked at run time), so a caller cannot forget it. An empty state ({ sequence: 0 }, no statement)
+   * is refused (Lab R8-13): a fresh install first accepts the current signed statement ("baseline" before any
+   * revocation). Revoked suites are removed from the root and release policies first (after 0x0102: the reserve
+   * 0x0104; after 0x0104: nothing verifies). The stored statement is the verifier's own
    * state (like statePath): parsed and checked for consistency here, not re-verified.
    */
   revocation: RevocationState;
@@ -610,10 +677,15 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
     if (a.maxAgeDays !== undefined && !(Number.isFinite(a.maxAgeDays) && a.maxAgeDays >= 0)) fail(Exit.USAGE, 'max-age-days must be a number >= 0');
     const minQuorum = a.minQuorum ?? 1;
     if (!Number.isSafeInteger(minQuorum) || minQuorum < 1) fail(Exit.USAGE, 'min-quorum must be an integer >= 1');
-    const releasePolicy = checkNotRevoked(a.revocation);
-    const set = applyRootUpdates(parseRootSet(a.rootSet), a.rootUpdates ?? []);
-    if (set.k < minQuorum) fail(Exit.QUORUM, `root set ${set.version} needs only ${set.k} of ${set.roots.length} roots; this verifier requires at least ${minQuorum}`);
-    const { releaseKey, issuedAtMs } = verifyChain(set, a.cert, releasePolicy);
+    const { releasePolicy, mode, sequence: revSeq } = checkNotRevoked(a.revocation);
+    const pinned = parseRootSet(a.rootSet);
+    if (mode === 'reserve' && !pinned.reserve) {
+      fail(Exit.CHAIN, `root suite 0x${ROOT_SUITE.toString(16).padStart(4, '0')} is revoked (revocation sequence ${revSeq}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)`);
+    }
+    const set = applyRootUpdates(pinned, a.rootUpdates ?? [], mode);
+    const [k, nRoots] = mode === 'reserve' ? [set.reserve!.k, set.reserve!.roots.length] : [set.k, set.roots.length];
+    if (k < minQuorum) fail(Exit.QUORUM, `root set ${set.version} needs only ${k} of ${nRoots} roots; this verifier requires at least ${minQuorum}`);
+    const { releaseKey, issuedAtMs } = verifyChain(set, a.cert, releasePolicy, mode);
     let ok = false;
     try {
       ok = uv.verify(releaseKey, MANIFEST_CONTEXT, a.manifest, a.signature, releasePolicy);
@@ -678,8 +750,8 @@ export async function verifyRelease(a: VerifyArgs): Promise<VerifyResult> {
 
 /** Lab R8-1: refuses when the accepted revocation removes the root or the release suite; same rules as Rust. */
 /** Returns the release policy left after the accepted revocation (Lab R8: the reserve suite stays usable). */
-function checkNotRevoked(state: RevocationState | undefined): Policy {
-  if (state === undefined || state === null || typeof state !== 'object') fail(Exit.USAGE, 'revocation state is required ({ sequence: 0 } when none was accepted)');
+function checkNotRevoked(state: RevocationState | undefined): { releasePolicy: Policy; mode: RootMode; sequence: number } {
+  if (state === undefined || state === null || typeof state !== 'object') fail(Exit.USAGE, 'revocation state is required (the signed statement this verifier accepted; R8-13)');
   // Lab R8-11: {}, { sequence: NaN }, [] and other malformed states are refused, not read as "none accepted".
   try {
     checkRevocationState(state);
@@ -688,7 +760,9 @@ function checkNotRevoked(state: RevocationState | undefined): Policy {
     // A sequence without a statement is an inconsistent state (CHAIN, as in Rust); a wrong shape is a usage error.
     return fail(m.startsWith('state has an accepted sequence') ? Exit.CHAIN : Exit.USAGE, `revocation ${m}`);
   }
-  if (!state.statement) return RELEASE_POLICY;
+  // Lab R8-13: no "none accepted": a fresh install first accepts the current signed statement (a "baseline" before
+  // any revocation; the installer ships one), so it cannot start on a stale empty state.
+  if (!state.statement) return fail(Exit.CHAIN, 'no revocation state: accept the current signed revocation statement (verifyRevocation) before verifying a release (R8-13)');
   let r;
   try {
     r = parseRevocation(state.statement);
@@ -696,12 +770,11 @@ function checkNotRevoked(state: RevocationState | undefined): Policy {
     return fail(Exit.CHAIN, `revocation: ${(e as Error).message}`);
   }
   if (r.sequence !== state.sequence) fail(Exit.CHAIN, 'revocation state has a statement whose sequence differs from the accepted sequence');
-  if (applyRevocation(ROOT_POLICY, r).sig.length === 0) {
-    fail(Exit.CHAIN, `root suite 0x${ROOT_SUITE.toString(16).padStart(4, '0')} is revoked (revocation sequence ${r.sequence}): no release verifies; recovery is a re-install or re-pin outside the updater (runbook section F)`);
-  }
+  // 0x0104 revoked: reserve mode (verifyRelease refuses it when the root set has no reserve root suite).
+  const mode = rootMode(r);
   const releasePolicy = applyRevocation(RELEASE_POLICY, r);
   if (releasePolicy.sig.length === 0) fail(Exit.CHAIN, `release suites 0x0102 and reserve 0x0104 are revoked (revocation sequence ${r.sequence}): no release verifies`);
-  return releasePolicy;
+  return { releasePolicy, mode, sequence: r.sequence };
 }
 
 // ---- command line --------------------------------------------------------------------------
@@ -757,11 +830,11 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case 'keygen': {
       const role = req(m, 'role');
-      if (role !== 'root' && role !== 'release' && role !== 'reserve') fail(Exit.USAGE, '--role root|release|reserve');
+      if (role !== 'root' && role !== 'release' && role !== 'reserve' && role !== 'reserve-root') fail(Exit.USAGE, '--role root|release|reserve|reserve-root');
       const out = req(m, 'out');
       refuseInsideGitWorkTree(`${out}.uvpqkey`);
       const pass = passphrase(m);
-      const sk = generateRole(role as 'root' | 'release' | 'reserve');
+      const sk = generateRole(role as 'root' | 'release' | 'reserve' | 'reserve-root');
       writeFileSync(`${out}.uvpqkey`, uv.protectSecretKey(sk, { passphrase: pass }, `uv-release/${role}`), { flag: 'wx', mode: 0o600 });
       writeFileSync(`${out}.pk`, uv.encodePublicKey(sk.publicKey), { flag: 'wx' });
       console.log(`${role} suite 0x${sk.suite.toString(16).padStart(4, '0')} kid ${sk.publicKey.kid.toString('hex')}`);
@@ -769,7 +842,9 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'rootset': {
       const roots = all(m, 'root').map((p) => loadPublic(p, ROOT_POLICY));
-      const set = encodeRootSet({ version: Number(req(m, 'version')), k: Number(req(m, 'k')), roots });
+      const reserveRoots = all(m, 'reserve-root').map((p) => loadPublic(p, RESERVE_ROOT_POLICY));
+      const set = encodeRootSet({ version: Number(req(m, 'version')), k: Number(req(m, 'k')), roots,
+        ...(reserveRoots.length ? { reserve: { k: Number(req(m, 'reserve-k')), roots: reserveRoots } } : {}) });
       writeFileSync(req(m, 'out'), set, { flag: 'wx' });
       const s = parseRootSet(set);
       console.log(`root set version ${s.version}: ${s.k} of ${s.roots.length} (${s.roots.map((r) => r.kid.toString('hex')).join(', ')})`);
@@ -828,7 +903,8 @@ async function main(argv: string[]): Promise<number> {
       const manifestPath = req(m, 'manifest');
       const maxAge = opt(m, 'max-age-days');
       const minQ = opt(m, 'min-quorum');
-      // Lab R8-1: required; "none" = none accepted, otherwise the statement this verifier accepted earlier, as stored
+      // Lab R8-1: required; the statement this verifier accepted earlier, as stored. "none" = none accepted, which
+      // verify refuses (CHAIN, Lab R8-13); kept so the refusal is explicit rather than a usage error.
       const revArg = req(m, 'revocation');
       let revocation: RevocationState = { sequence: 0 };
       if (revArg !== 'none') {

@@ -56,6 +56,13 @@ fn quorum_chain_files_and_state() {
         states.join(format!("s{n}.json"))
     };
 
+    // Lab R8-13: a verifier holds a signed revocation state before it verifies anything; before any revocation that
+    // is a "baseline" statement listing no suites (the installer ships the current one).
+    let baseline_bytes = encode_revocation(&SuiteRevocation {
+        root_set_version: 1, sequence: 1, issued_at_ms: 1_800_000_000_000, reason: "baseline".into(), kem: vec![], sig: vec![], aead: vec![],
+    })
+    .unwrap();
+    let baseline = RevocationState { sequence: 1, statement: Some(baseline_bytes) };
     let run = |set: &[u8], updates: &[&[u8]], cert: &[u8], manifest: &[u8], sig: &[u8], state: &Path, product: &str, max_age: Option<f64>, now_ms: i64| {
         verify_release(&VerifyArgs {
             root_set: set,
@@ -70,7 +77,7 @@ fn quorum_chain_files_and_state() {
             max_age_days: max_age,
             min_quorum: None,
             now_ms: Some(now_ms),
-            revocation: &RevocationState::default(),
+            revocation: &baseline,
         })
     };
     let cert_ab = cert(&[&sa, &sb]);
@@ -123,7 +130,7 @@ fn quorum_chain_files_and_state() {
     });
     let v = with(&rcert, &rsig, &accepted(rev(vec![SIG_MLDSA87_ED25519])));
     assert_eq!(v.exit, Exit::Ok, "reserve recovery: {}", v.message);
-    assert_eq!(with(&rcert, &rsig, &RevocationState::default()).exit, Exit::Ok, "reserve also valid without a revocation");
+    assert_eq!(with(&rcert, &rsig, &baseline).exit, Exit::Ok, "reserve also valid without a revocation");
     // A 0x0102-signed manifest under the reserve cert is refused (signature from another key).
     assert_eq!(with(&rcert, &s1, &accepted(rev(vec![SIG_MLDSA87_ED25519]))).exit, Exit::Signature);
     // A root key certified as release key is refused.
@@ -132,7 +139,7 @@ fn quorum_chain_files_and_state() {
         kind: BUNDLE_RELEASE_KEY, pop: sign(&a, POP_CONTEXT, &ast).unwrap(),
         signatures: vec![sign(&a, KEY_CONTEXT, &ast).unwrap(), sign(&b, KEY_CONTEXT, &ast).unwrap()], statement: ast,
     });
-    let v = with(&acert, &sign(&a, MANIFEST_CONTEXT, &m1).unwrap(), &RevocationState::default());
+    let v = with(&acert, &sign(&a, MANIFEST_CONTEXT, &m1).unwrap(), &baseline);
     assert_eq!(v.exit, Exit::Chain, "{}", v.message);
     assert!(v.message.contains("a root key cannot be the release key"), "{}", v.message);
     // Revoking both release suites (0x0104 is also the root suite) refuses everything.
@@ -142,6 +149,10 @@ fn quorum_chain_files_and_state() {
     assert!(v.message.contains("root suite 0x0104 is revoked"), "{}", v.message);
     assert_eq!(with_rev(&accepted(rev(vec![0x0101])), &fresh()).exit, Exit::Ok);
     assert_eq!(with_rev(&RevocationState { sequence: 3, statement: None }, &fresh()).exit, Exit::Chain);
+    // Lab R8-13: an empty state (fresh install that never accepted a statement) refuses every release.
+    let v = with_rev(&RevocationState::default(), &fresh());
+    assert_eq!(v.exit, Exit::Chain, "{}", v.message);
+    assert!(v.message.contains("no revocation state"), "{}", v.message);
     assert_eq!(with_rev(&RevocationState { sequence: 2, statement: Some(rev(vec![0x0101])) }, &fresh()).exit, Exit::Chain);
     assert_eq!(with_rev(&RevocationState { sequence: 3, statement: Some(b"{}".to_vec()) }, &fresh()).exit, Exit::Chain);
 

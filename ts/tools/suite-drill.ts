@@ -4,10 +4,11 @@
 //
 //   node tools/suite-drill.ts [--rust <path to rust/target/release/examples/release_verify>] [--keep <dir>]
 //
-// Six steps, timed. With --rust, the native release verifier is run on the same files at every release check and
-// must give the same exit code. The C ABI uses the same core functions (verify_release, verify_revocation); its exits
+// Seven steps, timed. With --rust, the native release verifier is run on the same files at every release check and
+// must give the same exit code. The C ABI uses the same core functions (verify_release, verify_revocation_chain); its exits
 // are checked in rust/uvpq-ffi/tests/{release,revocation}.rs, not by this tool.
-//   1. 2-of-3 root set (A, B, C) and a release under 0x0102: accepted.
+//   1. 2-of-3 root set (A, B, C); with no revocation state a release is refused (exit 3, R8-13); after the signed
+//      "baseline" statement (A+B, lists no suite) is verified and stored, a release under 0x0102 is accepted.
 //   2. drill revocation of 0x0101 signed by A+B, verified and stored: 0x0101 objects POLICY, 0x0102 objects and the
 //      next release accepted.
 //   3. second statement also revoking 0x0102, signed by B+C: a 0x0102 release is refused (exit 3); the recovery update,
@@ -15,9 +16,13 @@
 //   4. replay of the first statement: refused as rollback.
 //   5. root-set rotation to set 2 (B, C, D), state kept: a 0x0102 release certified by set 2 is still refused, through
 //      the updater and after a re-pin to set 2. A rotation alone restores nothing (R8-3).
-//   6. restore (R8-9 rule): "restore" under set 1 refused; "restore" signed by B+D under set 2 accepted; the 0x0102
+//   6. restore (R8-9 rule): "restore" under set 1 refused; "restore" signed by B+D under set 2, reached from the pinned
+//      set 1 through the signed update (R8-14), accepted; a forged set-2 update is refused (exit 12); the 0x0102
 //      release certified by set 2 is accepted again.
-// This shows the mechanism only. The 72-hour target also needs distribution to the products, which is not built.
+//   7. fresh install after the restore (R8-13): an empty state refuses the release; the install accepts the current
+//      restore statement (which lists the suites still revoked: 0x0101) as its first state, then accepts the release
+//      and refuses 0x0101 objects.
+// This shows the mechanism only. Distribution to the products and the 72-hour end-to-end measurement: R8 item 4.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +33,7 @@ import {
   verifyRelease, type VerifyArgs,
 } from './release-sign.ts';
 import {
-  applyRevocation, encodeRevocation, signRevocation, verifyRevocation, type RevocationState, type SuiteRevocation,
+  applyRevocation, encodeRevocation, signRevocation, verifyRevocation, verifyRevocationChain, type RevocationState, type SuiteRevocation,
 } from './suite-revocation.ts';
 
 const argv = process.argv.slice(2);
@@ -109,18 +114,23 @@ async function check(r: Awaited<ReturnType<typeof rel>>, o: { pin: 1 | 2; cert: 
 }
 const stmt = (rootSetVersion: number, sequence: number, reason: SuiteRevocation['reason'], sig: number[]) =>
   encodeRevocation({ rootSetVersion, sequence, issuedAtMs: t0 + sequence, reason, kem: [], sig, aead: [] });
-function accept(set: Buffer, s: Buffer, sigs: Buffer[]): SuiteRevocation {
-  const r = verifyRevocation(set, s, sigs, revState);
+function accept(set: Buffer, s: Buffer, sigs: Buffer[], updates: Buffer[] = []): SuiteRevocation {
+  const r = updates.length ? verifyRevocationChain(set, updates, s, sigs, revState) : verifyRevocation(set, s, sigs, revState);
   revState = { sequence: r.sequence, statement: s }; // store before applying, as the checklist says
   revFile = w(`revocation-${r.sequence}.json`, s);
   return r;
 }
 
-const r1 = stmt(1, 1, 'drill', [uv.SigSuite.MLDSA65_ED25519]);
-const r2 = stmt(1, 2, 'drill', [uv.SigSuite.MLDSA65_ED25519, uv.SigSuite.MLDSA87_ED25519]);
+const r0 = stmt(1, 1, 'baseline', []);
+const r1 = stmt(1, 2, 'drill', [uv.SigSuite.MLDSA65_ED25519]);
+const r2 = stmt(1, 3, 'drill', [uv.SigSuite.MLDSA65_ED25519, uv.SigSuite.MLDSA87_ED25519]);
 const s1 = [signRevocation(A, r1), signRevocation(B, r1)];
 
-await step('1 root set 2-of-3, release under 0x0102 accepted', async () => check(await rel(1), { pin: 1, cert: cert1, want: Exit.OK }));
+await step('1 root set 2-of-3: no revocation state refused; baseline (A+B) stored; release under 0x0102 accepted', async () => {
+  const none = await check(await rel(1), { pin: 1, cert: cert1, want: Exit.CHAIN });
+  accept(set1, r0, [signRevocation(A, r0), signRevocation(B, r0)]);
+  return `no state: ${none}; after baseline: ${await check(await rel(1), { pin: 1, cert: cert1, want: Exit.OK })}`;
+});
 await step('2 drill revocation of 0x0101 (A+B): 0x0101 POLICY, 0x0102 and the release accepted', async () => {
   const r = accept(set1, r1, s1);
   const policy = applyRevocation(uv.DEFAULT_POLICY, r);
@@ -152,14 +162,31 @@ await step('5 root-set rotation to set 2, state kept: 0x0102 release still refus
   const rePinned = await check(r4, { pin: 2, cert: cert2, want: Exit.CHAIN });
   return `via updater: ${viaUpdater}; re-pinned to set 2: ${rePinned}`;
 });
-await step('6 restore (R8-9): refused under set 1, accepted under set 2 (B+D), 0x0102 release accepted', async () => {
-  const same = stmt(1, 3, 'restore', []);
+// The restore keeps 0x0101 revoked (it lists the suites still revoked) and brings 0x0102 back.
+const restore = stmt(2, 4, 'restore', [uv.SigSuite.MLDSA65_ED25519]);
+const sRestore = [signRevocation(B, restore), signRevocation(D, restore)];
+await step('6 restore (R8-9/R8-14): refused under set 1 and via a forged set 2; accepted via the signed update; 0x0102 release accepted', async () => {
+  const same = stmt(1, 4, 'restore', []);
   let refused = '';
   try { verifyRevocation(set1, same, [signRevocation(A, same), signRevocation(B, same)], revState); } catch (e) { refused = (e as Error).message; }
   expect(/^restore needs a newer root set/.test(refused), `restore under set 1: ${refused || 'accepted'}`);
-  const restore = stmt(2, 3, 'restore', []);
-  accept(set2, restore, [signRevocation(B, restore), signRevocation(D, restore)]);
-  return `set 1 restore refused; ${await check(r4, { pin: 1, cert: cert2, want: Exit.OK, update: true })}`;
+  const E = generateRole('root');
+  const forged = signRootSetUpdate(encodeRootSet({ version: 2, k: 1, roots: [E.publicKey] }), [E]);
+  let forgedErr = '';
+  try { verifyRevocationChain(set1, [forged], restore, [signRevocation(E, restore)], revState); } catch (e) { forgedErr = (e as Error).message; }
+  expect(/root quorum not met for root set 2/.test(forgedErr), `forged set 2: ${forgedErr || 'accepted'}`);
+  accept(set1, restore, sRestore, [update12]);
+  return `set 1 restore refused; forged set 2 refused; ${await check(r4, { pin: 1, cert: cert2, want: Exit.OK, update: true })}`;
+});
+await step('7 fresh install after the restore (R8-13): empty state refused; current restore accepted as first state; release accepted', async () => {
+  revState = { sequence: 0 };
+  revFile = 'none';
+  const empty = await check(r4, { pin: 1, cert: cert2, want: Exit.CHAIN, update: true });
+  const r = accept(set1, restore, sRestore, [update12]);
+  const policy = applyRevocation(uv.DEFAULT_POLICY, r);
+  expect(!policy.sig.includes(uv.SigSuite.MLDSA65_ED25519), '0x0101 not revoked on the fresh install');
+  expect(policy.sig.includes(uv.SigSuite.MLDSA87_ED25519), '0x0102 still revoked on the fresh install');
+  return `empty state: ${empty}; after the restore: 0x0101 revoked, 0x0102 back, ${await check(await rel(5), { pin: 1, cert: cert2, want: Exit.OK, update: true })}`;
 });
 
 writeFileSync(join(work, 'drill-report.json'), JSON.stringify({ tool: 'ts/tools/suite-drill.ts', lab: true, rust: Boolean(rust), steps: results }, null, 1) + '\n');

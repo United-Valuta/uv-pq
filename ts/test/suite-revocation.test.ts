@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as uv from '../src/index.ts';
-import { encodeRootSet, generateRole } from '../tools/release-sign.ts';
+import { BundleType, ROOTSET_CONTEXT, encodeBundle, encodeRootSet, generateRole } from '../tools/release-sign.ts';
 import {
-  RevocationError, applyRevocation, encodeRevocation, parseRevocation, signRevocation, verifyRevocation,
+  RevocationError, applyRevocation, encodeRevocation, parseRevocation, signRevocation, verifyRevocation, verifyRevocationChain,
 } from '../tools/suite-revocation.ts';
 
 const [rootA, rootB, rootC, rootD] = [generateRole('root'), generateRole('root'), generateRole('root'), generateRole('root')];
@@ -69,6 +69,32 @@ test('Lab R8-9: restore only under a newer root set, signed by its quorum; rotat
   assert.throws(() => verifyRevocation(set1, same, [], { sequence: 2, statement: rev2 }), /restore needs a newer root set than 1/);
   const drop = encodeRevocation({ rootSetVersion: 2, sequence: 3, issuedAtMs: t0 + 3, reason: 'drill', kem: [], sig: [uv.SigSuite.MLDSA65_ED25519], aead: [] });
   assert.throws(() => verifyRevocation(set2, drop, [], { sequence: 2, statement: rev2 }), /un-revoke of kem suite 1 needs a restore statement/);
+});
+
+test('Lab R8-13: a fresh install learns the current state from the latest statement; baseline may list none', () => {
+  const set2 = encodeRootSet({ version: 2, k: 2, roots: [rootB.publicKey, rootC.publicKey, rootD.publicKey] });
+  // After a restore that keeps 0x0101 revoked, a fresh install (nothing accepted) accepts that restore as its state.
+  const keep = encodeRevocation({ rootSetVersion: 2, sequence: 3, issuedAtMs: t0 + 3, reason: 'restore', kem: [], sig: [uv.SigSuite.MLDSA65_ED25519], aead: [] });
+  const r = verifyRevocation(set2, keep, [signRevocation(rootC, keep), signRevocation(rootD, keep)], { sequence: 0 });
+  assert.deepEqual(applyRevocation(uv.DEFAULT_POLICY, r).sig.includes(uv.SigSuite.MLDSA65_ED25519), false, 'still revoked on the fresh install');
+  const base = encodeRevocation({ rootSetVersion: 1, sequence: 1, issuedAtMs: t0, reason: 'baseline', kem: [], sig: [], aead: [] });
+  assert.equal(verifyRevocation(set1, base, [signRevocation(rootA, base), signRevocation(rootB, base)], { sequence: 0 }).reason, 'baseline');
+  assert.throws(() => encodeRevocation({ rootSetVersion: 1, sequence: 1, issuedAtMs: t0, reason: 'drill', kem: [], sig: [], aead: [] }), /at least one suite/);
+  const baseDrop = encodeRevocation({ rootSetVersion: 1, sequence: 3, issuedAtMs: t0 + 3, reason: 'baseline', kem: [], sig: [], aead: [] });
+  assert.throws(() => verifyRevocation(set1, baseDrop, [], { sequence: 2, statement: rev2 }), /un-revoke of kem suite 1/);
+});
+
+test('Lab R8-14: a newer root set is reached only through signed root-set updates; a forged set is refused', () => {
+  const set2 = encodeRootSet({ version: 2, k: 2, roots: [rootB.publicKey, rootC.publicKey, rootD.publicKey] });
+  const upd = (set: Buffer, signers: uv.SecretKey[]) => encodeBundle({ type: BundleType.RootSet, statement: set, pop: Buffer.alloc(0), signatures: signers.map((k) => uv.sign(k, ROOTSET_CONTEXT, set)) });
+  const restore = encodeRevocation({ rootSetVersion: 2, sequence: 3, issuedAtMs: t0 + 3, reason: 'restore', kem: [], sig: [], aead: [] });
+  const sR = [signRevocation(rootB, restore), signRevocation(rootD, restore)];
+  assert.equal(verifyRevocationChain(set1, [upd(set2, [rootA, rootB])], restore, sR, { sequence: 2, statement: rev2 }).reason, 'restore');
+  assert.throws(() => verifyRevocationChain(set1, [upd(set2, [rootA])], restore, sR, { sequence: 2, statement: rev2 }), /root quorum not met for root set 2/);
+  const forged = encodeRootSet({ version: 2, k: 1, roots: [rootD.publicKey] });
+  const sF = [signRevocation(rootD, restore)];
+  assert.throws(() => verifyRevocationChain(set1, [upd(forged, [rootD])], restore, sF, { sequence: 2, statement: rev2 }), /root quorum not met for root set 2/);
+  assert.throws(() => verifyRevocationChain(set1, [], restore, sR, { sequence: 2, statement: rev2 }), /statement is for root set 2, pinned is 1/);
 });
 
 test('strict statement: canonical bytes, known suites only, pinned root-set version', () => {

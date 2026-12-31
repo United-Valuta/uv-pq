@@ -73,14 +73,44 @@ Mechanism: `ts/tools/suite-revocation.ts` (2026-12-15, tests `ts/test/suite-revo
     (rollback);
   - a root-set rotation by itself restores nothing. Keep the revocation state across the rotation; it keeps applying
     until a newer statement is accepted (R8-3).
+- Every product holds a signed state (Lab R8-13, 2026-12-31). Every statement lists the FULL set of suites revoked at
+  its sequence: the cumulative rule enforces it, and a `restore` lists the suites still revoked. So the latest
+  statement alone is the current state, whatever its reason:
+  - a fresh install with nothing accepted may take any statement as its first state, including a `restore`;
+  - reason `baseline` is a signed state that may list no suites (cumulative like the others), so products can ship
+    one before any suite was ever revoked;
+  - release verification refuses an empty state (no statement): TS `verifyRelease`, Rust `verify_release`, both CLIs
+    (`--revocation none`) and the C ABI (NULL/0) return exit 3. A product that has no statement does not update.
+  - Ship the current statement and its signatures in every installer; that is the floor against being served an
+    older statement on first start. After that the sequence only moves forward.
+- A newer root set only through signed updates (Lab R8-14). `verify_revocation_chain` / `verifyRevocationChain` and
+  the C ABI `uvpq_revocation_verify` take the INSTALLED root set plus root-set update bundles, each signed by k roots
+  of the set before it. A caller cannot hand in a newer root set it made itself: a forged set 2 in an update that
+  only its own roots signed is refused with exit 12 (tests: `rust/uvpq-ffi/tests/revocation.rs`, vectors
+  `forgedUpdate`). The raw `verify_revocation(root_set, ...)` trusts the set it is given; use it only with a set
+  you verified yourself.
 - Release suite revoked (`0x0102`): every verifier ships a pre-installed reserve release suite, `0x0104`
   (SLH-DSA-256s + Ed25519, hash-based). The roots, which are not revoked, certify a fresh release key in the reserve
   suite; the installed verifier accepts the recovery update signed with it. No software update and no exception are
   needed. A `0x0102` release key is refused as soon as `0x0102` is revoked. A root key can never be the release key.
-- Root suite revoked (`0x0104`): this also removes the reserve. An installed verifier then refuses every release, and
-  recovery is an installation outside the updater (re-install or re-pin with a new root set, keep the revocation
-  state, then accept a `restore` statement or keep the suite off). There is no reserve root suite today; adding one is
-  a maintainers' decision.
+- Root suite revoked (`0x0104`), root set WITH a reserve root suite (Lab R8 item 3, 2026-12-31; maintainers'
+  decision). Root sets of format `uv-release-rootset/2` carry `reserveK` and `reserveRoots`: `0x0102` keys
+  (ML-DSA-87 + Ed25519, a lattice family next to the hash-based `0x0104`). They are pre-installed with the root set.
+  Keep their secret keys offline, with other custodians and in other places than the `0x0104` roots.
+  - Before activation the reserve roots count for nothing on their own. Only the `0x0104` quorum certifies, updates
+    and revokes.
+  - Activation is the revocation statement that revokes `0x0104`. In a set with a reserve root suite it needs BOTH
+    quorums: k `0x0104` roots and reserveK reserve roots.
+  - After that revocation is accepted, the reserve roots alone decide: release-key statements, root-set updates,
+    later revocations and a later `restore`. The `0x0104` roots no longer count. Release keys are then `0x0102`
+    (the reserve release suite `0x0104` is revoked with it).
+  - No re-install is needed. A reserve root can never be the release key.
+  - Revoking both `0x0104` and `0x0102` refuses everything (exit 3). Recovery is then outside the updater.
+  - Tests: `ts/test/reserve-root.test.ts`, `rust/uvpq/tests/reserve_root.rs`, revocation vectors with `pinned: 3`.
+- Root suite revoked (`0x0104`), root set WITHOUT a reserve root suite (format /1): this also removes the reserve
+  release suite. An installed verifier then refuses every release, and recovery is an installation outside the updater
+  (re-install or re-pin with a new root set, keep the revocation state, then accept a `restore` statement or keep the
+  suite off). Move production root sets to format /2 before relying on in-band recovery.
 - **Never drill `0x0104` on installed products** (their updates stop). Drill `0x0102` there only with the reserve
   release key ready. Rehearse both in a throwaway LAB first (`ts/tools/suite-drill.ts`).
 - Revoking every suite of one kind refuses everything of that kind. That is the intended fail-closed result.
@@ -98,20 +128,43 @@ Drill target: within 72 hours of a decision, no UV verifier accepts the drilled 
 5. Afterwards: keep the suite off, or restore it under the rule above (root ceremony for a newer root set, then a
    `restore` statement signed by its quorum). Record the measured times here.
 
-LAB rehearsal of the whole path: `node ts/tools/suite-drill.ts [--rust <release_verify binary>]`. Six timed steps:
-2-of-3 root set and release accepted; drill revocation of `0x0101`; a second statement revoking `0x0102` refuses a
+LAB rehearsal of the whole path: `node ts/tools/suite-drill.ts [--rust <release_verify binary>]`. Seven timed steps:
+no revocation state refuses a release, then a signed baseline is stored and the release accepted (R8-13); drill
+revocation of `0x0101`; a second statement revoking `0x0102` refuses a
 `0x0102` release (exit 3 in TypeScript and the native CLI) and the recovery update under the reserve suite is
-accepted; replay refused; rotation with the state kept still refuses `0x0102`; restore under the newer set accepted
-and the `0x0102` release verifies again. It shows the mechanism only; distribution of
-statements to the products is not built.
+accepted; replay refused; rotation with the state kept still refuses `0x0102`; restore under the newer set, reached
+from the pinned set through the signed update, accepted while a forged set-2 update is refused (R8-14), and the
+`0x0102` release verifies again; a fresh install after the restore refuses with an empty state, takes the restore
+(which keeps `0x0101` revoked) as its first state and then verifies. It shows the mechanism only.
+
+Delivery to the products (R8 item 4, 2026-12-31): `ts/tools/revocation-feed.ts`.
+- The feed is one static file, `uv-revocation-feed/1`. It holds the statement, its root signatures and the root-set
+  updates needed from an installed set, and is published wherever products already fetch updates from.
+- The feed itself is not trusted. Products verify it with `pullFeed` (`verifyRevocationChain` against the installed
+  root set and the stored statement), store it atomically, then apply it. A mirror or the network can only withhold
+  it; an older feed is a rollback, and a forged one is refused on quorum.
+- `pack` / `pull` CLI, tests `ts/test/revocation-feed.test.ts`.
+- Product side: pull at start and on a timer; on an error keep the stored state and retry; never fall back to "no
+  revocation".
+
+End-to-end measurement (LAB, simulated products): `node ts/tools/revocation-e2e.ts`.
+- Six simulated fresh installs take the shipped baseline, then poll a loopback server.
+- From the decision: 2 roots sign, the feed is published, and each product fetches, verifies, stores and refuses a
+  `0x0101` signature with `POLICY`.
+- One product is cut off for its first polls and catches up. One is first served a forged feed, which it refuses
+  (exit 12).
+- The report gives the measured latencies. It also gives the worst case for an ASSUMED product poll interval: sign +
+  pack + poll interval + verify. That assumed interval is not a measurement. Real product lanes still have to wire
+  the pull into their updaters and report their own times.
 
 Rust port (2026-12-24): `uvpq::release::{parse_revocation, verify_revocation, apply_revocation}`, same canonical
-bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (33 cases incl. 9 for the restore rule, made and self-checked by
+bytes and rules. `vectors/uvpq-suite-revocation-vectors.json` (45 cases incl. 8 for the restore rule, 4 for R8-13, 1 for R8-14 and 8 for the reserve root suite, made and self-checked by
 `ts/tools/gen-revocation-vectors.ts`) gives the same accept or refuse class in both (`rust/uvpq/tests/revocation.rs`).
-C ABI: `uvpq_revocation_verify` (Lab R8-8) verifies a statement against the pinned root set and the accepted one;
-`uvpq_release_verify` takes the accepted statement (NULL/0 = none; a non-NULL pointer with length 0 is refused, R8-10).
-The Dart, Python, Go, Swift and JVM bindings do not wrap either function yet. Not done yet: those wrappers,
-distribution of statements to apps, and a drill with the product lanes.
+C ABI: `uvpq_revocation_verify` (Lab R8-8) verifies a statement against the pinned root set plus signed root-set
+updates (R8-14) and the accepted one (NULL/0 = none yet, a fresh install); `uvpq_release_verify` takes the accepted
+statement and refuses NULL/0 (R8-13; a non-NULL pointer with length 0 is refused, R8-10).
+The Dart, Python, Go, Swift and JVM bindings do not wrap either function yet. Not done yet: those wrappers, the
+pull wired into each product's updater (the feed and the LAB measurement exist), and a drill with the product lanes.
 
 ## Servers that decapsulate attacker-chosen ciphertexts (2026-12-23)
 

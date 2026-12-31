@@ -21,15 +21,21 @@
 //     updater (re-install / re-pin). Never drill 0x0102 or 0x0104 on installed products.
 //     Later revocation statements stay verifiable under the current roots, so revocations remain cumulative. Revoking
 //     the release suite likewise refuses every release until a software update adds another release suite.
+// Lab R8-13 (2026-12-31): every statement lists the FULL set of suites revoked at its sequence (a restore lists those
+// still revoked), so a fresh install learns the current state from the latest statement alone, whatever its reason.
+// Reason "baseline" is a signed state that may list no suites (cumulative like the others). Release verification
+// refuses an empty state: a product holds a signed statement (the installer ships the current one) before it verifies.
+// Lab R8-14: verifyRevocationChain reaches a newer root set only through signed root-set updates from the pinned one.
 // Drill: tools/suite-drill.ts. Nothing here claims a suite is broken; reason "drill" exists for rehearsals.
 import * as uv from '../src/index.ts';
 import type { Policy } from '../src/index.ts';
-import { countQuorum, parseRootSet } from './release-sign.ts';
+import { applyRootUpdates, countReserveQuorum, modeQuorum, parseRootSet, rootMode } from './release-sign.ts';
+import type { RootSet } from './release-sign.ts';
 
 export const REVOCATION_CONTEXT = 'uv-release/suite-revocation';
 export const REVOCATION_FORMAT = 'uv-suite-revocation/1';
 const KEYS = ['format', 'rootSetVersion', 'sequence', 'issuedAtMs', 'reason', 'kem', 'sig', 'aead'];
-const REASONS = ['break', 'weakness', 'drill', 'restore'] as const;
+const REASONS = ['break', 'weakness', 'drill', 'restore', 'baseline'] as const;
 export type RevocationReason = (typeof REASONS)[number];
 const MAX_STATEMENT = 16 * 1024;
 const MAX_SIGS = 64;
@@ -77,7 +83,7 @@ export function encodeRevocation(r: SuiteRevocation): Buffer {
   const kem = suiteList(r.kem, 'kem');
   const sig = suiteList(r.sig, 'sig');
   const aead = suiteList(r.aead, 'aead');
-  if (kem.length + sig.length + aead.length === 0 && r.reason !== 'restore') fail('a revocation must list at least one suite');
+  if (kem.length + sig.length + aead.length === 0 && r.reason !== 'restore' && r.reason !== 'baseline') fail('a revocation must list at least one suite');
   return Buffer.from(JSON.stringify({
     format: REVOCATION_FORMAT, rootSetVersion: r.rootSetVersion, sequence: r.sequence, issuedAtMs: r.issuedAtMs,
     reason: r.reason, kem, sig, aead,
@@ -137,7 +143,26 @@ export function checkRevocationState(state: unknown): asserts state is Revocatio
 export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState): SuiteRevocation {
   checkRevocationState(state);
   if (signatures.length > MAX_SIGS) fail('too many signatures');
-  const set = parseRootSet(rootSetBytes);
+  return verifyUnder(parseRootSet(rootSetBytes), statement, signatures, state);
+}
+
+/**
+ * Lab R8-14: as verifyRevocation, but the root set is the INSTALLED (pinned) set plus root-set update bundles (oldest
+ * first), each signed by k roots of the set before it (applyRootUpdates; a failed update throws ReleaseError CHAIN or
+ * QUORUM). A caller cannot hand in a newer root set it made itself. Same as Rust verify_revocation_chain.
+ */
+export function verifyRevocationChain(pinned: Uint8Array, updates: Uint8Array[], statement: Uint8Array, signatures: Uint8Array[], state: RevocationState): SuiteRevocation {
+  checkRevocationState(state);
+  if (signatures.length > MAX_SIGS) fail('too many signatures');
+  // In reserve mode (0x0104 revoked by the accepted statement) the updates are signed by the reserve roots; a pinned
+  // set without a reserve root suite keeps counting its 0x0104 roots, as before.
+  const previous = state.statement ? parseRevocation(state.statement) : undefined;
+  const set = parseRootSet(pinned);
+  const mode = set.reserve ? rootModeOrFail(previous) : 'primary';
+  return verifyUnder(applyRootUpdates(set, updates, mode), statement, signatures, state);
+}
+
+function verifyUnder(set: RootSet, statement: Uint8Array, signatures: Uint8Array[], state: RevocationState): SuiteRevocation {
   const r = parseRevocation(statement);
   if (r.rootSetVersion !== set.version) fail(`statement is for root set ${r.rootSetVersion}, pinned is ${set.version}`);
   if (r.sequence < state.sequence) fail(`rollback: sequence ${r.sequence} < accepted ${state.sequence}`);
@@ -163,10 +188,30 @@ export function verifyRevocation(rootSetBytes: Uint8Array, statement: Uint8Array
       fail(`restore needs a newer root set than ${previous.rootSetVersion} (the set the accepted revocation was made under)`);
     }
   }
-  if (!replay && !previous && r.reason === 'restore') fail('restore without an accepted revocation: nothing to restore');
-  const got = countQuorum(set, REVOCATION_CONTEXT, statement, signatures);
-  if (got < set.k) fail(`quorum: ${got} of required ${set.k} root signatures`);
+  // Lab R8-13: with nothing accepted (a fresh install) the first statement may have any reason, a restore included:
+  // every statement lists the full set of suites revoked at its sequence. The floor is the statement the installer ships.
+  // Lab R8 item 3: before a revocation of 0x0104 is accepted the 0x0104 roots decide, afterwards the reserve roots
+  // alone (a set without a reserve keeps counting its 0x0104 roots, as before). In a set with a reserve root suite,
+  // the statement that revokes 0x0104 (the activation) needs BOTH quorums.
+  const mode = set.reserve ? rootModeOrFail(previous) : 'primary';
+  const [got, need, who] = modeQuorum(set, mode, REVOCATION_CONTEXT, statement, signatures);
+  if (got < need) fail(`quorum: ${got} of required ${need} ${who} signatures`);
+  const activates = mode === 'primary' && set.reserve !== undefined && r.sig.includes(ROOT_SUITE_ID) && !(previous?.sig.includes(ROOT_SUITE_ID));
+  if (activates) {
+    const rv = countReserveQuorum(set, REVOCATION_CONTEXT, statement, signatures);
+    if (rv < set.reserve!.k) fail(`quorum: revoking root suite 0x0104 activates the reserve root suite and needs both quorums: ${rv} of required ${set.reserve!.k} reserve root (0x0102) signatures`);
+  }
   return r;
+}
+
+const ROOT_SUITE_ID = 0x0104;
+/** rootMode, with its CHAIN ReleaseError turned into a RevocationError (same message), so callers see one error type. */
+function rootModeOrFail(previous: SuiteRevocation | undefined) {
+  try {
+    return rootMode(previous);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
 }
 
 /** Removes revoked suites from a policy. A kind left empty refuses every object of that kind (fail closed). */
